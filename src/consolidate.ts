@@ -22,7 +22,7 @@ import type { NoteRecord } from "./store.js";
 import { maybeEmbed } from "./search-service.js";
 import { currentWriter } from "./actor.js";
 import { strictestLabel } from "./sensitivity.js";
-import { tokenize, termFreq, cosineOfFreq } from "./text-sim.js";
+import { tokenize, termFreq, cosineOfFreq, cosineOfFreqNormed, freqNormSq } from "./text-sim.js";
 // The text-similarity primitives moved to text-sim.ts (1.5.0) so store.ts can use them without importing this module;
 // re-exported so existing imports from consolidate.ts keep working.
 export { tokenize, termFreq, cosineOfFreq, cosineSimilarity, jaccardSimilarity, precomputeTfMaps, computeDocFreqs, sharedTokenCount, idf, idfFromCount, MIN_SHARED_TOKENS_FOR_EDGE, cosineTfIdf } from "./text-sim.js";
@@ -91,6 +91,7 @@ export const CANDIDATE_YIELD_EVERY = 8192;
 interface CandidateDoc {
   note: NoteRecord;
   freq: Map<string, number>;
+  normSq: number;
 }
 
 /** All (i, j) index pairs with i < j over n docs. */
@@ -129,10 +130,10 @@ function prepareCandidateDocs(
     pool = kept;
   }
 
-  const docs = pool.map((note) => ({
-    note,
-    freq: termFreq(tokenize(`${note.title} ${note.body}`)),
-  }));
+  const docs = pool.map((note) => {
+    const freq = termFreq(tokenize(`${note.title} ${note.body}`));
+    return { note, freq, normSq: freqNormSq(freq) };
+  });
   return { docs, threshold, limit };
 }
 
@@ -148,7 +149,7 @@ function collectCandidatePair(
   const nb = docs[j].note;
   if (na.id === nb.id) return;
   if (na.namespace !== nb.namespace) return; // never merge across namespaces
-  const score = cosineOfFreq(docs[i].freq, docs[j].freq);
+  const score = cosineOfFreqNormed(docs[i].freq, docs[i].normSq, docs[j].freq, docs[j].normSq);
   // 1e-9 epsilon: floating-point rounding can put a true-1.0 score a hair
   // below the threshold (e.g. 0.9999999999999999 vs 1.0), which would
   // wrongly exclude exact duplicates at threshold 1.0.

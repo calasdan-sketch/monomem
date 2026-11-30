@@ -53,6 +53,25 @@ export function cosineOfFreq(a: Map<string, number>, b: Map<string, number>): nu
   return Math.min(1, Math.max(0, dot / (Math.sqrt(na) * Math.sqrt(nb))));
 }
 
+/** Squared length of a term-frequency vector: compute once per note, reuse for every pair (see cosineOfFreqNormed). */
+export function freqNormSq(f: Map<string, number>): number {
+  let n = 0;
+  for (const c of f.values()) n += c * c;
+  return n;
+}
+
+/** Same result as cosineOfFreq, given both squared norms already: only the dot product is computed per pair, walking the smaller map. */
+export function cosineOfFreqNormed(a: Map<string, number>, na: number, b: Map<string, number>, nb: number): number {
+  if (a.size === 0 || b.size === 0 || na === 0 || nb === 0) return 0;
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  let dot = 0;
+  for (const [tok, cs] of small) {
+    const cb = big.get(tok);
+    if (cb !== undefined) dot += cs * cb;
+  }
+  return Math.min(1, Math.max(0, dot / (Math.sqrt(na) * Math.sqrt(nb))));
+}
+
 /**
  * Cosine similarity of two texts over term-frequency vectors.
  * 1 = identical token multisets, 0 = no shared content tokens. Texts that

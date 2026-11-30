@@ -68,10 +68,12 @@ const quote = (s: string): string => JSON.stringify(s.length > 80 ? s.slice(0, 8
  * `only`: build just these kinds (the others stay empty, and the conflicts list is skipped). `monomem check` needs three counts,
  * and at 20,000 notes building the rest (a lint pass over every note, personal-data and contradiction scans) was most of its time.
  */
-export async function qualityReport(store: Store, namespaces?: string[], only?: readonly QualityType[]): Promise<QualityReport> {
+export async function qualityReport(store: Store, namespaces?: string[], only?: readonly QualityType[], newest?: number): Promise<QualityReport> {
   const want = (t: QualityType): boolean => !only || only.includes(t);
   const inScope = (ns: string): boolean => !namespaces || namespaces.includes(ns);
-  const notes = store.exportAll({ live: true }).filter((n) => inScope(n.namespace)); // gate-ok: admin-only report
+  let notes = store.exportAll({ live: true }).filter((n) => inScope(n.namespace)); // gate-ok: admin-only report
+  // `newest`: the quick check looks only at the newest N notes (the duplicate and restated scans compare every pair).
+  if (newest !== undefined && notes.length > newest) notes = [...notes].sort((a, b) => b.id - a.id).slice(0, newest);
   const byId = new Map(notes.map((n) => [n.id, n]));
   const issues: QualityIssue[] = [];
   const pairKey = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`);
