@@ -4,16 +4,16 @@
 
 **Seven tools are shown by default:** `memory_save`, `memory_search`, `memory_read`, `memory_list`,
 `memory_archive`, `memory_replace` and `memory_catch_up`. Over a local (stdio) connection, which is what
-`monomem setup` connects, their schemas are 10,086 characters in `tools/list`: about 2,520 tokens, estimated at
+`monomem setup` connects, their schemas are 10,539 characters in `tools/list`: about 2,630 tokens, estimated at
 4 characters a token, not counted with a tokenizer. The nine default tools of 1.5 were 21,114 characters (about 5,280
 tokens). A client that loads every tool's schema up front pays this on each request, so the other tools are operator
 tooling you switch on yourself:
 
-- `MONOMEM_TOOLS=all` over stdio: 13 tools, 14,977 characters (about 3,740 tokens). `memory_held`, `memory_rollback`
+- `MONOMEM_TOOLS=all` over stdio: 13 tools, 15,430 characters (about 3,860 tokens). `memory_held`, `memory_rollback`
   and `memory_trust` stay hidden on a local connection unless you set `MONOMEM_STDIO_ADMIN_TOOLS=1`, because a local
   connection has no app key and nobody deliberately gave the agent those powers.
-- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,215 characters (about
-  4,555 tokens). The 37 tools of 1.5 were 64,501 characters.
+- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,668 characters (about
+  4,667 tokens). The 37 tools of 1.5 were 64,501 characters.
 - Or name only the ones you want: `MONOMEM_TOOLS=memory_sessions,memory_held`.
 
 Every tool states all four behaviour hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`: the store is local, so open-world is always false), a title, and a description on every parameter. `node scripts/grade-tools.mjs` scores each tool 0-100 on those and similar checks (our own lint, not a third-party grade); a test fails any tool below 95.
