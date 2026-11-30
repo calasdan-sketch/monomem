@@ -18,6 +18,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `memory_search` and `memory_save` descriptions open with "Use when ..."; read tools accept `q`, `search`, `ns` and name the spelling they used. The default tool schema stays under half the 1.5 size (10,556 characters now).
 - `monomem send <chat|app> "text"` leaves a message for one chat or app; `memory_catch_up` shows only a count (`messages_waiting`) and returns the text on `action: "inbox"`. Expires, scoped, never in the Inbox line.
 - Export formats as writers (`src/export-formats.ts`): the official `memory.jsonl`, a mem0-shaped JSON list and a basic-memory Markdown folder. They read back through our own importers (round-trip test). The `monomem export --format ...` command is not wired yet.
+- `monomem leaves`: a self-test that runs the MCP server and everyday commands on a temporary empty store while a watcher records and blocks any connection outside this computer; prints PASS/FAIL in plain words, with a canary that proves the watcher works. See docs/what-leaves.md.
 - Notes are classed stable / changing / short-lived by word rules (no model, nothing stored). Contradiction advice and a decay hint use it; nothing is archived or hidden because of it. See docs/note-classes.md.
 
 ### Speed and ease

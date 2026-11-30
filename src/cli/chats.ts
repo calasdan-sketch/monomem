@@ -82,3 +82,11 @@ export async function sendCmd(args: string[]): Promise<void> {
     store.close();
   }
 }
+
+/** `monomem leaves`: the self-test that shows nothing leaves this computer by default (src/leaves.ts). Exit 1 if something tried to. */
+export async function leavesCmd(): Promise<void> {
+  const { runLeaves, renderLeaves } = await import("../leaves.js");
+  const r = await runLeaves();
+  for (const l of renderLeaves(r)) console.log(l);
+  if (!r.canaryCaught || r.outbound.length || r.paths.some((p) => !p.ok)) process.exitCode = 1;
+}
