@@ -67,6 +67,9 @@ function specs(nsActive: boolean): Spec[] {
         outside: z.boolean().optional().describe("True for text from a web page, document or other server."),
         sensitivity: z.enum(["public", "internal", "private"]).optional().describe("private: personal or sensitive."),
         if_rev: num().optional().describe("Change only if the note is still at this rev."),
+        append: z.string().optional().describe("With id: add this text to the end of the body."),
+        old_text: z.string().optional().describe("With id: exact text to change (must appear once); needs new_text."),
+        new_text: z.string().optional().describe("With id: the replacement for old_text."),
         files: z.array(z.string()).optional().describe("Repo files the note is about."),
         evidence: z
           .array(z.object({ kind: z.enum(["test", "file", "command", "url", "output"]), ref: z.string() }))
