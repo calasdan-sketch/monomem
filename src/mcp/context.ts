@@ -18,6 +18,7 @@ import { toolProfile, newName, NEW_TOOLS, withToolHints, type ToolProfile } from
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
 import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
+import { buildInstructions } from "./briefing.js";
 import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
 
 /**
@@ -27,7 +28,9 @@ import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
 const renameHintsShown = new WeakMap<ReadTaint, Set<string>>();
 
 export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts, conn: ConnectionCtx) {
-  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: SERVER_INSTRUCTIONS });
+  // A local (stdio) window also gets the sharing lines and a counts-only sentence about memory right now (briefing.ts).
+  const briefingNs = typeof opts.namespace === "string" && opts.namespace ? readableNamespaces(opts.namespace, opts.readsFrom ?? {}) : undefined;
+  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: buildInstructions(SERVER_INSTRUCTIONS, store, conn.local === true, briefingNs) });
 
   // Stamp the connection's label on every write a tool makes (change_log.actor),
   // by running each tool handler inside the actor context.
