@@ -5,7 +5,7 @@ import readline from "node:readline";
 import { SELF_CLI, serviceLaunch } from "./self.js";
 import { parseFlags, str, terminalIO, errorLine } from "./cli/shared.js";
 import { usage, helpFor, printCommandHelp } from "./cli/help.js";
-import { GUESSED_WORD_HINTS } from "./cli/chats.js";
+import { GUESSED_WORD_HINTS, firstRunLines } from "./cli/chats.js";
 import { gatePinned, gateOutside, requireOperator } from "./operator-gate.js";
 import { actorStore, setProcessWriter } from "./actor.js";
 import type { RestatedNote } from "./search-service.js";
@@ -2409,7 +2409,7 @@ async function main(): Promise<void> {
       const sub = process.argv[3];
       if (sub && Object.hasOwn(VERB_HINTS, sub.toLowerCase())) console.log(VERB_HINTS[sub.toLowerCase()]);
       else if (sub && sub !== "all" && !sub.startsWith("-") && helpFor(sub)) printCommandHelp(sub);
-      else usage(process.argv.includes("--all") || sub === "all");
+      else usage(process.argv.includes("--all") || sub === "all", sub ? "" : firstRunLines((await import("./config.js")).DB_PATH));
       break;
     }
     default:
