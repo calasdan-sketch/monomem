@@ -17,6 +17,7 @@ import { withWhenBase, WriterFilterArgs, splitIgnored, ignoredRefusal, withField
 import { toolProfile, newName, NEW_TOOLS, withToolHints, type ToolProfile } from "./tool-names.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
+import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
 
 /**
  * The 1.5 names each agent was already told the new name of. Keyed by the read-taint set: one per stdio process, one
@@ -145,9 +146,25 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
             const n = store.bodySearchNotice(fb0);
             return n ? withFields(r, { body_search: n }) : r;
           };
-          return marked instanceof Promise ? marked.then(note) : note(marked);
+          const tracked = (r: unknown): unknown => trackSeen(name as string, r);
+          return marked instanceof Promise ? marked.then(note).then(tracked) : tracked(note(marked));
       });
     }
+  };
+
+  /** Auto-CAS memory (seen-revs.ts): the revision of every note this stdio window has been shown. Only for a window with a chat label. */
+  const seenRevs = new Map<number, number>();
+  const trackSeen = (tool: string, r: unknown): unknown => {
+    if (!conn.chat || !SEEN_TOOLS.has(tool)) return r;
+    const res = r as { isError?: boolean; content?: Array<{ text?: unknown }> } | undefined;
+    const text = res?.content?.[0]?.text;
+    if (res?.isError || typeof text !== "string") return r;
+    try {
+      collectSeenRevs(JSON.parse(text.startsWith(UNTRUSTED_BANNER) ? text.slice(UNTRUSTED_BANNER.length) : text), seenRevs);
+    } catch {
+      /* not JSON: nothing to remember */
+    }
+    return r;
   };
 
   const markReads = (tool: string, a: Record<string, unknown> | undefined, out: unknown): unknown => {
@@ -322,7 +339,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
   const ownConsumer = (consumer: string | undefined): string | undefined =>
     consumer ?? ((conn.label || conn.chat || currentWriter()).replace(/[^A-Za-z0-9._@-]/g, "_").slice(0, 64) || undefined);
 
-  return { server, store, scope, opts, conn, enabled, profile, oldTools, oldCallable, localGuard, taintedReads, connTaint, has, withWhen, registerRaw, runTool, markReads, logRead, denyIfUnder, nsActive, ownNs, grants, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, isArchivedVisible, noNote, readOne, readScope, writeScope, ownConsumer };
+  return { server, store, scope, opts, conn, enabled, profile, oldTools, oldCallable, localGuard, taintedReads, connTaint, has, withWhen, registerRaw, runTool, markReads, logRead, denyIfUnder, nsActive, ownNs, grants, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, isArchivedVisible, noNote, readOne, readScope, writeScope, ownConsumer, seenRevs };
 }
 
 export type McpCtx = ReturnType<typeof mcpContext>;

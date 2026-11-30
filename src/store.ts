@@ -2257,6 +2257,12 @@ export class Store {
     return out.sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  /** The actor (chat label or token label) of the newest change to a note; "" when unknown. */
+  lastActorOf(noteId: number): string {
+    const r = this.db.prepare("SELECT actor FROM change_log WHERE note_id = ? ORDER BY seq DESC LIMIT 1").get(noteId) as { actor: string } | undefined;
+    return r?.actor ?? "";
+  }
+
   /** Highest change_log sequence number (0 when empty): a cheap "has anything changed?" stamp. */
   maxChangeSeq(): number {
     return Number((this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS m FROM change_log").get() as { m: number }).m);

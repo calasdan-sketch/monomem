@@ -21,7 +21,7 @@ import { zInt, zTags, zFacts, noBody, untrustedResult, untrustedError, quarantin
 import type { McpCtx } from "./context.js";
 
 export function registerNotesWriteTools(c: McpCtx): void {
-  const { server, store, scope, denyIfUnder, nsActive, ownNs, grants, noNote } = c;
+  const { server, store, scope, denyIfUnder, nsActive, ownNs, grants, noNote, conn, seenRevs } = c;
   server.registerTool(
     "state_write",
     {
@@ -135,6 +135,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
       const evidenceIn = (extra as { monomemEvidence?: unknown } | undefined)?.monomemEvidence;
       const warnings: LintFinding[] = [];
       let title = givenTitle;
+      let autoRev: number | undefined; // set when the edit is checked against the revision this window was shown (seen-revs.ts)
       let tags = plainTags;
       // R2-06: the audit line of this write's decision (accepted, held, refused) comes back as `receipt`.
       // text_changed: NUL or broken characters in the text were replaced (the store says so, in one sentence).
@@ -176,7 +177,10 @@ export function registerNotesWriteTools(c: McpCtx): void {
           const patch = nsActive
             ? { title, body, tags, source, forget_after, confidence, sensitivity, outside, derived_from }
             : { namespace, title, body, tags, source, forget_after, confidence, sensitivity, outside, derived_from };
-          const result = store.update(id, patch, { ifRev: if_rev, lintWarnings: warnings });
+          // Auto-CAS: no if_rev, but this window was shown the note and ANOTHER chat has changed it since: check against what it saw.
+          const seen = seenRevs.get(id);
+          if (if_rev === undefined && conn.chat && seen !== undefined && store.lastActorOf(id) !== conn.chat) autoRev = seen;
+          const result = store.update(id, patch, { ifRev: if_rev ?? autoRev, lintWarnings: warnings });
           if (!result) return errorResult(`no note with id ${id}`);
           const { unchanged, ...updated } = result;
           const receipt = withReceipt(); // before any await: the write is synchronous, the next one is not ours
@@ -216,9 +220,10 @@ export function registerNotesWriteTools(c: McpCtx): void {
       } catch (e) {
         const receipt = withReceipt(store.refusedWriteReceipt(e, id));
         if (e instanceof QuarantinedError) return quarantinedResult(e, receipt);
-        if (e instanceof StaleWriteError && id !== undefined && if_rev !== undefined) {
-          const d = staleDetail(store, id, if_rev);
-          if (d) return untrustedError(d.message, { stale: d.stale, ...receipt });
+        const checkedRev = if_rev ?? autoRev;
+        if (e instanceof StaleWriteError && id !== undefined && checkedRev !== undefined) {
+          const d = staleDetail(store, id, checkedRev);
+          if (d) return untrustedError(autoRev !== undefined ? `${d.message}. (You gave no if_rev; Monomem checked the revision you were last shown. Nothing was changed.)` : d.message, { stale: d.stale, ...receipt });
         }
         return errorFor(e, receipt);
       }
