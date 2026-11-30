@@ -2275,6 +2275,31 @@ export class Store {
     return rows.map((r) => ({ actor: r.actor ?? "", written_by: r.written_by ?? "", n: Number(r.n), last: r.last }));
   }
 
+  /**
+   * A live note in the same namespace with the same title (ignoring case and spacing) that was created in the last `days` days
+   * by another chat or writer than the one that made `noteId`. Returns ids and labels only. Not a similarity score: a plain
+   * title match, so two chats saving "Deploy target" are told about each other.
+   */
+  sameTitleElsewhere(noteId: number, days = 14): { id: number; by: string } | null {
+    const me = this.db.prepare("SELECT namespace, title, created_at FROM notes WHERE id = ?").get(noteId) as { namespace: string; title: string; created_at: string } | undefined;
+    if (!me || !me.title.trim()) return null;
+    const since = new Date(Date.parse(me.created_at) - days * 86_400_000).toISOString();
+    const mine = this.lastActorOf(noteId) || currentWriter();
+    const rows = this.db
+      .prepare("SELECT id, written_by, created_by, title FROM notes WHERE id <> ? AND namespace = ? AND archived_at IS NULL AND superseded_by IS NULL AND created_at >= ? ORDER BY id DESC LIMIT 200")
+      .all(noteId, me.namespace, since) as Array<{ id: number; written_by: string; created_by: string; title: string }>;
+    const norm = (t: string): string => t.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+    const want = norm(me.title);
+    for (const r of rows) {
+      if (norm(r.title) !== want) continue;
+      if (!this.readVisible(r.id, { hideArchived: true })) continue; // a note this caller may not read is not mentioned
+      const by = (this.db.prepare("SELECT actor FROM change_log WHERE note_id = ? AND kind = 'created' ORDER BY seq ASC LIMIT 1").get(r.id) as { actor: string } | undefined)?.actor || r.created_by || r.written_by;
+      if (by && by === mine) continue; // your own earlier note is not "another chat"
+      return { id: r.id, by };
+    }
+    return null;
+  }
+
   /** How many writes are held for a person in these namespaces (undefined = all). Counts only, no text. */
   heldCount(namespaces?: string[]): number {
     if (namespaces && namespaces.length === 0) return 0;

@@ -9,7 +9,7 @@ import type { LintFinding } from "../lint.js";
 import { assertPlainWriteTags, assertReviewedTag } from "../reserved-tags.js";
 import { prepareNoteUpdate, overwriteNotice, staleDetail } from "../note-update.js";
 import { withFacts, COMMON_FACT_KEYS } from "../facts.js";
-import { scopeAllows, printableWords } from "../security.js";
+import { scopeAllows, printableWords, printable } from "../security.js";
 import { checkFilesInput } from "../code-anchor.js";
 import { maybeEmbed } from "../search-service.js";
 import { scheduleModelCheck } from "../lint-model-run.js";
@@ -216,7 +216,8 @@ export function registerNotesWriteTools(c: McpCtx): void {
         await maybeEmbed(store, created);
         scheduleModelCheck(store, created);
         const sim = store.similarNote(created.id);
-        return untrustedResult(withConflicts(withWarnings({ note: noBody(created), ...receipt, ...(titleGenerated ? { title_generated: `No title was given, so it was made from the body's first line. To change it: memory_save id=${created.id} title="..."` } : {}), ...conflictsField(store, created.id), ...(sim ? { similar_note: { id: sim.id, title: sim.title, hint: `looks similar to #${sim.id} - consider updating it (memory_save with id=${sim.id}) if this is the same thing` } } : {}) }, warnings), store, created, facts));
+        const same = store.sameTitleElsewhere(created.id);
+        return untrustedResult(withConflicts(withWarnings({ note: noBody(created), ...receipt, ...(titleGenerated ? { title_generated: `No title was given, so it was made from the body's first line. To change it: memory_save id=${created.id} title="..."` } : {}), ...conflictsField(store, created.id), ...(same ? { same_title_as: { id: same.id, by: printable(same.by, 60), hint: `another chat already saved a note with this title (#${same.id}): if it is the same thing, edit that one (memory_save with id=${same.id}) and retire this one; otherwise keep both` } } : {}), ...(sim ? { similar_note: { id: sim.id, title: sim.title, hint: `looks similar to #${sim.id} - consider updating it (memory_save with id=${sim.id}) if this is the same thing` } } : {}) }, warnings), store, created, facts));
       } catch (e) {
         const receipt = withReceipt(store.refusedWriteReceipt(e, id));
         if (e instanceof QuarantinedError) return quarantinedResult(e, receipt);
