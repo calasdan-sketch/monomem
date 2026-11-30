@@ -60,3 +60,5 @@ yours early. A claim belongs to the project (namespace) of the window that made 
 
 Directed messages between chats, push notifications, an automatic handoff when a window closes, and a status screen for plain
 `monomem`. Read tools also accept `q`, `search` and `ns` as spellings of `query` and `namespace`, and say so in the reply.
+
+Messages are addressed by name, not by project: any local app that names itself like the target app can read messages sent to that name.

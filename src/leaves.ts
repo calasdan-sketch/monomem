@@ -124,7 +124,7 @@ export function renderLeaves(r: LeavesResult): string[] {
     out.push("INCOMPLETE: no outside attempt was seen, but some steps did not finish (above), so they were not fully checked.");
     return out;
   }
-  out.push("PASS: with default settings, none of these made a connection to any address outside this computer.");
+  out.push("PASS: with default settings, none of these made a watched connection to an address outside this computer (Windows only; see docs/what-leaves.md for what is not watched).");
   out.push("Not covered: commands you run on purpose that use the network (update, importing from a web address, a remote embeddings or sync setting you add), programs Monomem starts that use the network on their own, and what an agent app does with the text Monomem hands it.");
   return out;
 }

@@ -20,3 +20,5 @@ If a note has words from more than one row, the more changeable row wins.
 - It never archives, hides, edits or ranks a note. It only changes the words of advice.
 - It reads English only and can be wrong. "The port is 8443" is a fact that can move; "we never use port 22" is a rule. Both have a port in them, and the rules above call both changing.
 - A note with no cue counts as lasting, so a note that none of the rules recognise is treated exactly as before.
+
+Note: the class comes from cue words in the note text, so the person or agent who writes a note can steer its class by wording. Treat the class as a hint, not a safety control.
