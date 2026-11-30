@@ -5,6 +5,7 @@
 // title or body, so a hostile note cannot put words in front of the model through it (test/inbox-line.test.ts proves it).
 // Labels are claims (a window picks its own app name); they are printable-cleaned and at most 3 are named.
 import type { Store } from "../store.js";
+import { heldCount } from "../store/chat-feed.js";
 import { printable } from "../security.js";
 
 export interface InboxState {
@@ -35,7 +36,7 @@ export function markCaughtUp(st: InboxState, store: Store, now = Date.now()): vo
 export function inboxLine(st: InboxState, store: Store, chat: string, namespaces: string[] | undefined, catchUpTool: string): string | null {
   try {
     const seq = store.maxChangeSeq();
-    const held = store.heldCount(namespaces);
+    const held = heldCount(store, namespaces);
     if (seq === st.lastSeq && held === st.lastHeld) return null; // nothing moved since the last look
     st.lastSeq = seq;
     st.lastHeld = held;

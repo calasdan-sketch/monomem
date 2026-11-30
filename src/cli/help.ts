@@ -1,7 +1,11 @@
 // The CLI help text: the short list (`monomem`), the full list (`monomem help --all`) and one command's lines.
 import { OLD_COMMANDS } from "./verbs.js";
+import { DB_PATH } from "../config.js";
+import { firstRunLines } from "./chats.js";
 
 function shortUsage(): void {
+  const first = firstRunLines(DB_PATH);
+  if (first) console.log(first);
   console.log(
     [
       "monomem <command>      ('monomem help --all' lists every command and option)",

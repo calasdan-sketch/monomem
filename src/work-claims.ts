@@ -5,6 +5,7 @@
 // reply (never in the inbox line or the server instructions, which hold counts and labels only).
 import type { Store } from "./store.js";
 import { ValidationError } from "./errors.js";
+import { deleteMeta, metaRows } from "./store/chat-feed.js";
 
 export const CLAIM_DEFAULT_MINUTES = 30;
 export const CLAIM_MAX_MINUTES = 240;
@@ -41,12 +42,12 @@ function parse(raw: string | null): WorkClaim | null {
 
 /** Every claim that has not run out, newest expiry last. Expired ones are removed here. */
 export function activeClaims(store: Store, now = Date.now()): WorkClaim[] {
-  const rows = store.db.prepare("SELECT key, value FROM _meta WHERE key LIKE ?").all(PREFIX + "%") as Array<{ key: string; value: string }>;
+  const rows = metaRows(store, PREFIX);
   const live: WorkClaim[] = [];
   for (const r of rows) {
     const c = parse(r.value);
     if (c && Date.parse(c.until) > now) live.push(c);
-    else store.db.prepare("DELETE FROM _meta WHERE key = ?").run(r.key);
+    else deleteMeta(store, r.key);
   }
   return live.sort((a, b) => a.until.localeCompare(b.until));
 }
@@ -74,6 +75,6 @@ export function releaseWork(store: Store, chat: string, whatIn: unknown, now = D
   const key = keyOf(what);
   const cur = activeClaims(store, now).find((c) => keyOf(c.what) === key);
   if (!cur || cur.by !== chat) return { released: false };
-  store.db.prepare("DELETE FROM _meta WHERE key = ?").run(key);
+  deleteMeta(store, key);
   return { released: true };
 }

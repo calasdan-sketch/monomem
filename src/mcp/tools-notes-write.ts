@@ -20,6 +20,7 @@ import { checkEvidenceInput } from "../store/evidence.js";
 import { zInt, zTags, zFacts, noBody, untrustedResult, untrustedError, quarantinedResult, withConflicts, withWarnings, errorResult, errorFor } from "./shared.js";
 import type { McpCtx } from "./context.js";
 import { partialBody } from "../partial-edit.js";
+import { lastActorOf, sameTitleElsewhere } from "../store/chat-feed.js";
 
 export function registerNotesWriteTools(c: McpCtx): void {
   const { server, store, scope, denyIfUnder, nsActive, ownNs, grants, noNote, conn, seenRevs } = c;
@@ -195,7 +196,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
             : { namespace, title, body, tags, source, forget_after, confidence, sensitivity, outside, derived_from };
           // Auto-CAS: no if_rev, but this window was shown the note and ANOTHER chat has changed it since: check against what it saw.
           const seen = seenRevs.get(id);
-          if (if_rev === undefined && conn.chat && seen !== undefined && store.lastActorOf(id) !== conn.chat) autoRev = seen;
+          if (if_rev === undefined && conn.chat && seen !== undefined && lastActorOf(store, id) !== conn.chat) autoRev = seen;
           const result = store.update(id, patch, { ifRev: if_rev ?? autoRev ?? partialRev, lintWarnings: warnings });
           if (!result) return errorResult(`no note with id ${id}`);
           const { unchanged, ...updated } = result;
@@ -232,7 +233,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
         await maybeEmbed(store, created);
         scheduleModelCheck(store, created);
         const sim = store.similarNote(created.id);
-        const same = store.sameTitleElsewhere(created.id);
+        const same = sameTitleElsewhere(store, created.id);
         return untrustedResult(withConflicts(withWarnings({ note: noBody(created), ...receipt, ...(titleGenerated ? { title_generated: `No title was given, so it was made from the body's first line. To change it: memory_save id=${created.id} title="..."` } : {}), ...conflictsField(store, created.id), ...(same ? { same_title_as: { id: same.id, by: printable(same.by, 60), hint: `another chat already saved a note with this title (#${same.id}): if it is the same thing, edit that one (memory_save with id=${same.id}) and retire this one; otherwise keep both` } } : {}), ...(sim ? { similar_note: { id: sim.id, title: sim.title, hint: `looks similar to #${sim.id} - consider updating it (memory_save with id=${sim.id}) if this is the same thing` } } : {}) }, warnings), store, created, facts));
       } catch (e) {
         const receipt = withReceipt(store.refusedWriteReceipt(e, id));
@@ -240,7 +241,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
         const checkedRev = if_rev ?? autoRev ?? partialRevSeen;
         if (e instanceof StaleWriteError && id !== undefined && checkedRev !== undefined) {
           const d = staleDetail(store, id, checkedRev);
-          if (d) return untrustedError(autoRev !== undefined || partialRevSeen !== undefined ? `${d.message}. (You gave no if_rev; Monomem checked the revision this edit was made from. Nothing was changed.)` : d.message, { stale: d.stale, ...receipt });
+          if (d) return untrustedError(if_rev !== undefined ? d.message : `${d.message}. (You gave no if_rev; Monomem checked the revision ${autoRev !== undefined ? "you were last shown" : "this edit was made from"}. Nothing was changed.)`, { stale: d.stale, ...receipt });
         }
         return errorFor(e, receipt);
       }

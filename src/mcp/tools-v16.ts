@@ -10,6 +10,7 @@ import { COMMON_FACT_KEYS } from "../facts.js";
 import { UNTRUSTED_BANNER, printable } from "../security.js";
 import { currentWriter } from "../actor.js";
 import { claimWork, releaseWork } from "../work-claims.js";
+import { recentActors } from "../store/chat-feed.js";
 import { bestPassage } from "../search-service.js";
 import { NEW_TOOLS, OLD_TOOL_ALIASES, withToolHints } from "./tool-names.js";
 import { errorResult, untrustedResult, zFacts, zTags } from "./shared.js";
@@ -304,7 +305,7 @@ function claimAction(c: McpCtx, action: string, a: Record<string, unknown>): unk
 function whoamiAction(c: McpCtx): unknown {
   const denied = c.denyIfUnder("read");
   if (denied) return errorResult(denied);
-  const rows = c.store.recentActors(new Date(Date.now() - 24 * 3_600_000).toISOString(), c.nsActive ? c.readable() : undefined);
+  const rows = recentActors(c.store, new Date(Date.now() - 24 * 3_600_000).toISOString(), c.nsActive ? c.readable() : undefined);
   const out = {
     chat: c.conn.chat ?? null,
     writer: currentWriter() || null,

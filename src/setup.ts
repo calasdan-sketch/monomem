@@ -13,6 +13,7 @@
 // Files are re-read right before the write and the edit is re-applied to what is there NOW, because Claude Code rewrites
 // ~/.claude.json while it runs; a change made in between is kept, not overwritten.
 
+import { closingCheckLines } from "./setup/check-lines.js";
 import { copyFileSync, existsSync, rmSync, writeFileSync, fsyncSync, closeSync, openSync, mkdirSync, readFileSync, lstatSync, realpathSync, renameSync, statSync, unlinkSync, writeSync, chmodSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -104,9 +105,7 @@ export interface SetupOptions {
   /** A data folder other than ~/.monomem (from MONOMEM_HOME in this shell): written into each app entry's env too. */
   home?: string;
   noTestNote: boolean;
-  noDoctor: boolean;
-  /** Print every line of the closing check (default: only what needs a look, plus one count line). */
-  verbose?: boolean;
+  noDoctor: boolean; verbose?: boolean; // verbose: every line of the closing check, not only what needs a look
   /** "auto" (default), "node" (absolute node + cli.js) or "npx". */
   command: "auto" | "node" | "npx";
   /** Wire the app to the running HTTP server with its own key (so its sensitivity limit applies) instead of the stdio command. */
@@ -228,8 +227,7 @@ export const HOOKS_DECLINED_FILE = "setup-hooks-declined";
 /** From the npx cache: is the same version also installed globally? Returns that cli.js, a path that is not deleted from time to time. */
 export function detectGlobalCli(e: SetupEnv): string | undefined {
   try {
-    // One command string on Windows (npm is a .cmd file there, so it needs a shell): the args-array form with shell:true prints Node's DEP0190 warning, which looks like a bug to a newcomer.
-    const r = e.platform === "win32" ? spawnSync("npm root -g", { encoding: "utf8", shell: true, timeout: 15_000 }) : spawnSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 15_000 });
+    const r = e.platform === "win32" ? spawnSync("npm root -g", { encoding: "utf8", shell: true, timeout: 15_000 }) /* one string: the args array with shell:true prints DEP0190 */ : spawnSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 15_000 });
     const root = r.status === 0 ? (String(r.stdout).trim().split("\n").pop() ?? "").trim() : "";
     if (!root) return undefined;
     const pkg = join(root, "monomem");
@@ -2294,14 +2292,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     if (primaryDb !== DB_PATH) env.MONOMEM_DB_PATH = primaryDb;
     const self = selfCommand(["doctor"], selfOf(e));
     const r = spawnSync(self.command, self.args, { env, encoding: "utf8", timeout: 60_000 });
-    const lines = `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n").filter((l) => l.trim());
-    if (opts.verbose) for (const l of lines) io.out("  " + l);
-    else {
-      // Default: one count line plus the lines that need a look (warn / fail) and the verdict. --verbose prints all of them.
-      io.out(`  ${lines.filter((l) => /^\s*\[ok\]/.test(l)).length} checks passed.`);
-      for (const l of lines) if (/^\s*\[(warn|fail)\]/.test(l) || /^\s*Verdict:/.test(l)) io.out("  " + l);
-      io.out("  Every line of the check: monomem setup --verbose, or monomem check --setup.");
-    }
+    for (const l of closingCheckLines(`${r.stdout ?? ""}${r.stderr ?? ""}`, opts.verbose)) io.out(l);
   }
 
   // 4. Re-check after a moment: a running Claude Code may rewrite its file from an older copy in memory.

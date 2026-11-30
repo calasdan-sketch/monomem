@@ -502,7 +502,7 @@ export interface ChangeEntry {
    * not_written_by feed filters match THIS (event) value.
    */
   written_by: string;
-  /** Which chat window or token made this change (change_log.actor): a label, like written_by a claim for a local window. Absent when unknown. */
+  /** Chat window or token that made this change (change_log.actor); a claim for a local window. */
   actor?: string;
   /** `<server_id>/<written_by>`: the event writer's stable id ("" = unknown). */
   writer_id: string;
@@ -2257,54 +2257,6 @@ export class Store {
       /* directory unreadable */
     }
     return out.sort((a, b) => a.path.localeCompare(b.path));
-  }
-
-  /** The actor (chat label or token label) of the newest change to a note; "" when unknown. */
-  lastActorOf(noteId: number): string {
-    const r = this.db.prepare("SELECT actor FROM change_log WHERE note_id = ? ORDER BY seq DESC LIMIT 1").get(noteId) as { actor: string } | undefined;
-    return r?.actor ?? "";
-  }
-
-  /** Which chat windows / tokens made changes since `sinceIso` (labels and counts only), newest first. Used by `monomem who` and the whoami action. */
-  recentActors(sinceIso: string, namespaces?: string[]): Array<{ actor: string; written_by: string; n: number; last: string }> {
-    if (namespaces && namespaces.length === 0) return [];
-    const ns = namespaces ? ` AND namespace IN (${namespaces.map(() => "?").join(",")})` : "";
-    const rows = this.db
-      .prepare(`SELECT actor, written_by, COUNT(*) AS n, MAX(changed_at) AS last FROM change_log WHERE changed_at >= ?${ns} GROUP BY actor, written_by ORDER BY last DESC LIMIT 50`)
-      .all(sinceIso, ...(namespaces ?? [])) as Array<{ actor: string; written_by: string; n: number; last: string }>;
-    return rows.map((r) => ({ actor: r.actor ?? "", written_by: r.written_by ?? "", n: Number(r.n), last: r.last }));
-  }
-
-  /**
-   * A live note in the same namespace with the same title (ignoring case and spacing) that was created in the last `days` days
-   * by another chat or writer than the one that made `noteId`. Returns ids and labels only. Not a similarity score: a plain
-   * title match, so two chats saving "Deploy target" are told about each other.
-   */
-  sameTitleElsewhere(noteId: number, days = 14): { id: number; by: string } | null {
-    const me = this.db.prepare("SELECT namespace, title, created_at FROM notes WHERE id = ?").get(noteId) as { namespace: string; title: string; created_at: string } | undefined;
-    if (!me || !me.title.trim()) return null;
-    const since = new Date(Date.parse(me.created_at) - days * 86_400_000).toISOString();
-    const mine = this.lastActorOf(noteId) || currentWriter();
-    const rows = this.db
-      .prepare("SELECT id, written_by, created_by, title FROM notes WHERE id <> ? AND namespace = ? AND archived_at IS NULL AND superseded_by IS NULL AND created_at >= ? ORDER BY id DESC LIMIT 200")
-      .all(noteId, me.namespace, since) as Array<{ id: number; written_by: string; created_by: string; title: string }>;
-    const norm = (t: string): string => t.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-    const want = norm(me.title);
-    for (const r of rows) {
-      if (norm(r.title) !== want) continue;
-      if (!this.readVisible(r.id, { hideArchived: true })) continue; // a note this caller may not read is not mentioned
-      const by = (this.db.prepare("SELECT actor FROM change_log WHERE note_id = ? AND kind = 'created' ORDER BY seq ASC LIMIT 1").get(r.id) as { actor: string } | undefined)?.actor || r.created_by || r.written_by;
-      if (by && by === mine) continue; // your own earlier note is not "another chat"
-      return { id: r.id, by };
-    }
-    return null;
-  }
-
-  /** How many writes are held for a person in these namespaces (undefined = all). Counts only, no text. */
-  heldCount(namespaces?: string[]): number {
-    if (namespaces && namespaces.length === 0) return 0;
-    const ns = namespaces ? ` AND namespace IN (${namespaces.map(() => "?").join(",")})` : "";
-    return Number((this.db.prepare(`SELECT COUNT(*) AS c FROM quarantine WHERE 1 = 1${ns}${this.ceilingSql()}`).get(...(namespaces ?? [])) as { c: number }).c);
   }
 
   /** Highest change_log sequence number (0 when empty): a cheap "has anything changed?" stamp. */

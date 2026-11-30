@@ -4,6 +4,7 @@
 // note must not be able to put words into this high-trust channel). Not used over HTTP: there the text stays the same for
 // every connection.
 import type { Store } from "../store.js";
+import { heldCount } from "../store/chat-feed.js";
 
 const SHARING = [
   "Other chats (other windows and apps) share this memory. When a reply ends with an \"Inbox:\" line, call memory_catch_up to read what changed.",
@@ -16,7 +17,7 @@ export function buildInstructions(base: string, store: Store, local: boolean, na
   try {
     const page = store.changes({ since: new Date(now - 24 * 3_600_000).toISOString(), namespaces, limit: 1 });
     const total = page.counts.total;
-    const held = store.heldCount(namespaces);
+    const held = heldCount(store, namespaces);
     if (total || held) {
       const parts: string[] = [];
       if (total) parts.push(`${total} ${total === 1 ? "change" : "changes"} in the last 24 hours`);
