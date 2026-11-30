@@ -5,7 +5,7 @@ import readline from "node:readline";
 import { SELF_CLI, serviceLaunch } from "./self.js";
 import { parseFlags, str, terminalIO, errorLine } from "./cli/shared.js";
 import { usage, helpFor, printCommandHelp } from "./cli/help.js";
-import { GUESSED_WORD_HINTS, firstRunLines } from "./cli/chats.js";
+import { GUESSED_WORD_HINTS, firstRunLines } from "./cli/first-run.js";
 import { gatePinned, gateOutside, requireOperator } from "./operator-gate.js";
 import { actorStore, setProcessWriter } from "./actor.js";
 import type { RestatedNote } from "./search-service.js";
