@@ -2265,6 +2265,16 @@ export class Store {
     return r?.actor ?? "";
   }
 
+  /** Which chat windows / tokens made changes since `sinceIso` (labels and counts only), newest first. Used by `monomem who` and the whoami action. */
+  recentActors(sinceIso: string, namespaces?: string[]): Array<{ actor: string; written_by: string; n: number; last: string }> {
+    if (namespaces && namespaces.length === 0) return [];
+    const ns = namespaces ? ` AND namespace IN (${namespaces.map(() => "?").join(",")})` : "";
+    const rows = this.db
+      .prepare(`SELECT actor, written_by, COUNT(*) AS n, MAX(changed_at) AS last FROM change_log WHERE changed_at >= ?${ns} GROUP BY actor, written_by ORDER BY last DESC LIMIT 50`)
+      .all(sinceIso, ...(namespaces ?? [])) as Array<{ actor: string; written_by: string; n: number; last: string }>;
+    return rows.map((r) => ({ actor: r.actor ?? "", written_by: r.written_by ?? "", n: Number(r.n), last: r.last }));
+  }
+
   /** How many writes are held for a person in these namespaces (undefined = all). Counts only, no text. */
   heldCount(namespaces?: string[]): number {
     if (namespaces && namespaces.length === 0) return 0;

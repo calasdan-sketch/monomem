@@ -54,3 +54,16 @@ test("a connection with no chat label keeps the old per-app marker", async () =>
   assert.equal(r.consumer, "stdio_app");
   await a.close(); store.close();
 });
+
+test("memory_catch_up whoami names this chat and the other chats that wrote lately (labels and counts)", async () => {
+  const store = new Store(":memory:");
+  const a = await openChat(store, "claude-code@aaaa");
+  const b = await openChat(store, "cursor@bbbb");
+  await b.call("memory_save", { title: "From cursor", body: "text" });
+  const me = await a.call("memory_catch_up", { action: "whoami" });
+  assert.equal(me.chat, "claude-code@aaaa");
+  assert.deepEqual(me.others_last_24h.map((o: any) => [o.chat, o.changes]), [["cursor@bbbb", 1]]);
+  assert.match(me.note, /claim/);
+  assert.doesNotMatch(JSON.stringify(me), /From cursor/);
+  await a.close(); await b.close(); store.close();
+});

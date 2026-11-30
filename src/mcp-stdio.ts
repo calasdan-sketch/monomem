@@ -67,7 +67,7 @@ server.server.oninitialized = (): void => {
   const c = server.server.getClientVersion();
   stdio.writer = adoptClientWriter(c?.name, stdio.writer);
   conn.chat = chatLabel(stdio.writer); // this window's own name and marker (a claim like the app name, not a login) // no MONOMEM_CLIENT: stdio:<app> from the handshake, so apps get their own flood budget
-  audit({ op: "mcp.connect", label: stdio.writer, kind: "connection", detail: `claimed clientInfo: ${printable(c?.name, 60)} ${printable(c?.version, 30)}` });
+  audit({ op: "mcp.connect", label: stdio.writer, kind: "connection", detail: `claimed clientInfo: ${printable(c?.name, 60)} ${printable(c?.version, 30)}; chat ${conn.chat}` });
   // C18: an app that launches this server outside the project (Cursor's global config, Claude Desktop, Codex) can still say
   // which workspace it has open (MCP roots). A single file:// root becomes the folder later writes record (notes.writer_cwd),
   // so session start can rank this project's notes first. No roots, an error or a slow answer: the launch folder stays.

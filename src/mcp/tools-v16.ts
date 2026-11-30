@@ -7,7 +7,8 @@
 import { z } from "zod";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { COMMON_FACT_KEYS } from "../facts.js";
-import { UNTRUSTED_BANNER } from "../security.js";
+import { UNTRUSTED_BANNER, printable } from "../security.js";
+import { currentWriter } from "../actor.js";
 import { bestPassage } from "../search-service.js";
 import { NEW_TOOLS, OLD_TOOL_ALIASES, withToolHints } from "./tool-names.js";
 import { errorResult, zFacts, zTags } from "./shared.js";
@@ -159,10 +160,10 @@ function specs(nsActive: boolean): Spec[] {
       name: "memory_catch_up",
       title: "Catch up",
       description: "Call at the start of a session: what changed since this app last looked, plus open tasks and handoffs. Advances this app's last-looked mark.",
-      actions: { catch_up: "catch_up", changes: "memory_since", ack: "memory_ack" },
+      actions: { catch_up: "catch_up", changes: "memory_since", ack: "memory_ack", whoami: WHOAMI_ACTION },
       compact: true,
       shape: {
-        action: z.enum(["catch_up", "changes", "ack"]).optional().describe("catch_up (default): all. changes: the feed only. ack: confirm a page, with ack_token."),
+        action: z.enum(["catch_up", "changes", "ack", "whoami"]).optional().describe("catch_up (default): all. changes: the feed only. ack: confirm a page, with ack_token. whoami: this chat's name."),
         since: z.string().optional().describe('changes: "24h", an ISO time, or "last".'),
         ...(nsActive ? {} : { namespace: z.string().optional().describe("Project. Default: default.") }),
         ack_token: z.string().optional().describe("ack: the token from the reply being confirmed."),
@@ -263,6 +264,8 @@ function specs(nsActive: boolean): Spec[] {
 
 /** An action served here, not by a 1.5 tool: memory_usage health (Fix it with your agent). */
 const HEALTH_ACTION = "(health)";
+/** memory_catch_up whoami: this chat's label and the other chats that wrote in the last 24 hours (labels and counts only). */
+const WHOAMI_ACTION = "(whoami)";
 
 /**
  * memory_usage health: the `monomem check` lines (warnings only, each with its "Ask your agent" sentence) as text.
@@ -274,6 +277,19 @@ async function healthAction(c: McpCtx): Promise<unknown> {
   const { runHealth, renderHealth } = await import("../health.js");
   const r = await runHealth({ readOnly: true });
   return { content: [{ type: "text", text: renderHealth(r, false) }] };
+}
+
+function whoamiAction(c: McpCtx): unknown {
+  const denied = c.denyIfUnder("read");
+  if (denied) return errorResult(denied);
+  const rows = c.store.recentActors(new Date(Date.now() - 24 * 3_600_000).toISOString(), c.nsActive ? c.readable() : undefined);
+  const out = {
+    chat: c.conn.chat ?? null,
+    writer: currentWriter() || null,
+    others_last_24h: rows.filter((r) => (r.actor || r.written_by) !== c.conn.chat).map((r) => ({ chat: printable(r.actor || r.written_by || "unknown", 60), changes: r.n, last: r.last })),
+    note: "A chat name is a claim by the app, not a login: it tells your windows apart, it does not prove who is behind one.",
+  };
+  return { content: [{ type: "text", text: JSON.stringify(out) }] };
 }
 
 /** Tools whose 1.5 handler takes the action itself (memory_held, memory_trust): it is passed on, defaulting to list. */
@@ -347,7 +363,7 @@ function missingAction(s: Spec, actionNames: string[], rest: Record<string, unkn
 export function registerV16Tools(c: McpCtx): void {
   const { registerRaw, oldTools, profile, enabled, nsActive } = c;
   for (const s of specs(nsActive)) {
-    const sources = [...new Set(Object.values(s.actions))].filter((o) => o !== HEALTH_ACTION);
+    const sources = [...new Set(Object.values(s.actions))].filter((o) => o !== HEALTH_ACTION && o !== WHOAMI_ACTION);
     if (!sources.some((o) => oldTools.has(o))) continue; // none of its 1.5 tools is offered here (the local guard, a profile)
     if (profile.legacy ? s.name === "memory_history" || s.name === "memory_rollback" : enabled && !enabled.has(s.name)) continue;
     const actionNames = Object.keys(s.actions);
@@ -364,6 +380,7 @@ export function registerV16Tools(c: McpCtx): void {
         const action = single ? actionNames[0] : typeof given === "string" ? given : actionNames[0];
         const oldName = s.actions[action];
         if (oldName === HEALTH_ACTION) return healthAction(c);
+        if (oldName === WHOAMI_ACTION) return whoamiAction(c);
         const old = oldName ? oldTools.get(oldName) : undefined;
         if (!old) return errorResult(`${s.name} action "${action}" is not available on this connection`);
         const oldArgs: Record<string, unknown> = {};

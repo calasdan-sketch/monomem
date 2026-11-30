@@ -23,7 +23,7 @@ const COMMANDS = [
   "encrypt", "meter", "receipts", "why", "never-show", "supersede", "history", "pin", "unpin", "rollback", "bench", "drill", "health", "audit", "verify-receipt",
   "add", "show", "ls", "forget", "edit", "connect", "open", "label", "scrub", "purge-deleted", "pii", "digest", "safety-report", "demo", "snippet", "confirm", "review", "taint", "config", "service", "stale", "project-rules", "update", "stop", "commit-trail", "backfill-marks",
   "help", "--help", "-h", "--version", "-v", "version",
-  "check", "activity", "tidy", "keys", "settings", "replace", "tasks", "oauth", "drift", "audit-memory", "prune", "handoff", "tools", "rescan", "lint-model", "verify-lossless", "integrity", "crash-check", "report", "blame", "ask",
+  "check", "activity", "tidy", "keys", "settings", "replace", "tasks", "oauth", "drift", "audit-memory", "prune", "handoff", "tools", "rescan", "lint-model", "verify-lossless", "integrity", "crash-check", "report", "blame", "ask", "who", "say", "tail",
 ];
 
 /** Plain edit distance; the command list is tiny, so the simple version is fine. */
@@ -2152,6 +2152,7 @@ async function main(): Promise<void> {
       await runnerStatusCmd();
       break;
     case "watch":
+    case "tail":
       await watchCmd();
       break;
     case "export":
@@ -2234,6 +2235,12 @@ async function main(): Promise<void> {
       break;
     case "add":
       await (await import("./everyday-cli.js")).addCmd(process.argv.slice(3));
+      break;
+    case "who":
+      await (await import("./cli/chats.js")).whoCmd();
+      break;
+    case "say":
+      await (await import("./cli/chats.js")).sayCmd(process.argv.slice(3));
       break;
     case "show":
       await (await import("./everyday-cli.js")).showCmd(process.argv.slice(3));
