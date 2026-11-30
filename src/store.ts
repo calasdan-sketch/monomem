@@ -502,6 +502,8 @@ export interface ChangeEntry {
    * not_written_by feed filters match THIS (event) value.
    */
   written_by: string;
+  /** Which chat window or token made this change (change_log.actor): a label, like written_by a claim for a local window. Absent when unknown. */
+  actor?: string;
   /** `<server_id>/<written_by>`: the event writer's stable id ("" = unknown). */
   writer_id: string;
   /**
@@ -2261,6 +2263,13 @@ export class Store {
   lastActorOf(noteId: number): string {
     const r = this.db.prepare("SELECT actor FROM change_log WHERE note_id = ? ORDER BY seq DESC LIMIT 1").get(noteId) as { actor: string } | undefined;
     return r?.actor ?? "";
+  }
+
+  /** How many writes are held for a person in these namespaces (undefined = all). Counts only, no text. */
+  heldCount(namespaces?: string[]): number {
+    if (namespaces && namespaces.length === 0) return 0;
+    const ns = namespaces ? ` AND namespace IN (${namespaces.map(() => "?").join(",")})` : "";
+    return Number((this.db.prepare(`SELECT COUNT(*) AS c FROM quarantine WHERE 1 = 1${ns}${this.ceilingSql()}`).get(...(namespaces ?? [])) as { c: number }).c);
   }
 
   /** Highest change_log sequence number (0 when empty): a cheap "has anything changed?" stamp. */
@@ -6733,7 +6742,7 @@ export class Store {
                   WHEN EXISTS (SELECT 1 FROM change_log b WHERE b.note_id = e.note_id AND b.kind = 'created' AND b.seq > ? AND b.seq <= ?${evSql}) THEN 'created'
                   ELSE 'updated' END AS kind,
              e.note_id AS id, e.namespace AS namespace, e.title AS title, e.source AS source,
-             e.changed_at AS at, e.rev AS rev, e.written_by AS written_by,
+             e.changed_at AS at, e.rev AS rev, e.written_by AS written_by, e.actor AS actor,
              ${cur.writer} AS cur_writer, (n.id IS NOT NULL) AS live,
              (n.archived_at IS NOT NULL AND n.superseded_by IS NULL) AS forgotten,
              ${cur.attWriter} AS cur_att_writer, ${cur.attBy} AS cur_att_by, ${cur.merged} AS cur_merged
@@ -6759,6 +6768,7 @@ export class Store {
       at: string;
       rev: number | null;
       written_by: string | null;
+      actor: string | null;
       cur_writer: string | null;
       live: number;
       forgotten: number;
@@ -6789,6 +6799,7 @@ export class Store {
         title: Number(r.forgotten) === 1 ? "" : r.title,
         source: r.source ?? "",
         written_by: r.written_by ?? "",
+        ...(r.actor ? { actor: r.actor } : {}),
         writer_id: makeWriterId(sid, r.written_by ?? ""),
         // A live note always reports its writer ("" = unknown); a deleted note
         // reports the author recorded when it was deleted (absent for rows

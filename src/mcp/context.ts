@@ -18,6 +18,7 @@ import { toolProfile, newName, NEW_TOOLS, withToolHints, type ToolProfile } from
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
 import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
+import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
 
 /**
  * The 1.5 names each agent was already told the new name of. Keyed by the read-taint set: one per stdio process, one
@@ -136,6 +137,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
         },
         () => {
           const fb0 = store.bodyIndexFallbacks();
+          if (conn.chat && FEED_READS.has(name as string)) markCaughtUp(inbox, store); // the chat is reading the feed: what it holds is seen
           const out = (handler as (...x: unknown[]) => unknown)(...args);
           // R1-05: EVERY reply that hands this connection an unconfirmed note marks it, not only the read tools (a metadata edit,
           // a task claim and a history call echo the text too). The access log stays for read tools only.
@@ -146,7 +148,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
             const n = store.bodySearchNotice(fb0);
             return n ? withFields(r, { body_search: n }) : r;
           };
-          const tracked = (r: unknown): unknown => trackSeen(name as string, r);
+          const tracked = (r: unknown): unknown => withInbox(name as string, trackSeen(name as string, r));
           return marked instanceof Promise ? marked.then(note).then(tracked) : tracked(note(marked));
       });
     }
@@ -165,6 +167,17 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
       /* not JSON: nothing to remember */
     }
     return r;
+  };
+
+  // The inbox line (inbox.ts): for a stdio window only. Added as a second text block, never inside the JSON the model parses.
+  const inbox = newInboxState();
+  const FEED_READS = new Set(["catch_up", "memory_since"]);
+  const withInbox = (tool: string, r: unknown): unknown => {
+    if (!conn.chat || FEED_READS.has(tool)) return r;
+    const res = r as { isError?: boolean; content?: unknown[] } | undefined;
+    if (!res || res.isError || !Array.isArray(res.content)) return r;
+    const line = inboxLine(inbox, store, conn.chat, nsActive ? readable() : undefined, profile.legacy ? "catch_up" : "memory_catch_up");
+    return line ? { ...res, content: [...res.content, { type: "text", text: line }] } : r;
   };
 
   const markReads = (tool: string, a: Record<string, unknown> | undefined, out: unknown): unknown => {
