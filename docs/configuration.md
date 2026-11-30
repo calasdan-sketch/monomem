@@ -13,6 +13,7 @@ All environment variables are optional. This table lists **every** `MONOMEM_*` v
 | `MONOMEM_WAIT_MAX_PER_NAMESPACE` | `32` | Live wait: max parked requests per namespace scope, across all tokens |
 | `MONOMEM_WAIT_MAX_TOTAL` | `64` | Live wait: max parked requests per process |
 | `MONOMEM_AUDIT_LOG` | `<data dir>/audit.log` | Audit log path (create/update/delete, task / handoff / catch_up / approve entries with the token label and kind; never note text or tokens) |
+| `MONOMEM_LEAVES_LOG` | unset | Internal: set by `monomem leaves` for the processes it checks, naming the file the watcher writes outside-connection attempts to. You do not set it |
 | `MONOMEM_AUDIT_MAX_BYTES` | `5000000` | Rotate audit.log when it reaches this size (`0` = never) |
 | `MONOMEM_AUDIT_KEEP` | `5` | Rotated audit files kept (`audit.log.1` ... `.N`). These two also rotate `server.log` (what a server started with `start --log`, `monomem open` or `monomem service` prints) |
 | `MONOMEM_SERVICE` | unset | Set to `1` by the Windows task that `monomem service install` creates. Nothing reads it: it is there so the task line never starts with a quote, which cmd.exe would strip. Do not set it yourself |

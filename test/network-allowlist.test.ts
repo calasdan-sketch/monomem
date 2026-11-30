@@ -21,6 +21,7 @@ const ALLOWED = new Map([
   ["src/recall.ts", 1], // the recall hook asks that proven local server for body matches (POST /relevant)
   ["src/update.ts", 3], // `monomem update` (typed only, never in hooks): the latest release from api.github.com, then its archive + SHA256SUMS; after a dashboard update, is the restarted server up? (127.0.0.1 only)
   ["src/cli/stop.ts", 1], // `monomem stop`: does the server `monomem open` started still answer? (127.0.0.1 only)
+  ["src/leaves.ts", 1], // `monomem leaves` (typed only): one deliberate request to monomem-canary.invalid, caught and BLOCKED by the watcher before anything is sent, to prove the watcher works
   ["src/attack-sets/index.ts", 1], // `monomem check --attacks --set poisonedrag-nq` (typed only): the pinned PoisonedRAG file from raw.githubusercontent.com, SHA-256 checked
 ]);
 const CALL = /\bfetch\(|\bhttps?\.(?:request|get)\(|new WebSocket\(|\bnet\.connect\(|\btls\.connect\(/g;
