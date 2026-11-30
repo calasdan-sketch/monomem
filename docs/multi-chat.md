@@ -51,6 +51,10 @@ yours early. Claim text is written by an agent, so it is treated as untrusted da
 - `monomem tail`: the live feed of changes (the same as `monomem watch`).
 - `monomem say "use the staging DB today"`: a note tagged `broadcast`, written as you, that expires in a day. Chats see it as
   a change in their inbox line and read it with `memory_catch_up`. It is an ordinary note: agents can read it, nothing makes them obey it.
+- `monomem send <chat|app> "text"`: a message for one chat (`claude-code@7f3a`) or every window of an app (`claude-code`). It is not
+  put into any chat. A chat that has one waiting sees `messages_waiting: N` in `memory_catch_up` and reads the text only by calling
+  `memory_catch_up` with `action: "inbox"` (once per chat). It expires in 24 hours (at most 7 days), is marked as untrusted data, and never
+  appears in the Inbox line or the server instructions. The target name is a claim, not a login: any local program can use any name.
 
 ## Not done yet
 

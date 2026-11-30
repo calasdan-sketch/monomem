@@ -10,6 +10,7 @@ import { runnerStatus } from "../liveness.js";
 import { audit } from "../security.js";
 import { maybeEmbed } from "../search-service.js";
 import { activeClaims } from "../work-claims.js";
+import { countMessages } from "../messages.js";
 import { textResult, zInt, untrustedResult, INCLUDE_DISTRUSTED_SHAPE, WRITER_FILTER_SHAPE, NOTE_WRITER_SHAPE, writerFilterArgs, noteWriterArgs, quarantinedResult, withWarnings, errorResult, errorFor, STDIO_ADMIN_HINT } from "./shared.js";
 import type { McpCtx } from "./context.js";
 
@@ -352,7 +353,8 @@ export function registerTaskTools(c: McpCtx): void {
           });
         }
         const claims = conn.chat ? activeClaims(store).map((k) => ({ what: k.what, by: k.by, until: k.until, ...(k.by === conn.chat ? { mine: true } : {}) })) : [];
-        return untrustedResult({ ...out, ...(claims.length ? { claims } : {}), searchedNamespaces: namespaces ?? [] });
+        const waiting = conn.chat ? countMessages(store, conn.chat) : 0;
+        return untrustedResult({ ...out, ...(claims.length ? { claims } : {}), ...(waiting ? { messages_waiting: waiting } : {}), searchedNamespaces: namespaces ?? [] });
       } catch (e) {
         return errorFor(e);
       }

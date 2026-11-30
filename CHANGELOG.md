@@ -15,7 +15,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `same_title_as` when another chat saved the same title in the last 14 days.
 - `monomem who`, `monomem tail` (same as watch) and `monomem say "text"` (a one-day broadcast note).
 - `memory_save` can `append` or replace one exact `old_text` with `new_text` on an existing note, checked against the revision it was made from.
-- `memory_search` and `memory_save` descriptions open with "Use when ..."; read tools accept `q`, `search`, `ns` and name the spelling they used. The default tool schema stays under half the 1.5 size (10,539 characters now).
+- `memory_search` and `memory_save` descriptions open with "Use when ..."; read tools accept `q`, `search`, `ns` and name the spelling they used. The default tool schema stays under half the 1.5 size (10,556 characters now).
+- `monomem send <chat|app> "text"` leaves a message for one chat or app; `memory_catch_up` shows only a count (`messages_waiting`) and returns the text on `action: "inbox"`. Expires, scoped, never in the Inbox line.
 
 ### Speed and ease
 - `monomem check` and `monomem report` are faster: throwaway bench stores skip the per-file Windows ACL call and fsync (real stores are unchanged); the hygiene line uses cached vector lengths and looks at the newest 400 notes (`review duplicates` still scans more).

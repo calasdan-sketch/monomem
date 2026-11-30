@@ -56,3 +56,29 @@ export async function sayCmd(args: string[]): Promise<void> {
     store.close();
   }
 }
+
+/** `monomem send <chat|app> "text"`: a directed message, read only when that chat asks (memory_catch_up action=inbox). */
+export async function sendCmd(args: string[]): Promise<void> {
+  const [to, ...rest] = args.filter((a) => !a.startsWith("--"));
+  const text = rest.join(" ").trim();
+  if (!to || !text) {
+    console.error('Usage: monomem send <chat|app> "text"   e.g. monomem send claude-code@7f3a "use the staging DB" (see who: monomem who). Read only when the chat calls memory_catch_up with action=inbox.');
+    process.exit(1);
+  }
+  const { DB_PATH } = await import("../config.js");
+  const { Store, ValidationError } = await import("../store.js");
+  const { sendMessage } = await import("../messages.js");
+  const store = new Store(DB_PATH);
+  try {
+    const m = sendMessage(store, to, text, "cli");
+    console.log(`Sent to ${m.to}. It is not pushed into any chat: ${m.to.includes("@") ? "that chat" : "each window of that app"} sees a count at its next catch-up and reads the text only by asking (action=inbox). It expires in ${Math.round((Date.parse(m.until) - Date.parse(m.at)) / 3_600_000)} hours.`);
+  } catch (e) {
+    if (e instanceof ValidationError) {
+      console.error(`Not sent: ${e.message}`);
+      process.exit(1);
+    }
+    throw e;
+  } finally {
+    store.close();
+  }
+}
