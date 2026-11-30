@@ -28,7 +28,7 @@ describe("cli help", () => {
       assert.match(r.stdout, /^monomem ls\n\n {2}show <id> \| ls \[--ns x\]/, args.join(" "));
     }
     for (const c of ["edit", "forget", "unpin"]) assert.doesNotMatch(run([c, "--help"]).stdout, /no extra options/, c);
-    assert.equal(run(["help", "nosuchcmd"]).stdout, general, "an unknown word falls back to the general help");
+    assert.ok(general.endsWith(run(["help", "nosuchcmd"]).stdout), "an unknown word falls back to the general help (the first-run lines aside)");
     const hook = spawnSync(process.execPath, [CLI, "hook", "--help"], { encoding: "utf8", input: "", env: { ...process.env, NO_COLOR: "1" } });
     assert.equal(hook.status, 0);
     assert.match(hook.stdout, /hook <session-start\|.*file-context\|action-guard>/);
@@ -77,4 +77,30 @@ test("help --all mentions every real command (aliases and flags excepted)", asyn
   const words = new Set(all.split(/[^A-Za-z0-9:-]+/));
   const missing = listed.filter((c) => !aliases.has(c) && !words.has(c));
   assert.deepEqual(missing, []);
+});
+
+describe("cli first-time help and word hints", () => {
+  const home = mkdtempSync(join(tmpdir(), "monomem-e5-"));
+  const runIn = (h: string, args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NO_COLOR: "1", MONOMEM_HOME: h, ONEMEMORY_HOME: h } as NodeJS.ProcessEnv });
+  test("a fresh data folder: help starts with the demo and setup commands", () => {
+    const r = runIn(home, ["help"]);
+    const top = r.stdout.split("\n").slice(0, 3).join("\n");
+    assert.match(top, /monomem demo --open/);
+    assert.match(top, /monomem setup/);
+  });
+  test("an existing database: no first-time lines", () => {
+    const h = mkdtempSync(join(tmpdir(), "monomem-e5b-"));
+    assert.equal(runIn(h, ["add", "hello there note"]).status, 0);
+    assert.doesNotMatch(runIn(h, ["help"]).stdout, /New here\?/);
+    rmSync(h, { recursive: true, force: true });
+  });
+  test("guessed words name the real command", () => {
+    for (const [w, want] of [["remember", /monomem add/], ["find", /monomem search/], ["list", /monomem ls/], ["status", /monomem check/], ["remove", /monomem archive/]] as const) {
+      const r = runIn(home, [w]);
+      assert.equal(r.status, 1, w);
+      assert.match(r.stderr, want, w);
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
 });

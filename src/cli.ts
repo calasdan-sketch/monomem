@@ -50,6 +50,14 @@ const VERB_HINTS: Record<string, string> = {
     "  A forgotten note:               monomem restore <id>",
     "  The last setup run:             monomem setup --undo",
   ].join("\n"),
+  remember: "There is no 'remember' command. To save a note: monomem add \"text\"",
+  save: "There is no 'save' command. To save a note: monomem add \"text\"",
+  note: "There is no 'note' command. To save a note: monomem add \"text\"   (read one: monomem show <id>)",
+  find: "There is no 'find' command. To search your notes: monomem search \"words\"",
+  query: "There is no 'query' command. To search your notes: monomem search \"words\"",
+  remove: "There is no 'remove' command. To hide a note: monomem archive <id>   (to forget it: monomem forget <id>)",
+  list: "There is no 'list' command. To list your notes: monomem ls",
+  status: "There is no 'status' command. To check that everything works: monomem check",
   approve: "There is no 'approve' command. To approve a held write: monomem review held approve <id>   (see them: monomem review held list)",
   reject: "There is no 'reject' command. To reject a held write: monomem review held reject <id>   (see them: monomem review held list)",
   distrust:
@@ -2402,7 +2410,12 @@ async function main(): Promise<void> {
       const sub = process.argv[3];
       if (sub && Object.hasOwn(VERB_HINTS, sub.toLowerCase())) console.log(VERB_HINTS[sub.toLowerCase()]);
       else if (sub && sub !== "all" && !sub.startsWith("-") && helpFor(sub)) printCommandHelp(sub);
-      else usage(process.argv.includes("--all") || sub === "all");
+      else {
+        // A first-time visitor (no data yet) gets the two commands that matter before the list. Nothing is created or changed.
+        const { DB_PATH } = await import("./config.js");
+        if (!sub && !(await import("node:fs")).existsSync(DB_PATH)) console.log("New here?  monomem demo --open   shows what it does in 60 seconds.\n           monomem setup       connects your agents (shows the change, asks first).\n");
+        usage(process.argv.includes("--all") || sub === "all");
+      }
       break;
     }
     default:
