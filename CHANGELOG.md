@@ -6,6 +6,23 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Many chats, one memory (local stdio connections; see docs/multi-chat.md)
+- Each window gets a chat name (`claude-code@7f3a`): its own catch-up mark, and every change records which chat made it. A claim, not a login.
+- A chat edit with no `if_rev` to a note another chat changed since it was shown is refused with the diff (auto compare-and-swap).
+- An `Inbox:` line after a tool reply when other chats changed memory or a write is held; counts and names only, never titles or text.
+- The server instructions of a local window carry two sharing lines and a counts-only sentence about memory right now.
+- `memory_catch_up` gains `whoami`, `claim` and `release` (advisory work claims that expire); catch_up lists active claims.
+- `same_title_as` when another chat saved the same title in the last 14 days.
+- `monomem who`, `monomem tail` (same as watch) and `monomem say "text"` (a one-day broadcast note).
+- `memory_save` can `append` or replace one exact `old_text` with `new_text` on an existing note, checked against the revision it was made from.
+- `memory_search` and `memory_save` descriptions open with "Use when ..."; read tools accept `q`, `search`, `ns` and name the spelling they used. The default tool schema stays under half the 1.5 size (10,539 characters now).
+
+### Speed and ease
+- `monomem check` and `monomem report` are faster: throwaway bench stores skip the per-file Windows ACL call and fsync (real stores are unchanged); the hygiene line uses cached vector lengths and looks at the newest 400 notes (`review duplicates` still scans more).
+- `rollback --writer <name>` without `--since` looks back 24 hours, says so, and still asks before changing anything.
+- Setup's closing check prints one count line plus what needs a look (`--verbose` prints all); no Node DEP0190 warning on Windows.
+- `monomem` (help) on a fresh install starts with the demo and setup commands; more guessed words (remember, find, list, status, remove) get a hint.
+
 ## [1.8.0] - 2026-11-26
 
 ### blame, ask, recall rate
