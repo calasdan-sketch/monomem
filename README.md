@@ -4,11 +4,6 @@
 
 **Shared memory for your AI agents, with an undo button.**
 
-```
-npx monomem demo --open     # 60 seconds, throwaway store, nothing of yours is touched
-npx monomem setup           # connect your agents: shows the change first, asks, undo with: monomem setup --undo
-```
-
 Monomem is one local memory that Claude Code, Cursor, Codex, Gemini CLI and your other agents all read and write. Every note says which agent wrote it, writes that match a known attack pattern wait for you, and one command (`monomem rollback --writer <name>`) undoes what one agent wrote.
 
 Everything stays in one file on your own computer: no cloud account, no API keys, no model in the write path.
