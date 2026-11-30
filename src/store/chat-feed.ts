@@ -59,3 +59,11 @@ export function metaRows(s: Store, prefix: string): Array<{ key: string; value: 
 export function deleteMeta(s: Store, key: string): void {
   s.db.prepare("DELETE FROM _meta WHERE key = ?").run(key);
 }
+
+/** The writers (as `written_by` names, the ones rollback takes) with the most changes since `sinceIso`, busiest first. Names and counts only. */
+export function busiestWriters(s: Store, sinceIso: string, limit = 8): Array<{ writer: string; n: number }> {
+  const rows = s.db
+    .prepare("SELECT written_by AS writer, COUNT(*) AS n FROM change_log WHERE changed_at >= ? AND written_by <> '' GROUP BY written_by ORDER BY n DESC, writer ASC LIMIT ?")
+    .all(sinceIso, limit) as Array<{ writer: string; n: number }>;
+  return rows.map((r) => ({ writer: r.writer, n: Number(r.n) }));
+}
