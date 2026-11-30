@@ -124,6 +124,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
         {
           label: conn.label ?? "",
           authed: conn.authed === true,
+          ...(conn.chat ? { chat: conn.chat } : {}),
           ...(conn.maxSensitivity !== undefined ? { maxSensitivity: conn.maxSensitivity } : {}),
           canDeclassify: scopeAllows(scope, "admin"),
           taint: connTaint(),
@@ -315,11 +316,11 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
     return namespace ? [namespace] : undefined;
   };
   const writeScope = (): { namespace?: string } => (nsActive ? { namespace: ownNs } : {});
-  // No consumer given: this connection's own writer (the token label, or stdio:<app>), so two apps sharing one store
-  // each keep their own "last" marker instead of moving one shared "default" marker for each other.
+  // No consumer given: this connection's own name (the token label, else the stdio window's chat label like claude-code@7f3a,
+  // else stdio:<app>), so two apps AND two windows of one app sharing one store each keep their own "last" marker instead of moving one shared "default" marker for each other.
   // A consumer key allows only [A-Za-z0-9._@-], so "stdio:claude-code" is kept as "stdio_claude-code".
   const ownConsumer = (consumer: string | undefined): string | undefined =>
-    consumer ?? ((conn.label || currentWriter()).replace(/[^A-Za-z0-9._@-]/g, "_").slice(0, 64) || undefined);
+    consumer ?? ((conn.label || conn.chat || currentWriter()).replace(/[^A-Za-z0-9._@-]/g, "_").slice(0, 64) || undefined);
 
   return { server, store, scope, opts, conn, enabled, profile, oldTools, oldCallable, localGuard, taintedReads, connTaint, has, withWhen, registerRaw, runTool, markReads, logRead, denyIfUnder, nsActive, ownNs, grants, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, isArchivedVisible, noNote, readOne, readScope, writeScope, ownConsumer };
 }

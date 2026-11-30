@@ -48,7 +48,7 @@ import { CHANGE_LOG_RETENTION_DAYS, FTS_PREFIX_OPT, SQL_NOW, DEFAULT_NAMESPACE }
 import { expandIdentifiers } from "./query-expand.js";
 export { CHANGE_LOG_RETENTION_DAYS, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
 import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad } from "./crypto.js";
-import { currentActor, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
+import { currentActor, currentChat, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
 import { redact } from "./redact.js";
 import {
   ORIGIN_PREFIX,
@@ -2417,7 +2417,7 @@ export class Store {
    * keeps actor ''.
    */
   private installActorStamp(): void {
-    this.db.function("om_actor", { deterministic: false }, () => currentActor());
+    this.db.function("om_actor", { deterministic: false }, () => currentActor() || currentChat()); // a keyless stdio window records its chat label here
     this.db.function("om_writer", { deterministic: false }, () => currentWriter());
     this.db.exec(`
       DROP TRIGGER IF EXISTS temp.om_actor_stamp;

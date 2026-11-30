@@ -327,6 +327,8 @@ export interface ConnectionCtx {
   taintedReads?: ReadTaint;
   /** 1.5.0: the folder a local (stdio) server was launched in; hook-session taint is matched by it (ActorRef.cwd). */
   cwd?: string;
+  /** The chat label of this stdio connection (chat.ts), set once the app has said its name. A claim, not a login. */
+  chat?: string;
 }
 
 /**
