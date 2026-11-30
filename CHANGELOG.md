@@ -4,13 +4,18 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims
 to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.9.0] - 2026-11-30
+
+Upgrade and downgrade: the database schema stays at v23, so a 1.8.0 store opens in 1.9.0 with no migration step, and 1.8.0 opens a store 1.9.0 has used. Work claims and `send` messages live in the `_meta` table; 1.8.0 ignores those rows. After upgrading, run `monomem setup` again so app entries name 1.9.0 (see docs/upgrading.md).
+
+Known limits in this release: the export formats have no command yet (library only); claims and messages are advice from a local app, not a login; chat names are chosen by apps (the Inbox line no longer shows them; `whoami` does, marked as untrusted data); the default tool schema has 10 characters of headroom under its test limit; one chat holds at most 5 claims, 50 in all.
 
 ### Many chats, one memory (local stdio connections; see docs/multi-chat.md)
 - Each window gets a chat name (`claude-code@7f3a`): its own catch-up mark, and every change records which chat made it. A claim, not a login.
 - A chat edit with no `if_rev` to a note another chat changed since it was shown is refused with the diff (auto compare-and-swap).
 - An `Inbox:` line after a tool reply when other chats changed memory or a write is held; counts only (not even chat names, because an app picks its own name), never titles or text.
 - The server instructions of a local window carry two sharing lines and a counts-only sentence about memory right now.
+- Review fixes: work claims belong to a project and are shown only to windows that can read it; one chat holds at most 5 claims; the Inbox line shows counts of chats, not their names; `whoami` is marked as untrusted data; a window with a sensitivity ceiling gets no change counts in its briefing; `memory_archive` is refused (with the diff) when another chat changed the note since this window was shown it; chat names have 6 hex digits; the per-window memory of seen revisions is capped at 5,000 notes.
 - `memory_catch_up` gains `whoami`, `claim` and `release` (advisory work claims that expire); catch_up lists active claims.
 - `same_title_as` when another chat saved the same title in the last 14 days.
 - `monomem who`, `monomem tail` (same as watch) and `monomem say "text"` (a one-day broadcast note).
