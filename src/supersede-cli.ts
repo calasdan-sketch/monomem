@@ -288,6 +288,13 @@ export async function rollbackCli(store: Store, args: string[], io: CliIO, calle
     if (dryRun) flags["dry-run"] = true;
     if (flags.note !== undefined) return (await import("./cli/forensics.js")).noteRollbackCli(store, flags, io, caller);
     const json = flags.json === true;
+    // The README's headline command is `rollback --writer <name>`: with a writer and no --since it looks back 24 h. Still a preview
+    // first, and nothing changes without "yes" or --yes, so a short default is safe; --since 7d reaches further.
+    const sinceGiven = !!s(flags.since)?.trim();
+    if (!sinceGiven && s(flags.writer)?.trim() && flags.since === undefined) {
+      flags.since = "24h";
+      if (!json) io.out("No --since given: looking back 24 hours. Add --since 7d (or 30m, an ISO time) to change that.");
+    }
     if (!s(flags.since)?.trim()) {
       const w = s(flags.writer)?.trim() || "<writer>";
       io.err(`Error: --since is required: how far back to undo, an ISO time or a duration (30m, 2h, 7d). Example: monomem rollback --writer ${w} --since 2h`);

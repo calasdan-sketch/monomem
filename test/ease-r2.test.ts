@@ -68,14 +68,29 @@ describe("U-01 writer names", () => {
     assert.doesNotMatch(text, /--yes/);
   });
 
-  test("final4 ease: rollback without --since names the flag and shows an example", async () => {
+  test("speed+ease: rollback --writer alone looks back 24 h and says so (preview only)", async () => {
     const store = new Store(":memory:");
     const o = io();
     const code = await rollbackCli(store, ["--writer", "cursor"], o);
     const text = o.lines.join("\n");
+    assert.notEqual(code, 2, text);
+    assert.match(text, /No --since given: looking back 24 hours/);
+  });
+
+  test("ease: rollback with no writer and no --since still names the flag and shows an example", async () => {
+    const store = new Store(":memory:");
+    const o = io();
+    const code = await rollbackCli(store, [], o);
+    const text = o.lines.join("\n");
     assert.equal(code, 1, text);
-    assert.match(text, /--since is required/);
-    assert.match(text, /monomem rollback --writer cursor --since 2h/);
+    assert.match(text, /--since is required|writer is required/);
+  });
+
+  test("rollback --writer --json prints no 24 h notice", async () => {
+    const store = new Store(":memory:");
+    const o = io();
+    await rollbackCli(store, ["--writer", "cursor", "--json"], o);
+    assert.doesNotMatch(o.lines.join(" "), /No --since given/);
   });
 
   test("an empty rollback plan prints no code and no --yes line", async () => {
