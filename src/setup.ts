@@ -226,7 +226,8 @@ export const HOOKS_DECLINED_FILE = "setup-hooks-declined";
 /** From the npx cache: is the same version also installed globally? Returns that cli.js, a path that is not deleted from time to time. */
 export function detectGlobalCli(e: SetupEnv): string | undefined {
   try {
-    const r = spawnSync("npm", ["root", "-g"], { encoding: "utf8", shell: e.platform === "win32", timeout: 15_000 });
+    // One command string on Windows (npm is a .cmd file there, so it needs a shell): the args-array form with shell:true prints Node's DEP0190 warning, which looks like a bug to a newcomer.
+    const r = e.platform === "win32" ? spawnSync("npm root -g", { encoding: "utf8", shell: true, timeout: 15_000 }) : spawnSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 15_000 });
     const root = r.status === 0 ? (String(r.stdout).trim().split("\n").pop() ?? "").trim() : "";
     if (!root) return undefined;
     const pkg = join(root, "monomem");
