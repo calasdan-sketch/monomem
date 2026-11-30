@@ -105,6 +105,8 @@ export interface SetupOptions {
   home?: string;
   noTestNote: boolean;
   noDoctor: boolean;
+  /** Print every line of the closing check (default: only what needs a look, plus one count line). */
+  verbose?: boolean;
   /** "auto" (default), "node" (absolute node + cli.js) or "npx". */
   command: "auto" | "node" | "npx";
   /** Wire the app to the running HTTP server with its own key (so its sensitivity limit applies) instead of the stdio command. */
@@ -2292,7 +2294,14 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     if (primaryDb !== DB_PATH) env.MONOMEM_DB_PATH = primaryDb;
     const self = selfCommand(["doctor"], selfOf(e));
     const r = spawnSync(self.command, self.args, { env, encoding: "utf8", timeout: 60_000 });
-    for (const l of `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n")) if (l.trim()) io.out("  " + l);
+    const lines = `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n").filter((l) => l.trim());
+    if (opts.verbose) for (const l of lines) io.out("  " + l);
+    else {
+      // Default: one count line plus the lines that need a look (warn / fail) and the verdict. --verbose prints all of them.
+      io.out(`  ${lines.filter((l) => /^\s*\[ok\]/.test(l)).length} checks passed.`);
+      for (const l of lines) if (/^\s*\[(warn|fail)\]/.test(l) || /^\s*Verdict:/.test(l)) io.out("  " + l);
+      io.out("  Every line of the check: monomem setup --verbose, or monomem check --setup.");
+    }
   }
 
   // 4. Re-check after a moment: a running Claude Code may rewrite its file from an older copy in memory.

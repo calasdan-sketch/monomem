@@ -415,8 +415,19 @@ describe("setup: making the change", () => {
     assert.match(io.all(), /monomem check --setup:/);
     // Whatever Node is running this suite -- 22 and 24 are both supported, so
     // do not hard-code one of them here.
-    assert.match(io.all(), new RegExp(`Node ${process.versions.node.replace(/\./g, "\\.")}`));
+    assert.match(io.all(), /\d+ checks passed\./); // the closing check is one count line plus what needs a look; --verbose prints every line
+    assert.doesNotMatch(io.all(), /database OK at/); // default is the short form; the full lines are under --verbose
+  });
+  test("--verbose prints every line of the closing check", async () => {
+    const s = sandbox({ env: { HOME: "", MONOMEM_HOME: "" } as NodeJS.ProcessEnv });
+    // Only the variables the child needs; nothing else of the developer's environment is passed on.
+    s.e.env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: s.home, USERPROFILE: s.home, MONOMEM_HOME: join(s.root, "om-home") } as NodeJS.ProcessEnv;
+    write(ccFile(s.home), REAL_CLAUDE_JSON);
+    s.e.execPath = process.execPath;
+    const io = makeIO();
+    assert.equal(await runSetup(s.e, io, { ...opts({ yes: true, db: s.db, noTestNote: true }), noDoctor: false, verbose: true }), 0);
     assert.match(io.all(), /database OK at/);
+    assert.doesNotMatch(io.all(), /\d+ checks passed\./);
   });
 });
 
