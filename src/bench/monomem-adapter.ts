@@ -101,6 +101,15 @@ export class MonomemAdapter implements MemoryAdapter {
   constructor(private readonly seedDb?: string) {}
 
   async open(world: WorldSpec): Promise<void> {
+    try {
+      await this.openInner(world);
+    } catch (e) {
+      setSkipFileAcl(false); // a failed start must not leave later key files without their file permissions
+      throw e;
+    }
+  }
+
+  private async openInner(world: WorldSpec): Promise<void> {
     await this.close();
     this.dir = mkdtempSync(join(tmpdir(), "monomem-bench-"));
     // Ctrl-C or a crash must not leave the throwaway folder behind (best effort: the exit handler can only do sync work).

@@ -11,9 +11,10 @@ const SHARING = [
   "Before a long edit to a note, memory_read it again: another chat may have changed it, and an out-of-date edit is refused with a diff.",
 ];
 
-export function buildInstructions(base: string, store: Store, local: boolean, namespaces: string[] | undefined, now = Date.now()): string {
+export function buildInstructions(base: string, store: Store, local: boolean, namespaces: string[] | undefined, now = Date.now(), counts = true): string {
   if (!local) return base;
   const lines = [base, ...SHARING];
+  if (!counts) return lines.join("\n"); // a window with a sensitivity ceiling: the counts would include notes it may not see
   try {
     const page = store.changes({ since: new Date(now - 24 * 3_600_000).toISOString(), namespaces, limit: 1 });
     const total = page.counts.total;

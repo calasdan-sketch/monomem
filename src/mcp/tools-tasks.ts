@@ -352,7 +352,7 @@ export function registerTaskTools(c: McpCtx): void {
             detail: `consumer=${out.changes.consumer} total=${out.changes.counts.total}${out.changes.ack_token ? " manual-ack" : " marker-advanced"}${out.changes.acked ? " acked" : ""}`,
           });
         }
-        const claims = conn.chat ? activeClaims(store).map((k) => ({ what: k.what, by: k.by, until: k.until, ...(k.by === conn.chat ? { mine: true } : {}) })) : [];
+        const claims = conn.chat ? activeClaims(store, Date.now(), c.nsActive ? c.readable() : undefined).map((k) => ({ what: k.what, by: k.by, until: k.until, ...(k.by === conn.chat ? { mine: true } : {}) })) : [];
         const waiting = conn.chat ? countMessages(store, conn.chat) : 0;
         return untrustedResult({ ...out, ...(claims.length ? { claims } : {}), ...(waiting ? { messages_waiting: waiting } : {}), searchedNamespaces: namespaces ?? [] });
       } catch (e) {

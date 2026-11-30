@@ -297,7 +297,7 @@ function claimAction(c: McpCtx, action: string, a: Record<string, unknown>): unk
   const me = c.conn.chat ?? currentWriter();
   if (!me) return errorResult("this connection has no chat name, so it cannot hold a claim");
   try {
-    const r = action === "release" ? releaseWork(c.store, me, a.what) : claimWork(c.store, me, a.what, a.minutes);
+    const r = action === "release" ? releaseWork(c.store, me, a.what, Date.now(), c.nsActive ? c.ownNs : "") : claimWork(c.store, me, a.what, a.minutes, Date.now(), c.nsActive ? c.ownNs : "");
     // The claim text is the agent's own words: the reply is marked as data like every reply that echoes agent text.
     return untrustedResult({ ...r, advisory: "A claim tells other chats what you are on. It does not stop anyone from editing, and it expires by itself." });
   } catch (e) {
@@ -324,7 +324,8 @@ function whoamiAction(c: McpCtx): unknown {
     others_last_24h: rows.filter((r) => (r.actor || r.written_by) !== c.conn.chat).map((r) => ({ chat: printable(r.actor || r.written_by || "unknown", 60), changes: r.n, last: r.last })),
     note: "A chat name is a claim by the app, not a login: it tells your windows apart, it does not prove who is behind one.",
   };
-  return { content: [{ type: "text", text: JSON.stringify(out) }] };
+  // Chat names are chosen by the apps, so the reply is marked as data like any text an outsider can write.
+  return untrustedResult(out);
 }
 
 /** Tools whose 1.5 handler takes the action itself (memory_held, memory_trust): it is passed on, defaulting to list. */

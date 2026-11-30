@@ -7,11 +7,11 @@ import { Store } from "../src/store.js";
 import { chatLabel, newChatId } from "../src/chat.js";
 import { openChat } from "./chat-helpers.js";
 
-test("chatLabel: app name plus 4 hex digits, usable as a feed consumer name", () => {
-  assert.match(chatLabel("stdio:claude-code"), /^claude-code@[0-9a-f]{4}$/);
-  assert.match(chatLabel("stdio"), /^stdio@[0-9a-f]{4}$/);
+test("chatLabel: app name plus 6 hex digits, usable as a feed consumer name", () => {
+  assert.match(chatLabel("stdio:claude-code"), /^claude-code@[0-9a-f]{6}$/);
+  assert.match(chatLabel("stdio"), /^stdio@[0-9a-f]{6}$/);
   assert.equal(chatLabel("stdio:cursor", "ab12"), "cursor@ab12");
-  assert.match(newChatId(), /^[0-9a-f]{4}$/);
+  assert.match(newChatId(), /^[0-9a-f]{6}$/);
 });
 
 test("two windows of one app keep separate catch_up markers", async () => {

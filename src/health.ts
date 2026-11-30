@@ -367,7 +367,7 @@ export async function runHealth(o: HealthOpts = {}): Promise<HealthReport> {
             hygiene = c.empty + c.restated + c.duplicate
               ? `${plural(c.empty, "empty note")}, ${plural(c.restated, "note")} restated but never retired, ${c.duplicate} ${c.duplicate === 1 ? "group" : "groups"} of duplicates: monomem review duplicates lists each with its fix`
               : "no empty notes, no notes restated but never retired, no duplicates";
-            if (notes > HYGIENE_NEWEST) hygiene += ` (newest ${HYGIENE_NEWEST} notes; monomem review duplicates scans more)`;
+            if (notes > HYGIENE_NEWEST) hygiene = `checked the newest ${HYGIENE_NEWEST} of ${notes} notes by id (a note edited recently but made long ago counts as old; monomem review duplicates scans all): ${hygiene}`;
           } catch (e) {
             hygiene = `could not be checked: ${(e as Error).message}`;
           }

@@ -1,12 +1,10 @@
 // The inbox line: one short sentence added to a tool reply when other chats changed memory (or a write is held for a person)
 // since this chat last caught up. It works in every MCP client (no push needed) and costs one cheap query per reply.
 //
-// Safety: the line is server-written fixed text built from COUNTS and chat/writer LABELS only. It never contains a note's
+// Safety: the line is server-written fixed text built from COUNTS only (not even chat labels: an app picks its own name, so a label is attacker-chosen text). It never contains a note's
 // title or body, so a hostile note cannot put words in front of the model through it (test/inbox-line.test.ts proves it).
-// Labels are claims (a window picks its own app name); they are printable-cleaned and at most 3 are named.
 import type { Store } from "../store.js";
 import { heldCount } from "../store/chat-feed.js";
-import { printable } from "../security.js";
 
 export interface InboxState {
   /** Changes at or before this seq are already seen (set by catch_up / memory_since). Undefined: use `sinceIso`. */
@@ -19,7 +17,6 @@ export interface InboxState {
 }
 
 const FIRST_WINDOW_MS = 24 * 3_600_000; // the same window catch_up uses for a chat that has never looked
-const MAX_NAMED = 3;
 
 export const newInboxState = (now = Date.now()): InboxState => ({ fromSeq: undefined, sinceIso: new Date(now - FIRST_WINDOW_MS).toISOString(), lastSeq: -1, lastHeld: -1, shownTotal: 0, shownHeld: 0 });
 
@@ -46,10 +43,10 @@ export function inboxLine(st: InboxState, store: Store, chat: string, namespaces
     st.shownTotal = total;
     st.shownHeld = held;
     if (!grew || (total === 0 && held === 0)) return null;
-    const who = [...new Set(page.changes.map((c) => c.actor || c.written_by).filter(Boolean))];
-    const named = who.slice(0, MAX_NAMED).map((w) => printable(w, 40)).join(", ") + (who.length > MAX_NAMED ? ` and ${who.length - MAX_NAMED} more` : "");
+    // Chat labels are chosen by the apps, so the line says how many chats, never which.
+    const chats = new Set(page.changes.map((c) => c.actor || c.written_by).filter(Boolean)).size;
     const parts: string[] = [];
-    if (total) parts.push(`${total} ${total === 1 ? "change" : "changes"} by other chats${named ? ` (${named})` : ""}`);
+    if (total) parts.push(`${total} ${total === 1 ? "change" : "changes"} by ${chats > 1 ? `${chats} other chats` : "1 other chat"}`);
     if (held) parts.push(`${held} ${held === 1 ? "write" : "writes"} held for a person to review`);
     return `Inbox: ${parts.join("; ")}. ${total ? `Call ${catchUpTool} to read ${total === 1 ? "it" : "them"}.` : "Nothing for you to do."}`;
   } catch {

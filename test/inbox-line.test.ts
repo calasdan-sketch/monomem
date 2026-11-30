@@ -16,10 +16,10 @@ test("another chat's write shows up as one Inbox line on the next reply, once, a
   const r1 = await b.raw("memory_search", { query: "deploy" });
   const line = inboxOf(r1);
   assert.ok(line, JSON.stringify(r1.content));
-  assert.match(line!, /^Inbox: 1 change by other chats \(claude-code@aaaa\)\. Call memory_catch_up to read it\.$/);
+  assert.match(line!, /^Inbox: 1 change by 1 other chat\. Call memory_catch_up to read it\.$/);
   assert.equal(inboxOf(await b.raw("memory_search", { query: "deploy" })), undefined, "not repeated while nothing new");
   await a.call("memory_save", { title: "Second one", body: "more" });
-  assert.match(inboxOf(await b.raw("memory_search", { query: "deploy" }))!, /2 changes by other chats/);
+  assert.match(inboxOf(await b.raw("memory_search", { query: "deploy" }))!, /2 changes by 1 other chat/);
   await b.call("memory_catch_up", {});
   assert.equal(inboxOf(await b.raw("memory_search", { query: "deploy" })), undefined, "after catch_up the line is gone");
   assert.equal(inboxOf(await a.raw("memory_search", { query: "deploy" })), undefined, "a chat is never told about its own writes");
