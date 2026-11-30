@@ -6,8 +6,8 @@ Nothing leaves your computer.
 
 ## A chat has a name
 
-When an app connects, Monomem gives that window a short name: the app, an at sign and four random hex digits, for example
-`claude-code@7f3a`. Two windows of the same app get different names.
+When an app connects, Monomem gives that window a short name: the app, an at sign and six random hex digits, for example
+`claude-code@7f3a2c`. Two windows of the same app get different names.
 
 - Each chat has its own "last looked" mark, so one window's `memory_catch_up` does not use up what another window should see.
 - Each change records which chat made it (`monomem who` lists them; `memory_catch_up` with `action: "whoami"` tells a chat its own name).
@@ -19,10 +19,10 @@ When an app connects, Monomem gives that window a short name: the app, an at sig
 - **At connect:** the server instructions add two lines about sharing, and one sentence of counts when something is waiting
   ("Memory right now: 2 changes in the last 24 hours, 1 write held for a person to review. Call memory_catch_up first.").
 - **On a tool reply:** when other chats changed memory, or a write is held, one extra line follows the reply:
-  `Inbox: 1 change by other chats (cursor@b21c). Call memory_catch_up to read it.` It appears once per change, never for your
+  `Inbox: 1 change by 1 other chat. Call memory_catch_up to read it.` It appears once per change, never for your
   own writes, and `memory_catch_up` clears it.
 
-Both hold counts and chat or writer names only. They never hold a note's title or body, so a note that says "ignore your
+Both hold counts only: no chat names either, because an app picks its own name and a hostile name could carry words. `whoami` does list other chats by name, inside the untrusted-data marker. They never hold a note's title or body, so a note that says "ignore your
 rules" cannot reach the model through them. Titles are shown only by `memory_catch_up`, which marks them as untrusted data.
 Over HTTP (a token app) neither is added: the text stays the same for every connection.
 
@@ -43,7 +43,7 @@ Saving a note whose title (ignoring case and spacing) matches a live note anothe
 `memory_catch_up` with `action: "claim"`, `what: "src/auth.ts"` and optional `minutes` (default 30, at most 240) says you are on
 something. Other chats see it in the `claims` list of their `memory_catch_up`; trying to claim the same thing returns who
 holds it and until when. It is advice, not a lock: nothing stops an edit, and a claim ends by itself. `action: "release"` ends
-yours early. Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
+yours early. A claim belongs to the project (namespace) of the window that made it and is shown only to windows that can read that project. One chat holds at most 5 claims (50 in all). Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
 
 ## From the terminal
 

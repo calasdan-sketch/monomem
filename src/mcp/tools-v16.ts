@@ -140,7 +140,7 @@ function specs(nsActive: boolean): Spec[] {
       name: "memory_archive",
       title: "Archive a note",
       description:
-        "Archive a note that is wrong or no longer wanted and has no newer replacement (if it does, use memory_replace). It disappears from search and listings but is not erased. Agents cannot restore or delete an archived note, on purpose: only a person can, so tell the user, and ask first if unsure.",
+        "Archive a note that is wrong or no longer wanted and has no newer replacement (if it does, use memory_replace). It leaves search and listings but is not erased. Agents cannot restore or delete an archived note, on purpose: only a person can, so tell the user, and ask first if unsure.",
       actions: { archive: "state_delete" },
       annotations: { destructiveHint: true },
       shape: { id: num().describe("Id of the note to archive.") },
