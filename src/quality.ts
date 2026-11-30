@@ -177,7 +177,7 @@ export async function qualityReport(store: Store, namespaces?: string[], only?: 
       type: "contradiction",
       namespace: c.namespace,
       ids: c.ids,
-      detail: `#${c.ids[0]} and #${c.ids[1]} may contradict each other: ${c.why}`,
+      detail: `#${c.ids[0]} and #${c.ids[1]} may contradict each other: ${c.why}. ${c.advice}`,
       fix: `monomem replace --old ${c.ids[0]} --new-id ${c.ids[1]}`,
       alt: byIdAll.has(c.ids[0]) ? "this only previews and asks first; if both are right, ignore it" : undefined,
     });
