@@ -3,7 +3,7 @@
 // with a wrong-typed argument is a tool error that names the argument, the type it needs and the type it got.
 
 import type { z } from "zod";
-import { errorResult } from "./shared.js";
+import { errorResult, withFields } from "./shared.js";
 import type { McpCtx } from "./context.js";
 import { guardInitialize } from "./rpc-errors.js";
 
@@ -64,6 +64,25 @@ export function plainArgError(tool: string, err: z.ZodError, args: unknown): str
   return `${tool}: ${sentence}${more > 0 ? ` (and ${more} more problem${more === 1 ? "" : "s"})` : ""}. Nothing was done.`;
 }
 
+/** Read tools only: a wrong argument NAME that has one obvious meaning is accepted, and the reply says so. Writes are never aliased. */
+const READ_ALIAS_TOOLS = new Set(["memory_search", "memory_list", "memory_read", "state_search", "state_list", "state_read", "state_relevant"]);
+const READ_ALIASES: Record<string, string> = { q: "query", search: "query", ns: "namespace" };
+
+/** Renames q / search / ns to the argument the read tool has. Returns the new arguments and what was renamed. */
+export function applyReadAliases(tool: string, args: Record<string, unknown>, shapeKeys: ReadonlySet<string>): { args: Record<string, unknown>; used: string[] } {
+  if (!READ_ALIAS_TOOLS.has(tool)) return { args, used: [] };
+  const out = { ...args };
+  const used: string[] = [];
+  for (const [from, to] of Object.entries(READ_ALIASES)) {
+    if (from in out && !shapeKeys.has(from) && shapeKeys.has(to) && !(to in out)) {
+      out[to] = out[from];
+      delete out[from];
+      used.push(`${from} -> ${to}`);
+    }
+  }
+  return { args: out, used };
+}
+
 type RawHandler = (req: unknown, extra: unknown) => Promise<unknown>;
 
 /**
@@ -88,14 +107,25 @@ export function guardToolCalls(c: McpCtx): void {
       throw invalidParams(`params.arguments must be an object of named values, for example {"query": "deploy"}; ${typeWord(args)} was sent.`);
     }
     const tool = tools?.[name];
+    let callReq = req;
+    let aliasUsed: string[] = [];
+    const keys = (tool?.inputSchema as { shape?: object } | undefined)?.shape;
+    if (keys && args !== undefined) {
+      const r = applyReadAliases(name, args as Record<string, unknown>, new Set(Object.keys(keys)));
+      if (r.used.length) {
+        aliasUsed = r.used;
+        callReq = { ...(req as object), params: { ...params, arguments: r.args } };
+      }
+    }
     if (tool && tool.enabled !== false && tool.inputSchema?.safeParse) {
       try {
-        const parsed = tool.inputSchema.safeParse(args ?? {});
-        if (!parsed.success && parsed.error) return errorResult(plainArgError(name, parsed.error, args ?? {}));
+        const parsed = tool.inputSchema.safeParse((callReq as { params: { arguments?: unknown } }).params.arguments ?? {});
+        if (!parsed.success && parsed.error) return errorResult(plainArgError(name, parsed.error, (callReq as { params: { arguments?: unknown } }).params.arguments ?? {}));
       } catch {
         /* a schema that cannot be run twice (async): the SDK's own check below still applies */
       }
     }
-    return inner(req, extra);
+    const out = await inner(callReq, extra);
+    return aliasUsed.length ? withFields(out, { alias_used: `accepted ${aliasUsed.join(", ")}; use the second name next time` }) : out;
   });
 }
