@@ -4922,8 +4922,7 @@ export class Store {
     try {
       let rows: Array<NoteRow & { score: number }>;
       if (opts.namespace) {
-        rows = this.db
-          .prepare(
+        rows = this.cachedPrepare(
             `SELECT notes.*, -bm25(${fts}, ${FTS_WEIGHTS}) AS score FROM ${fts}
              JOIN notes ON notes.id = ${fts}.rowid
              WHERE ${fts} MATCH ? AND notes.namespace = ? AND ${liveSql(opts.includeSuperseded)}${range.sql}
@@ -4934,8 +4933,7 @@ export class Store {
           NoteRow & { score: number }
         >;
       } else {
-        rows = this.db
-          .prepare(
+        rows = this.cachedPrepare(
             `SELECT notes.*, -bm25(${fts}, ${FTS_WEIGHTS}) AS score FROM ${fts}
              JOIN notes ON notes.id = ${fts}.rowid
              WHERE ${fts} MATCH ? AND ${liveSql(opts.includeSuperseded)}${range.sql}
@@ -4982,7 +4980,7 @@ export class Store {
       for (const p of prefixes) {
         let d = cache.get(p);
         if (d === undefined) {
-          st ??= this.db.prepare(`SELECT COALESCE(SUM(doc), 0) AS d FROM temp.om_vocab_${schema} WHERE term >= ? AND term < ?`);
+          st ??= this.cachedPrepare(`SELECT COALESCE(SUM(doc), 0) AS d FROM temp.om_vocab_${schema} WHERE term >= ? AND term < ?`);
           d = Number((st.get(p, p + "\uffff") as { d: number }).d);
           if (cache.size < 5000) cache.set(p, d);
         }
@@ -4995,13 +4993,26 @@ export class Store {
     }
   }
 
+  /** Prepared statements reused across searches (parsing the FTS join on every call is measurable at 1 ms scale). Dropped on close. */
+  private stmtCache = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
+  /** @internal One prepared statement per SQL text. ponytail: 64-entry cap, cleared when full. */
+  cachedPrepare(sql: string): ReturnType<DatabaseSync["prepare"]> {
+    let st = this.stmtCache.get(sql);
+    if (st === undefined) {
+      if (this.stmtCache.size >= 64) this.stmtCache.clear();
+      st = this.db.prepare(sql);
+      this.stmtCache.set(sql, st);
+    }
+    return st;
+  }
+
   /** prefixDocFreqs' counts per prefix, for one search table and store size (see the tolerance there). */
   private dfCache: { table: string; n: number; at: number; df: Map<string, number> } | null = null;
 
   /** Live notes in the whole store, reused while nothing changed (same key as unconfirmedRows): a search must not add a scan. */
   private liveTotalCache: { key: string; n: number } | null = null;
   /** @internal */ liveNoteTotal(): number {
-    const t = (this.db.prepare("SELECT total_changes() AS t").get() as { t: number }).t - this.bookkeepingChanges;
+    const t = (this.cachedPrepare("SELECT total_changes() AS t").get() as { t: number }).t - this.bookkeepingChanges;
     const key = `${t}:${this.dataVersion()}`;
     if (this.liveTotalCache?.key === key) return this.liveTotalCache.n;
     const n = Number((this.db.prepare("SELECT COUNT(*) AS c FROM notes WHERE archived_at IS NULL").get() as { c: number }).c);
@@ -8224,6 +8235,7 @@ export class Store {
     if (this.accessTimer) clearTimeout(this.accessTimer);
     this.accessTimer = null;
     this.flushAccess();
+    this.stmtCache.clear();
     this.db.close();
   }
 }
