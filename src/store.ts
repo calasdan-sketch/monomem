@@ -11,7 +11,8 @@
 // This means search can never go stale after a write -- there is no
 // app-level "remember to reindex" step to forget.
 
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { prepCached } from "./store/stmt-cache.js"; // search statements
 import { mkdirSync, statSync, statfsSync, readdirSync, renameSync, linkSync, existsSync, unlinkSync, copyFileSync, readFileSync } from "node:fs";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
@@ -4993,19 +4994,7 @@ export class Store {
     }
   }
 
-  /** Prepared statements reused across searches (parsing the FTS join on every call is measurable at 1 ms scale). Dropped on close. */
-  private stmtCache = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-  /** @internal One prepared statement per SQL text. ponytail: 64-entry cap, cleared when full. */
-  cachedPrepare(sql: string): ReturnType<DatabaseSync["prepare"]> {
-    let st = this.stmtCache.get(sql);
-    if (st === undefined) {
-      if (this.stmtCache.size >= 64) this.stmtCache.clear();
-      st = this.db.prepare(sql);
-      this.stmtCache.set(sql, st);
-    }
-    return st;
-  }
-
+  private stmtCache = new Map<string, StatementSync>(); /** @internal */ cachedPrepare = (sql: string): StatementSync => prepCached(this.db, this.stmtCache, sql);
   /** prefixDocFreqs' counts per prefix, for one search table and store size (see the tolerance there). */
   private dfCache: { table: string; n: number; at: number; df: Map<string, number> } | null = null;
 
@@ -8235,7 +8224,6 @@ export class Store {
     if (this.accessTimer) clearTimeout(this.accessTimer);
     this.accessTimer = null;
     this.flushAccess();
-    this.stmtCache.clear();
     this.db.close();
   }
 }
