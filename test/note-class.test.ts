@@ -56,3 +56,11 @@ test("contradiction results carry the class and advice: changing facts lean to t
   assert.equal(stable.kind, "stable");
   assert.match(stable.advice, /person/);
 });
+
+test("rule-like notes (never / always / must not) keep 'a person should decide' even with a date cue", () => {
+  const r = findContradictions([note(5, "Staging", "staging port is 8443. Never open it to the internet."), note(6, "Staging", "staging port is 9000 as of 2026-11-30. Never open it to the internet.")]).found[0];
+  assert.match(r.advice, /person should decide/);
+  assert.doesNotMatch(r.advice, /probably the right one/);
+  const plain = findContradictions([note(7, "Staging", "staging port is 8443"), note(8, "Staging", "staging port is 9000")]).found[0];
+  assert.match(plain.advice, /newer/);
+});

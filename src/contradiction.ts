@@ -8,7 +8,7 @@
 // Bounded: words used by hundreds of notes are ignored, each note is compared with a handful of candidates, and the
 // whole pass stops after a time budget (default 3 s) so 10,000 notes cannot stall a report.
 import type { NoteRecord } from "./store.js";
-import { classifyNote, decayHint, mostChangeable, type NoteClass } from "./note-class.js";
+import { classifyNote, decayHint, mostChangeable, readsLikeRule, type NoteClass } from "./note-class.js";
 
 export interface Contradiction {
   /** [older, newer] */
@@ -57,7 +57,8 @@ export function findContradictions(notes: NoteRecord[], opts: { max?: number; bu
     seen.add(k);
     const [o, n] = older(a, b);
     const kind = mostChangeable(classifyNote(a).class, classifyNote(b).class);
-    const advice = kind === "stable" ? "both read like lasting rules: a person should decide which is right" : `these read like changing facts: the newer note (#${n.id}) is probably the right one; ${decayHint(kind)}`;
+    const rule = readsLikeRule(a) || readsLikeRule(b);
+    const advice = rule ? "a note reads like a rule (never / always / must not): a person should decide which is right" : kind === "stable" ? "both read like lasting rules: a person should decide which is right" : `these read like changing facts: the newer note (#${n.id}) is probably the right one; ${decayHint(kind)}`;
     found.push({ ids: [o.id, n.id], namespace: a.namespace, why, kind, advice });
   };
   const byNs = new Map<string, NoteRecord[]>();

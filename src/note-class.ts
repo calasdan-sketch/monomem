@@ -16,6 +16,9 @@ const VOLATILE = [
   /\b\d{4}-\d{2}-\d{2}\b/,
 ];
 
+/** Reads like a rule (never / always / must not): classification cue words must not talk a person out of deciding. */
+export const readsLikeRule = (n: { title: string; body: string }): boolean => /\b(?:never|always|must not|do not|don.t)\b/i.test(n.title + " " + n.body.slice(0, 2000));
+
 const ORDER: Record<NoteClass, number> = { stable: 0, volatile: 1, ephemeral: 2 };
 /** The more changeable of two classes. */
 export const mostChangeable = (a: NoteClass, b: NoteClass): NoteClass => (ORDER[a] >= ORDER[b] ? a : b);
