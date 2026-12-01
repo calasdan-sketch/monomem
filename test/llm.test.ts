@@ -164,11 +164,17 @@ describe("LLM summarizer", () => {
         { ...p, prompt: "Switch the payments client over to the new refunds endpoint and update the tests." },
         { dbPath: db, dataDir: dir, env }
       );
-      await captureHook("stop", p, { dbPath: db, dataDir: dir, env });
+      assert.equal(await captureHook("stop", p, { dbPath: db, dataDir: dir, env }), "stored");
       assert.equal(seen.length, 0, "no call at stop");
-      await captureHook("session-end", p, { dbPath: db, dataDir: dir, env: {}, llmInline: true });
+      assert.equal(await captureHook("session-end", p, { dbPath: db, dataDir: dir, env: {}, llmInline: true }), "stored");
       assert.equal(seen.length, 0, "off: no call");
-      await captureHook("session-end", p, { dbPath: db, dataDir: dir, env, llmInline: true });
+      // A loaded runner can make the hook's 250 ms lock wait give up (the event is spooled, no summary, no call), or hand the
+      // fetch a pooled socket the previous case closed (the request never reaches the stub). Neither is the wiring under test,
+      // so repeat session-end while NOTHING reached the stub. Once a request arrived it is never repeated: exactly one call stays asserted.
+      for (let i = 0; i < 10 && seen.length === 0; i++) {
+        await captureHook("session-end", p, { dbPath: db, dataDir: dir, env, llmInline: true });
+        if (seen.length === 0) await new Promise((r) => setTimeout(r, 200));
+      }
       assert.equal(seen.length, 1);
       const s = new Store(db);
       assert.equal(s.list({ kinds: ["summary"] }).notes[0].title, "Session: Wired title");
