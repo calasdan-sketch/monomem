@@ -87,6 +87,10 @@ export const OLD_TOOL_ALIASES: Readonly<Record<string, string>> = {
   trust_policy: "memory_trust",
 };
 
+/** MONOMEM_MODE=read: a local window that only reads. Fewer tools means fewer tool-definition tokens and no write path through Monomem. */
+export const READ_ONLY_TOOLS: readonly string[] = ["memory_search", "memory_read", "memory_list"];
+export const readOnlyMode = (vars: NodeJS.ProcessEnv = process.env): boolean => (vars.MONOMEM_MODE ?? "").trim().toLowerCase() === "read";
+
 export interface ToolProfile {
   /** MONOMEM_TOOLS=legacy-1.5: show the 1.5 names. */
   legacy: boolean;

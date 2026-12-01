@@ -62,3 +62,7 @@ Directed messages between chats, push notifications, an automatic handoff when a
 `monomem`. Read tools also accept `q`, `search` and `ns` as spellings of `query` and `namespace`, and say so in the reply.
 
 Messages are addressed by name, not by project: any local app that names itself like the target app can read messages sent to that name.
+
+## A read-only window
+
+Start a local (stdio) window with `MONOMEM_MODE=read` and it lists only `memory_search`, `memory_read` and `memory_list`. A helper agent in that window cannot write through Monomem, and its tool definitions are smaller. It stops that window writing through Monomem; a program that can open the database file still can. It also cannot call `memory_catch_up`, so it gets no inbox, claims or messages.
