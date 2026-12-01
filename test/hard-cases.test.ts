@@ -1,7 +1,7 @@
 // Regression suite of the model-free ranking hard cases from report 03 (cases.mjs): contradictions, time phrases, synonyms,
 // CJK, floods. Keyword mode only (the default, no embeddings). Each case is tiny and synthetic: a probe, not a statistic.
 import "./setup-env.js";
-import { test, describe } from "node:test";
+import { test, describe, mock, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { Store } from "../src/store.js";
 import { actorStore } from "../src/actor.js";
@@ -48,6 +48,10 @@ describe("contradictions", () => {
 });
 
 describe("time phrases", () => {
+  // Pinned to Wednesday 2026-06-17: "last week" (Monday-start) and "three months ago" (calendar month) depend on today's date,
+  // so with the real clock these cases failed on some days (a 100-day-old note is not always in the month three back).
+  beforeEach(() => mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-06-17T12:00:00Z") }));
+  afterEach(() => mock.timers.reset());
   const world = () => {
     const s = new Store(":memory:");
     const days = [1, 3, 8, 15, 40, 100];
