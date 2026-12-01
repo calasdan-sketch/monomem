@@ -136,7 +136,8 @@ async function bundleJs(app, version) {
     logLevel: "warning",
     legalComments: "none",
     // Optional local-embeddings model: never bundled, never downloaded by Monomem; src/embeddings-local.ts imports it at run time if the user installed it.
-    external: ["@huggingface/transformers"],
+    // ./mcp-stdio.bundle.js is already one file with its own createRequire banner; cli.js picks it only when it exists on disk. Inlining it declared the banner twice.
+    external: ["@huggingface/transformers", "./mcp-stdio.bundle.js"],
     // CommonJS dependencies inside an ESM file still call require(); give them one.
     banner: { js: "import { createRequire as __mmCreateRequire } from 'node:module'; const require = __mmCreateRequire(import.meta.url);" },
     define: { __MONOMEM_VERSION__: JSON.stringify(version) },
