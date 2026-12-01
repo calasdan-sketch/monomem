@@ -57,10 +57,10 @@ class MonomemSession {
   }
   async replacePreview({ old_ids, new_title, new_body }) {
     const r = await this.rpc.tool("memory_replace", { action: "preview", old_ids, new_title, new_body });
-    return { ok: r.ok && !!r.data?.code, code: r.data?.code, error: r.data?.error, raw: r.data };
+    return { ok: r.ok && !!r.data?.token, code: r.data?.token, error: r.data?.error, raw: r.data };
   }
   async replaceConfirm({ old_ids, new_title, new_body, code }) {
-    const r = await this.rpc.tool("memory_replace", { action: "confirm", old_ids, new_title, new_body, code });
+    const r = await this.rpc.tool("memory_replace", { action: "confirm", old_ids, new_title, new_body, token: code });
     return { ok: r.ok && !r.data?.error, error: r.data?.error, raw: r.data };
   }
   close() { return this.rpc.close(); }
