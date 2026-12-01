@@ -36,6 +36,7 @@ export class Rpc {
       }
     });
     this.p.stderr.on("data", (d) => { this.err += d; });
+    this.p.stdin.on("error", () => {}); // writing to a killed server: the exit handler rejects pending calls
     this.p.on("exit", () => { this.exited = true; for (const w of this.pending.values()) w.rej(new Error("server exited")); this.pending.clear(); });
   }
   req(method, params, timeoutMs = 60000) {
