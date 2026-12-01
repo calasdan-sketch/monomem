@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { slow } from "./setup-env.js";
 
 const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const TOKEN = "server-log-token-".padEnd(40, "x");
@@ -35,7 +36,7 @@ describe("server.log (U-12)", () => {
     const child = spawn(process.execPath, ["--no-warnings", CLI, "start", "--log"], { env, stdio: "ignore", windowsHide: true });
     let other: DatabaseSync | undefined;
     try {
-      const deadline = Date.now() + 20_000;
+      const deadline = Date.now() + slow(20_000);
       const text = (): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
       while (!/MCP over HTTP/.test(text())) {
         assert.ok(Date.now() < deadline, "no startup lines in server.log: " + text().slice(0, 500));
@@ -44,8 +45,22 @@ describe("server.log (U-12)", () => {
       assert.ok(existsSync(log + ".1"), "the oversized log was rotated to server.log.1");
       assert.doesNotMatch(text(), /old line/);
       assert.match(text(), /^\d{4}-\d\d-\d\dT\S+ \[monomem\] API \+ dashboard/m, "lines are timestamped");
-      other = new DatabaseSync(join(data, "state.db"));
-      other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
+      // The startup lines can print while the server is still switching the file to WAL or migrating, and that holds the lock
+      // ("database is locked", errcode 5 on a slow runner). Take the lock once the server lets go: retry the open and the
+      // BEGIN on a bounded poll, never a fixed delay.
+      const lockDeadline = Date.now() + slow(20_000);
+      for (;;) {
+        try {
+          other = new DatabaseSync(join(data, "state.db"));
+          other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
+          break;
+        } catch (e) {
+          try { other?.close(); } catch { /* not open */ }
+          other = undefined;
+          assert.ok(Date.now() < lockDeadline && /locked|busy/i.test(String(e)), "could not take the write lock: " + String(e));
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
       const res = await fetch(`http://127.0.0.1:${api}/notes`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ title: "t", body: "b" }) });
       assert.equal(res.status, 503);
       await new Promise((r) => setTimeout(r, 200));
