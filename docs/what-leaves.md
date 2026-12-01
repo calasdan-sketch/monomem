@@ -15,7 +15,7 @@ Run `monomem leaves`. It takes a few seconds and prints a plain result.
 - Commands you run on purpose that use the network: `update`, importing from a web address, a remote embeddings or sync setting you add.
 - A program that Monomem starts (it is a separate process, and the watcher is only inside Node processes it starts).
 - What an agent app does with the text Monomem hands it. Your assistant may send that text to its own service.
-- Some lower-level network routes that Monomem does not use today: `dns.Resolver`, `dns.promises.Resolver`, and a UDP socket that is connected first and then sent without an address. Names ending in `.localhost` count as loopback.
+- Network routes that bypass Node's own `net`, `fetch`, `dns` (including `dns.Resolver` and `dns.promises.Resolver`) and `dgram` (send and connect) calls, such as native add-ons. Only the exact name `localhost` counts as this computer; `x.localhost` is treated as outside.
 - The test connection only proves the `fetch` watcher works.
 - Anything on a Mac or Linux machine: this was run on Windows only.
 

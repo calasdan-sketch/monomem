@@ -3,7 +3,7 @@
 // another machine, so it counts as leaving. 0.0.0.0 is not an address of another machine but also not a destination: it counts as outside.
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h === "::1") return true;
+  if (h === "localhost" || h === "::1") return true; // exact name only: x.localhost goes to the real resolver
   const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   return !!m && [m[1], m[2], m[3]].every((x) => Number(x) <= 255);
 }
