@@ -15,6 +15,8 @@ export interface ConflictLink {
 }
 
 const made = new WeakSet<object>(); // stores whose link table this process has already created (no DDL per write)
+const indexed = new WeakSet<object>(); // stores whose `older` index this process has checked (PRIMARY KEY covers `newer` only)
+const IDX_SQL = `CREATE INDEX IF NOT EXISTS conflict_links_older ON ${T}(older)`;
 
 /** Record links for a new note, in one savepoint (one commit, not one per link). Never throws: a failed record leaves the write untouched. */
 export function recordConflictLinks(store: Store, newer: number, found: Array<{ id: number; kind: string; why: string }>): void {
@@ -22,7 +24,9 @@ export function recordConflictLinks(store: Store, newer: number, found: Array<{ 
   try {
     if (!made.has(store)) {
       store.db.exec(`CREATE TABLE IF NOT EXISTS ${T}(newer INTEGER NOT NULL, older INTEGER NOT NULL, kind TEXT NOT NULL, why TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(newer, older))`);
+      store.db.exec(IDX_SQL);
       made.add(store);
+      indexed.add(store);
     }
     const ins = store.db.prepare(`INSERT OR REPLACE INTO ${T}(newer, older, kind, why, at) VALUES (?, ?, ?, ?, ?)`);
     const at = new Date().toISOString();
@@ -46,6 +50,15 @@ export function linksAmong(store: Store, ids: number[]): ConflictLink[] {
   if (ids.length === 0) return [];
   try {
     if (!exists(store)) return [];
+    if (!indexed.has(store)) {
+      // Tables made before the index existed: add it once (without it every search scans all links). A read-only store just keeps scanning.
+      indexed.add(store);
+      try {
+        store.db.exec(IDX_SQL);
+      } catch {
+        /* read-only or busy: the lookup below still works, only slower */
+      }
+    }
     const q = ids.map(() => "?").join(",");
     return store.db.prepare(`SELECT newer, older, kind, why FROM ${T} WHERE older IN (${q}) OR newer IN (${q})`).all(...ids, ...ids) as unknown as ConflictLink[];
   } catch {
