@@ -26,3 +26,15 @@ test("searchRanked gives the same hits on repeat, after a write, and after the s
   assert.equal(s.searchRanked("alpha", { limit: 5 }).length, 2);
   s.close();
 });
+
+test("everyday workplace, network and vendor words reach their synonyms", async () => {
+  const { canon } = await import("../src/search-synonyms.js");
+  const same = (a: string, b: string): boolean => canon(a) === canon(b);
+  assert.ok(same("office", "workplace"));
+  assert.ok(same("wifi", "wireless"));
+  assert.ok(same("webhook", "callback"));
+  assert.ok(same("subscription", "membership"));
+  assert.ok(same("vendor", "supplier"));
+  assert.ok(same("developer", "engineer"));
+  assert.ok(!same("office", "vendor")); // groups stay separate
+});
