@@ -30,6 +30,11 @@ function attempts(log: string): Array<{ kind: string; target: string }> {
   return readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; target: string });
 }
 
+/** Both deliberate test connections (fetch and raw socket) must be in the log. */
+export function canariesCaught(seen: Array<{ kind: string; target: string }>): boolean {
+  return seen.some((a) => a.kind === "fetch" && a.target.includes("monomem-canary.invalid")) && seen.some((a) => a.kind === "socket" && a.target.startsWith("192.0.2.1:"));
+}
+
 const CLI_STEPS: Array<{ name: string; args: string[] }> = [
   { name: "monomem add", args: ["add", "Leaves check note", "A note written by the leaves self-test."] },
   { name: "monomem search", args: ["search", "leaves"] },
@@ -73,8 +78,9 @@ export async function runLeaves(): Promise<LeavesResult> {
   const result: LeavesResult = { canaryCaught: false, outbound: [], paths: [] };
   try {
     // Canary: a deliberate outside attempt, which must be caught (and is blocked), or the probe is not working.
-    spawnSync(process.execPath, ["--import", probe, "-e", "fetch('http://monomem-canary.invalid/').catch(() => {})"], { env: childEnv(home, log), timeout: 20000 });
-    result.canaryCaught = attempts(log).some((a) => a.target.includes("monomem-canary.invalid"));
+    // Two canaries: a fetch, and a raw socket to a documentation-range address (192.0.2.1), so a broken socket patch cannot hide.
+    spawnSync(process.execPath, ["--import", probe, "-e", "fetch('http://monomem-canary.invalid/').catch(() => {}); require('node:net').connect(80, '192.0.2.1').on('error', () => {})"], { env: childEnv(home, log), timeout: 20000 });
+    result.canaryCaught = canariesCaught(attempts(log));
     const baseline = attempts(log).length;
     const mark = (path: string, from: number): void => {
       for (const a of attempts(log).slice(from)) result.outbound.push({ ...a, path });
@@ -124,7 +130,7 @@ export function renderLeaves(r: LeavesResult): string[] {
     out.push("INCOMPLETE: no outside attempt was seen, but some steps did not finish (above), so they were not fully checked.");
     return out;
   }
-  out.push("PASS: with default settings, none of these made a watched connection to an address outside this computer (Windows only; see docs/what-leaves.md for what is not watched).");
+  out.push("PASS: with default settings, none of these made a watched connection to an address outside this computer (tested on Windows only, Mac/Linux not run; see docs/what-leaves.md for what is not watched).");
   out.push("Not covered: commands you run on purpose that use the network (update, importing from a web address, a remote embeddings or sync setting you add), programs Monomem starts that use the network on their own, and what an agent app does with the text Monomem hands it.");
   return out;
 }

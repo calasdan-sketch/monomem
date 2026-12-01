@@ -8,13 +8,21 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { PROJECT_ROOT } from "../src/config.js";
-import { isLoopbackHost } from "../src/leaves.js";
+import { isLoopbackHost, canariesCaught } from "../src/leaves.js";
 
 const PROBE = pathToFileURL(join(PROJECT_ROOT, "dist", "src", "leaves-probe.js")).href;
 
 test("only the exact name localhost counts as loopback, not *.localhost", () => {
   assert.equal(isLoopbackHost("localhost"), true);
   assert.equal(isLoopbackHost("x.localhost"), false);
+});
+
+test("canary needs both the fetch and the socket attempt", () => {
+  const f = { kind: "fetch", target: "monomem-canary.invalid" };
+  const s = { kind: "socket", target: "192.0.2.1:80" };
+  assert.equal(canariesCaught([f, s]), true);
+  assert.equal(canariesCaught([f]), false, "socket patch broken");
+  assert.equal(canariesCaught([s]), false);
 });
 
 test("the probe blocks Resolver classes, dgram connect and *.localhost lookups", () => {
