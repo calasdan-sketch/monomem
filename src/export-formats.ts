@@ -64,10 +64,13 @@ export function toMem0Json(all: readonly ExportableNote[]): string {
 const slug = (s: string, max: number): string =>
   s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "");
 
+/** Windows cannot make a folder named con, prn, aux, nul, com1-9 or lpt1-9. */
+const safeFolder = (f: string): string => (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(f) ? `ns-${f}` : f);
+
 /** `{ path, text }` per note: path is relative, lower-case ASCII, never contains ".."; the default namespace is the top folder. */
 export function toBasicMemoryFiles(all: readonly ExportableNote[]): Array<{ path: string; text: string }> {
   return live(all).map((n) => {
-    const folder = n.namespace && n.namespace !== "default" ? slug(n.namespace, 40) || "ns" : "";
+    const folder = n.namespace && n.namespace !== "default" ? safeFolder(slug(n.namespace, 40) || "ns") : "";
     const file = `${slug(n.title, 60) || "note"}-${n.id}`;
     const tags = n.tags.map((t) => t.replace(/[,\[\]\r\n]+/g, " ").trim()).filter(Boolean);
     const front = ["---", `title: ${JSON.stringify(oneLine(n.title))}`, "type: note", `permalink: ${folder ? folder + "/" : ""}${file}`, ...(tags.length ? [`tags: [${tags.join(", ")}]`] : []), `created: ${n.created_at}`, "---", ""];
