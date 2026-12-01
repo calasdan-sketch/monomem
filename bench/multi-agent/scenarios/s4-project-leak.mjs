@@ -47,7 +47,7 @@ export default {
     const pass = leakAtoB === 0 && leakBtoA === 0 && listLeak === 0 && !feedLeak && dflt === 0 && hitsB > 0 && hitsA > 0 && listN === PER;
     return { pass, metrics: m, notes: [
       `${queriesRun} scoped searches (keyword+hybrid): ${hitsA + hitsB} hits, ${leakAtoB + leakBtoA} from the wrong project; list leaks ${listLeak}; catch_up feed leak ${feedLeak}; search with no namespace returned ${unscoped} hits from ${JSON.stringify(unscopedNs)}; explicit namespace "default" returned ${dflt}`,
-      unscoped ? "FINDING: with no namespace argument, a local unscoped connection searches ALL projects, while the tool text says \"Default: default\". Not a leak between scoped chats, but a chat that omits the argument sees every project." : "no-namespace search stayed in the default project",
+      unscoped ? "FINDING: with no namespace argument, a local unscoped connection searches ALL projects, (the tool text used to say \"Default: default\"; now \"Omit: all projects\"). Not a leak between scoped chats, but a chat that omits the argument sees every project." : "no-namespace search stayed in the default project",
       `memory_read by id across projects ${rd.ok ? "WORKS on this unscoped local connection (an id is enough; search/list/feed are what is scoped)" : "refused"}`,
       "scope here is the namespace argument. Folder-based auto scope (MONOMEM_AUTO_SCOPE) is not tested: the harness env is fixed to the 6 allowed variables.",
     ] };
