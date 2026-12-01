@@ -221,7 +221,7 @@ export async function setupCmd(cliPath: string): Promise<void> {
   const { runSetup, realEnv, DEFAULT_OPTIONS } = await import("../setup.js");
   const { flags } = parseFlags(process.argv.slice(3), {
     values: ["only", "db", "command"],
-    bools: ["dry-run", "yes", "undo", "hook", "no-hook", "capture", "no-capture", "project", "no-test-note", "no-doctor", "force-empty", "terse", "no-embeddings", "path", "no-path", "action-guard", "verify", "verify-only"],
+    bools: ["dry-run", "yes", "undo", "hook", "no-hook", "capture", "no-capture", "project", "no-test-note", "no-doctor", "verbose", "force-empty", "terse", "no-embeddings", "path", "no-path", "action-guard", "verify", "verify-only"],
   });
   const command = str(flags.command) ?? "auto";
   if (!["auto", "node", "npx"].includes(command)) {
@@ -271,6 +271,7 @@ export async function setupCmd(cliPath: string): Promise<void> {
     project: flags.project === true,
     noTestNote: flags["no-test-note"] === true,
     noDoctor: flags["no-doctor"] === true,
+    verbose: flags.verbose === true,
     forceEmpty: flags["force-empty"] === true,
     terse: flags.terse === true,
     actionGuard: flags["action-guard"] === true,

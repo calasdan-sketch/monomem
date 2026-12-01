@@ -17,6 +17,9 @@ import { withWhenBase, WriterFilterArgs, splitIgnored, ignoredRefusal, withField
 import { toolProfile, newName, NEW_TOOLS, withToolHints, type ToolProfile } from "./tool-names.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
+import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
+import { buildInstructions } from "./briefing.js";
+import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
 
 /**
  * The 1.5 names each agent was already told the new name of. Keyed by the read-taint set: one per stdio process, one
@@ -25,7 +28,9 @@ import { withComputer } from "../sync/marks.js";
 const renameHintsShown = new WeakMap<ReadTaint, Set<string>>();
 
 export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts, conn: ConnectionCtx) {
-  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: SERVER_INSTRUCTIONS });
+  // A local (stdio) window also gets the sharing lines and a counts-only sentence about memory right now (briefing.ts).
+  const briefingNs = typeof opts.namespace === "string" && opts.namespace ? readableNamespaces(opts.namespace, opts.readsFrom ?? {}) : undefined;
+  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: buildInstructions(SERVER_INSTRUCTIONS, store, conn.local === true, briefingNs, Date.now(), conn.maxSensitivity === undefined) });
 
   // Stamp the connection's label on every write a tool makes (change_log.actor),
   // by running each tool handler inside the actor context.
@@ -124,6 +129,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
         {
           label: conn.label ?? "",
           authed: conn.authed === true,
+          ...(conn.chat ? { chat: conn.chat } : {}),
           ...(conn.maxSensitivity !== undefined ? { maxSensitivity: conn.maxSensitivity } : {}),
           canDeclassify: scopeAllows(scope, "admin"),
           taint: connTaint(),
@@ -134,6 +140,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
         },
         () => {
           const fb0 = store.bodyIndexFallbacks();
+          if (conn.chat && FEED_READS.has(name as string)) markCaughtUp(inbox, store); // the chat is reading the feed: what it holds is seen
           const out = (handler as (...x: unknown[]) => unknown)(...args);
           // R1-05: EVERY reply that hands this connection an unconfirmed note marks it, not only the read tools (a metadata edit,
           // a task claim and a history call echo the text too). The access log stays for read tools only.
@@ -144,9 +151,36 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
             const n = store.bodySearchNotice(fb0);
             return n ? withFields(r, { body_search: n }) : r;
           };
-          return marked instanceof Promise ? marked.then(note) : note(marked);
+          const tracked = (r: unknown): unknown => withInbox(name as string, trackSeen(name as string, r));
+          return marked instanceof Promise ? marked.then(note).then(tracked) : tracked(note(marked));
       });
     }
+  };
+
+  /** Auto-CAS memory (seen-revs.ts): the revision of every note this stdio window has been shown. Only for a window with a chat label. */
+  const seenRevs = new Map<number, number>();
+  const trackSeen = (tool: string, r: unknown): unknown => {
+    if (!conn.chat || !SEEN_TOOLS.has(tool)) return r;
+    const res = r as { isError?: boolean; content?: Array<{ text?: unknown }> } | undefined;
+    const text = res?.content?.[0]?.text;
+    if (res?.isError || typeof text !== "string") return r;
+    try {
+      collectSeenRevs(JSON.parse(text.startsWith(UNTRUSTED_BANNER) ? text.slice(UNTRUSTED_BANNER.length) : text), seenRevs);
+    } catch {
+      /* not JSON: nothing to remember */
+    }
+    return r;
+  };
+
+  // The inbox line (inbox.ts): for a stdio window only. Added as a second text block, never inside the JSON the model parses.
+  const inbox = newInboxState();
+  const FEED_READS = new Set(["catch_up", "memory_since"]);
+  const withInbox = (tool: string, r: unknown): unknown => {
+    if (!conn.chat || FEED_READS.has(tool)) return r;
+    const res = r as { isError?: boolean; content?: unknown[] } | undefined;
+    if (!res || res.isError || !Array.isArray(res.content)) return r;
+    const line = inboxLine(inbox, store, conn.chat, nsActive ? readable() : undefined, profile.legacy ? "catch_up" : "memory_catch_up");
+    return line ? { ...res, content: [...res.content, { type: "text", text: line }] } : r;
   };
 
   const markReads = (tool: string, a: Record<string, unknown> | undefined, out: unknown): unknown => {
@@ -315,13 +349,13 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
     return namespace ? [namespace] : undefined;
   };
   const writeScope = (): { namespace?: string } => (nsActive ? { namespace: ownNs } : {});
-  // No consumer given: this connection's own writer (the token label, or stdio:<app>), so two apps sharing one store
-  // each keep their own "last" marker instead of moving one shared "default" marker for each other.
+  // No consumer given: this connection's own name (the token label, else the stdio window's chat label like claude-code@7f3a,
+  // else stdio:<app>), so two apps AND two windows of one app sharing one store each keep their own "last" marker instead of moving one shared "default" marker for each other.
   // A consumer key allows only [A-Za-z0-9._@-], so "stdio:claude-code" is kept as "stdio_claude-code".
   const ownConsumer = (consumer: string | undefined): string | undefined =>
-    consumer ?? ((conn.label || currentWriter()).replace(/[^A-Za-z0-9._@-]/g, "_").slice(0, 64) || undefined);
+    consumer ?? ((conn.label || conn.chat || currentWriter()).replace(/[^A-Za-z0-9._@-]/g, "_").slice(0, 64) || undefined);
 
-  return { server, store, scope, opts, conn, enabled, profile, oldTools, oldCallable, localGuard, taintedReads, connTaint, has, withWhen, registerRaw, runTool, markReads, logRead, denyIfUnder, nsActive, ownNs, grants, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, isArchivedVisible, noNote, readOne, readScope, writeScope, ownConsumer };
+  return { server, store, scope, opts, conn, enabled, profile, oldTools, oldCallable, localGuard, taintedReads, connTaint, has, withWhen, registerRaw, runTool, markReads, logRead, denyIfUnder, nsActive, ownNs, grants, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, isArchivedVisible, noNote, readOne, readScope, writeScope, ownConsumer, seenRevs };
 }
 
 export type McpCtx = ReturnType<typeof mcpContext>;

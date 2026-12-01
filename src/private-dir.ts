@@ -55,6 +55,11 @@ export interface PrivateDirOptions {
 const runIcacls = (args: string[]): void => void execFileSync("icacls", args, { stdio: "ignore", timeout: 15_000, windowsHide: true });
 
 let warnedFileAcl = false;
+let skipFileAcl = false;
+/** Throwaway stores (bench, attack replay) switch the per-file icacls call off: ~45 ms each, a replay makes 200+. */
+export function setSkipFileAcl(v: boolean): void {
+  skipFileAcl = v;
+}
 /**
  * 2026-11-18: the Windows counterpart of mode 0600 for a key or token file (the access token, the signing and encryption
  * keys, tokens.json): remove inherited permissions and grant only the current user, with icacls (no shell). Best effort: a
@@ -64,6 +69,7 @@ let warnedFileAcl = false;
 export function restrictFile(file: string, o: PrivateDirOptions = {}): void {
   if ((o.platform ?? process.platform) !== "win32") return;
   const env = o.env ?? process.env;
+  if (skipFileAcl) return; // throwaway store: see setSkipFileAcl
   if (!o.run && env.MONOMEM_NO_CHMOD === "1") return; // deliberately shared files: leave the permissions alone
   try {
     const args = fileLockdownArgs(file, env);

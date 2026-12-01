@@ -48,7 +48,7 @@ import { CHANGE_LOG_RETENTION_DAYS, FTS_PREFIX_OPT, SQL_NOW, DEFAULT_NAMESPACE }
 import { expandIdentifiers } from "./query-expand.js";
 export { CHANGE_LOG_RETENTION_DAYS, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
 import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad } from "./crypto.js";
-import { currentActor, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
+import { currentActor, currentChat, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
 import { redact } from "./redact.js";
 import {
   ORIGIN_PREFIX,
@@ -502,6 +502,8 @@ export interface ChangeEntry {
    * not_written_by feed filters match THIS (event) value.
    */
   written_by: string;
+  /** Chat window or token that made this change (change_log.actor); a claim for a local window. */
+  actor?: string;
   /** `<server_id>/<written_by>`: the event writer's stable id ("" = unknown). */
   writer_id: string;
   /**
@@ -2417,7 +2419,7 @@ export class Store {
    * keeps actor ''.
    */
   private installActorStamp(): void {
-    this.db.function("om_actor", { deterministic: false }, () => currentActor());
+    this.db.function("om_actor", { deterministic: false }, () => currentActor() || currentChat()); // a keyless stdio window records its chat label here
     this.db.function("om_writer", { deterministic: false }, () => currentWriter());
     this.db.exec(`
       DROP TRIGGER IF EXISTS temp.om_actor_stamp;
@@ -6727,7 +6729,7 @@ export class Store {
                   WHEN EXISTS (SELECT 1 FROM change_log b WHERE b.note_id = e.note_id AND b.kind = 'created' AND b.seq > ? AND b.seq <= ?${evSql}) THEN 'created'
                   ELSE 'updated' END AS kind,
              e.note_id AS id, e.namespace AS namespace, e.title AS title, e.source AS source,
-             e.changed_at AS at, e.rev AS rev, e.written_by AS written_by,
+             e.changed_at AS at, e.rev AS rev, e.written_by AS written_by, e.actor AS actor,
              ${cur.writer} AS cur_writer, (n.id IS NOT NULL) AS live,
              (n.archived_at IS NOT NULL AND n.superseded_by IS NULL) AS forgotten,
              ${cur.attWriter} AS cur_att_writer, ${cur.attBy} AS cur_att_by, ${cur.merged} AS cur_merged
@@ -6753,6 +6755,7 @@ export class Store {
       at: string;
       rev: number | null;
       written_by: string | null;
+      actor: string | null;
       cur_writer: string | null;
       live: number;
       forgotten: number;
@@ -6783,6 +6786,7 @@ export class Store {
         title: Number(r.forgotten) === 1 ? "" : r.title,
         source: r.source ?? "",
         written_by: r.written_by ?? "",
+        ...(r.actor ? { actor: r.actor } : {}),
         writer_id: makeWriterId(sid, r.written_by ?? ""),
         // A live note always reports its writer ("" = unknown); a deleted note
         // reports the author recorded when it was deleted (absent for rows

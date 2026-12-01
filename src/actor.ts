@@ -43,6 +43,8 @@ export interface ActorRef {
    * Undefined = no boundary. The store checks a write's derived_from against it, so a link cannot probe other namespaces.
    */
   readable?: readonly string[];
+  /** The stdio chat label (src/chat.ts), recorded as change_log.actor for a call with no token. A claim, not a login. */
+  chat?: string;
 }
 
 export const actorStore = new AsyncLocalStorage<ActorRef>();
@@ -50,6 +52,11 @@ export const actorStore = new AsyncLocalStorage<ActorRef>();
 /** The sensitivity ceiling of the current call, or undefined when it has none. */
 export function currentCeiling(): Sensitivity | undefined {
   return actorStore.getStore()?.maxSensitivity;
+}
+
+/** The chat label of the current call (a stdio window), or "". */
+export function currentChat(): string {
+  return actorStore.getStore()?.chat ?? "";
 }
 
 /** The writer's label for the current call, or "" (CLI, scripts, unknown). */

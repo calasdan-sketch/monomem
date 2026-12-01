@@ -13,6 +13,7 @@
 // Files are re-read right before the write and the edit is re-applied to what is there NOW, because Claude Code rewrites
 // ~/.claude.json while it runs; a change made in between is kept, not overwritten.
 
+import { closingCheckLines } from "./setup/check-lines.js";
 import { copyFileSync, existsSync, rmSync, writeFileSync, fsyncSync, closeSync, openSync, mkdirSync, readFileSync, lstatSync, realpathSync, renameSync, statSync, unlinkSync, writeSync, chmodSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -104,7 +105,7 @@ export interface SetupOptions {
   /** A data folder other than ~/.monomem (from MONOMEM_HOME in this shell): written into each app entry's env too. */
   home?: string;
   noTestNote: boolean;
-  noDoctor: boolean;
+  noDoctor: boolean; verbose?: boolean; // verbose: every line of the closing check, not only what needs a look
   /** "auto" (default), "node" (absolute node + cli.js) or "npx". */
   command: "auto" | "node" | "npx";
   /** Wire the app to the running HTTP server with its own key (so its sensitivity limit applies) instead of the stdio command. */
@@ -226,7 +227,7 @@ export const HOOKS_DECLINED_FILE = "setup-hooks-declined";
 /** From the npx cache: is the same version also installed globally? Returns that cli.js, a path that is not deleted from time to time. */
 export function detectGlobalCli(e: SetupEnv): string | undefined {
   try {
-    const r = spawnSync("npm", ["root", "-g"], { encoding: "utf8", shell: e.platform === "win32", timeout: 15_000 });
+    const r = e.platform === "win32" ? spawnSync("npm root -g", { encoding: "utf8", shell: true, timeout: 15_000 }) /* one string: the args array with shell:true prints DEP0190 */ : spawnSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 15_000 });
     const root = r.status === 0 ? (String(r.stdout).trim().split("\n").pop() ?? "").trim() : "";
     if (!root) return undefined;
     const pkg = join(root, "monomem");
@@ -2291,7 +2292,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     if (primaryDb !== DB_PATH) env.MONOMEM_DB_PATH = primaryDb;
     const self = selfCommand(["doctor"], selfOf(e));
     const r = spawnSync(self.command, self.args, { env, encoding: "utf8", timeout: 60_000 });
-    for (const l of `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n")) if (l.trim()) io.out("  " + l);
+    for (const l of closingCheckLines(`${r.stdout ?? ""}${r.stderr ?? ""}`, opts.verbose)) io.out(l);
   }
 
   // 4. Re-check after a moment: a running Claude Code may rewrite its file from an older copy in memory.

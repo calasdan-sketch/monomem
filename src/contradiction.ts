@@ -8,12 +8,17 @@
 // Bounded: words used by hundreds of notes are ignored, each note is compared with a handful of candidates, and the
 // whole pass stops after a time budget (default 3 s) so 10,000 notes cannot stall a report.
 import type { NoteRecord } from "./store.js";
+import { classifyNote, decayHint, mostChangeable, type NoteClass } from "./note-class.js";
 
 export interface Contradiction {
   /** [older, newer] */
   ids: [number, number];
   namespace: string;
   why: string;
+  /** The more changeable class of the two notes (note-class.ts). */
+  kind: NoteClass;
+  /** Plain advice that depends on `kind`: a changing fact leans to the newer note, a lasting rule asks a person. */
+  advice: string;
 }
 
 const NEGATIONS = new Set(["not", "no", "never", "dont", "doesnt", "isnt", "arent", "cannot", "cant", "wont", "without", "stopped", "disabled"]);
@@ -51,7 +56,9 @@ export function findContradictions(notes: NoteRecord[], opts: { max?: number; bu
     if (seen.has(k) || found.length >= max) return;
     seen.add(k);
     const [o, n] = older(a, b);
-    found.push({ ids: [o.id, n.id], namespace: a.namespace, why });
+    const kind = mostChangeable(classifyNote(a).class, classifyNote(b).class);
+    const advice = kind === "stable" ? "both read like lasting rules: a person should decide which is right" : `these read like changing facts: the newer note (#${n.id}) is probably the right one; ${decayHint(kind)}`;
+    found.push({ ids: [o.id, n.id], namespace: a.namespace, why, kind, advice });
   };
   const byNs = new Map<string, NoteRecord[]>();
   for (const n of live) (byNs.get(n.namespace) ?? byNs.set(n.namespace, []).get(n.namespace)!).push(n);

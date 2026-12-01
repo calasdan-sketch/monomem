@@ -279,6 +279,20 @@ export async function pinCli(store: Store, kind: "pin" | "unpin", args: string[]
   return 0;
 }
 
+/** Rollback with no writer: print the usual error, then the busiest writers of the window. Returns 1, or undefined when --since is bad (the preview path reports that). */
+async function rollbackNoWriter(store: Store, flags: Record<string, string | true | undefined>, io: CliIO, lines: (store: Store, since: string) => string[]): Promise<number | undefined> {
+  const since = s(flags.since)?.trim() || "24h";
+  let list: string[];
+  try {
+    list = lines(store, since);
+  } catch {
+    return undefined;
+  }
+  io.err(s(flags.since)?.trim() ? "Error: writer is required: the exact name from written_by (for example token:ci or stdio:cursor)." : "Error: --since is required: how far back to undo, an ISO time or a duration (30m, 2h, 7d). A writer is required too.");
+  for (const l of list) io.out(l);
+  return 1;
+}
+
 /** `monomem rollback --writer <name> --since <iso|duration> [--include-conflicts] [--yes] [--json]` */
 export async function rollbackCli(store: Store, args: string[], io: CliIO, caller: Caller = OWNER): Promise<number> {
   try {
@@ -288,6 +302,19 @@ export async function rollbackCli(store: Store, args: string[], io: CliIO, calle
     if (dryRun) flags["dry-run"] = true;
     if (flags.note !== undefined) return (await import("./cli/forensics.js")).noteRollbackCli(store, flags, io, caller);
     const json = flags.json === true;
+    if (!s(flags.writer)?.trim() && !json) {
+      // E7: no writer given. Say what is missing, then who has been writing, so the next command can be copied.
+      const { busiestWriterLines } = await import("./cli/busiest-writers.js");
+      const code = await rollbackNoWriter(store, flags, io, busiestWriterLines);
+      if (code !== undefined) return code;
+    }
+    // The README's headline command is `rollback --writer <name>`: with a writer and no --since it looks back 24 h. Still a preview
+    // first, and nothing changes without "yes" or --yes, so a short default is safe; --since 7d reaches further.
+    const sinceGiven = !!s(flags.since)?.trim();
+    if (!sinceGiven && s(flags.writer)?.trim() && flags.since === undefined) {
+      flags.since = "24h";
+      if (!json) io.out("No --since given: looking back 24 hours. Add --since 7d (or 30m, an ISO time) to change that.");
+    }
     if (!s(flags.since)?.trim()) {
       const w = s(flags.writer)?.trim() || "<writer>";
       io.err(`Error: --since is required: how far back to undo, an ISO time or a duration (30m, 2h, 7d). Example: monomem rollback --writer ${w} --since 2h`);

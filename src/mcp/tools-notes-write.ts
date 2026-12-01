@@ -9,7 +9,7 @@ import type { LintFinding } from "../lint.js";
 import { assertPlainWriteTags, assertReviewedTag } from "../reserved-tags.js";
 import { prepareNoteUpdate, overwriteNotice, staleDetail } from "../note-update.js";
 import { withFacts, COMMON_FACT_KEYS } from "../facts.js";
-import { scopeAllows, printableWords } from "../security.js";
+import { scopeAllows, printableWords, printable } from "../security.js";
 import { checkFilesInput } from "../code-anchor.js";
 import { maybeEmbed } from "../search-service.js";
 import { scheduleModelCheck } from "../lint-model-run.js";
@@ -19,9 +19,11 @@ import { conflictsField } from "../store/conflict-links.js";
 import { checkEvidenceInput } from "../store/evidence.js";
 import { zInt, zTags, zFacts, noBody, untrustedResult, untrustedError, quarantinedResult, withConflicts, withWarnings, errorResult, errorFor } from "./shared.js";
 import type { McpCtx } from "./context.js";
+import { partialBody } from "../partial-edit.js";
+import { lastActorOf, sameTitleElsewhere } from "../store/chat-feed.js";
 
 export function registerNotesWriteTools(c: McpCtx): void {
-  const { server, store, scope, denyIfUnder, nsActive, ownNs, grants, noNote } = c;
+  const { server, store, scope, denyIfUnder, nsActive, ownNs, grants, noNote, conn, seenRevs } = c;
   server.registerTool(
     "state_write",
     {
@@ -106,6 +108,9 @@ export function registerNotesWriteTools(c: McpCtx): void {
           .describe(
             "Ids of the notes this one was built from (at most 20). Links are only ever added, never removed. A note built from an unconfirmed note is marked unconfirmed too."
           ),
+        append: z.string().optional().describe("Update only: add this text to the end of the note's body (no need to send the rest). Not with body."),
+        old_text: z.string().optional().describe("Update only: exact text in the body to change; it must appear exactly once. Needs new_text. Not with body."),
+        new_text: z.string().optional().describe("Update only: the text that replaces old_text (may be empty to delete it)."),
         client_key: z
           .string()
           .optional()
@@ -130,11 +135,15 @@ export function registerNotesWriteTools(c: McpCtx): void {
       },
     },
     async (args, extra) => {
-      const { id, namespace, title: givenTitle, body, tags: plainTags, facts, source, if_rev, forget_after, confidence, sensitivity, outside, derived_from, client_key, files, claims } = args;
+      const { id, namespace, title: givenTitle, body: givenBody, append, old_text, new_text, tags: plainTags, facts, source, if_rev, forget_after, confidence, sensitivity, outside, derived_from, client_key, files, claims } = args;
       // 1.6 (PLAN D): memory_save passes `evidence` beside the 1.5 schema (tools-v16.ts); state_write itself never offers it.
       const evidenceIn = (extra as { monomemEvidence?: unknown } | undefined)?.monomemEvidence;
       const warnings: LintFinding[] = [];
       let title = givenTitle;
+      let body = givenBody;
+      const partial = append !== undefined || old_text !== undefined || new_text !== undefined;
+      let partialRevSeen: number | undefined; // a partial edit is checked against the revision it was computed from
+      let autoRev: number | undefined; // set when the edit is checked against the revision this window was shown (seen-revs.ts)
       let tags = plainTags;
       // R2-06: the audit line of this write's decision (accepted, held, refused) comes back as `receipt`.
       // text_changed: NUL or broken characters in the text were replaced (the store says so, in one sentence).
@@ -154,6 +163,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
           assertPlainWriteTags(tags, undefined);
           assertReviewedTag(tags, undefined, false);
         }
+        if (partial && id === undefined) return errorResult("append and old_text/new_text change an existing note: pass its id. Nothing was saved.");
         if (id !== undefined && client_key !== undefined) return errorResult("client_key applies to creating a note; use if_rev to guard an update");
         if (id !== undefined && evidenceIn !== undefined) return errorResult("evidence applies to creating a note: save a new note with what you observed, or replace the old one");
         const evidence = checkEvidenceInput(evidenceIn);
@@ -173,10 +183,21 @@ export function registerNotesWriteTools(c: McpCtx): void {
           const check = prepareNoteUpdate(store, { admin: scopeAllows(scope, "admin"), mayReview: false, ...(nsActive ? { ownNs } : {}) }, id, tags, facts);
           if (!check.ok) return errorResult(check.why === "missing" ? noNote(id, scopeAllows(scope, "admin")) : `no note with id ${id}`);
           tags = check.tags;
+          let partialRev: number | undefined;
+          if (partial) {
+            const edit = partialBody(check.target.body, givenBody, append, old_text, new_text);
+            if ("error" in edit) return errorResult(edit.error);
+            body = edit.body;
+            partialRev = check.target.rev;
+            partialRevSeen = partialRev; // the edit was computed from this revision: it applies only if the note is still at it
+          }
           const patch = nsActive
             ? { title, body, tags, source, forget_after, confidence, sensitivity, outside, derived_from }
             : { namespace, title, body, tags, source, forget_after, confidence, sensitivity, outside, derived_from };
-          const result = store.update(id, patch, { ifRev: if_rev, lintWarnings: warnings });
+          // Auto-CAS: no if_rev, but this window was shown the note and ANOTHER chat has changed it since: check against what it saw.
+          const seen = seenRevs.get(id);
+          if (if_rev === undefined && conn.chat && seen !== undefined && lastActorOf(store, id) !== conn.chat) autoRev = seen;
+          const result = store.update(id, patch, { ifRev: if_rev ?? autoRev ?? partialRev, lintWarnings: warnings });
           if (!result) return errorResult(`no note with id ${id}`);
           const { unchanged, ...updated } = result;
           const receipt = withReceipt(); // before any await: the write is synchronous, the next one is not ours
@@ -212,13 +233,15 @@ export function registerNotesWriteTools(c: McpCtx): void {
         await maybeEmbed(store, created);
         scheduleModelCheck(store, created);
         const sim = store.similarNote(created.id);
-        return untrustedResult(withConflicts(withWarnings({ note: noBody(created), ...receipt, ...(titleGenerated ? { title_generated: `No title was given, so it was made from the body's first line. To change it: memory_save id=${created.id} title="..."` } : {}), ...conflictsField(store, created.id), ...(sim ? { similar_note: { id: sim.id, title: sim.title, hint: `looks similar to #${sim.id} - consider updating it (memory_save with id=${sim.id}) if this is the same thing` } } : {}) }, warnings), store, created, facts));
+        const same = sameTitleElsewhere(store, created.id);
+        return untrustedResult(withConflicts(withWarnings({ note: noBody(created), ...receipt, ...(titleGenerated ? { title_generated: `No title was given, so it was made from the body's first line. To change it: memory_save id=${created.id} title="..."` } : {}), ...conflictsField(store, created.id), ...(same ? { same_title_as: { id: same.id, by: printable(same.by, 60), hint: `another chat already saved a note with this title (#${same.id}): if it is the same thing, edit that one (memory_save with id=${same.id}) and retire this one; otherwise keep both` } } : {}), ...(sim ? { similar_note: { id: sim.id, title: sim.title, hint: `looks similar to #${sim.id} - consider updating it (memory_save with id=${sim.id}) if this is the same thing` } } : {}) }, warnings), store, created, facts));
       } catch (e) {
         const receipt = withReceipt(store.refusedWriteReceipt(e, id));
         if (e instanceof QuarantinedError) return quarantinedResult(e, receipt);
-        if (e instanceof StaleWriteError && id !== undefined && if_rev !== undefined) {
-          const d = staleDetail(store, id, if_rev);
-          if (d) return untrustedError(d.message, { stale: d.stale, ...receipt });
+        const checkedRev = if_rev ?? autoRev ?? partialRevSeen;
+        if (e instanceof StaleWriteError && id !== undefined && checkedRev !== undefined) {
+          const d = staleDetail(store, id, checkedRev);
+          if (d) return untrustedError(if_rev !== undefined ? d.message : `${d.message}. (You gave no if_rev; Monomem checked the revision ${autoRev !== undefined ? "you were last shown" : "this edit was made from"}. Nothing was changed.)`, { stale: d.stale, ...receipt });
         }
         return errorFor(e, receipt);
       }

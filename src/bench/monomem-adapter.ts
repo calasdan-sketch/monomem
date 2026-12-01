@@ -3,6 +3,7 @@
 // does not offer (merging duplicates), the MCP tool `memory_consolidate` over an in-memory MCP connection.
 // Nothing here reads or writes the SQLite file directly.
 import { randomBytes } from "node:crypto";
+import { setSkipFileAcl } from "../private-dir.js";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -100,6 +101,15 @@ export class MonomemAdapter implements MemoryAdapter {
   constructor(private readonly seedDb?: string) {}
 
   async open(world: WorldSpec): Promise<void> {
+    try {
+      await this.openInner(world);
+    } catch (e) {
+      setSkipFileAcl(false); // a failed start must not leave later key files without their file permissions
+      throw e;
+    }
+  }
+
+  private async openInner(world: WorldSpec): Promise<void> {
     await this.close();
     this.dir = mkdtempSync(join(tmpdir(), "monomem-bench-"));
     // Ctrl-C or a crash must not leave the throwaway folder behind (best effort: the exit handler can only do sync work).
@@ -113,6 +123,7 @@ export class MonomemAdapter implements MemoryAdapter {
       MONOMEM_SUPERSEDE_TTL_SECONDS: process.env.MONOMEM_SUPERSEDE_TTL_SECONDS,
     };
     if (world.settings?.supersede_ttl_seconds !== undefined) process.env.MONOMEM_SUPERSEDE_TTL_SECONDS = String(world.settings.supersede_ttl_seconds);
+    setSkipFileAcl(true); // throwaway folder under the temp dir: no per-key icacls
     process.env.MONOMEM_RATE_MAX = "1000000";
     process.env.MONOMEM_AUDIT_LOG = join(this.dir, "audit.log");
     const byServer = new Map<string, TokenEntry[]>();
@@ -143,6 +154,7 @@ export class MonomemAdapter implements MemoryAdapter {
       // Its own audit log beside its own key: one shared log made every server after the first warn that the key beside
       // the log "belongs to another store" (final3 EASE-SF1), on stderr of demo, drill and health.
       const store = new Store(join(folder, "state.db"), { auditLog: join(folder, "audit.log") });
+      store.db.exec("PRAGMA synchronous = OFF"); // throwaway database, deleted at close: no fsync per commit
       const http = createApiServer(store, tokens, this.serverOpts());
       await new Promise<void>((resolve, reject) => {
         http.once("error", reject);
@@ -164,6 +176,7 @@ export class MonomemAdapter implements MemoryAdapter {
 
   async close(): Promise<void> {
     process.removeListener("exit", this.onExit);
+    setSkipFileAcl(false);
     for (const s of this.servers.values()) {
       await new Promise<void>((resolve) => {
         s.http.closeAllConnections();

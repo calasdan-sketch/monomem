@@ -1,7 +1,8 @@
 // The CLI help text: the short list (`monomem`), the full list (`monomem help --all`) and one command's lines.
 import { OLD_COMMANDS } from "./verbs.js";
 
-function shortUsage(): void {
+function shortUsage(first = ""): void {
+  if (first) console.log(first);
   console.log(
     [
       "monomem <command>      ('monomem help --all' lists every command and option)",
@@ -32,6 +33,8 @@ function shortUsage(): void {
       "  why <id>                The story of one note",
       "  blame \"<claim>\"        Who wrote what matches it, when, and whether a person confirmed it",
       "  ask \"<question>\"       A timeline of the notes that match (a search, not a generated answer)",
+      "  who | tail | leaves   Which chats wrote lately | the live feed of changes | prove what leaves your machine",
+      "  say \"text\" | send <chat|app> \"text\"   One line for every chat (a day) | one message for one chat or app",
       "",
       "Data and settings",
       "  backup | backup restore <folder>   Copy the database, or put a copy back",
@@ -50,8 +53,9 @@ function shortUsage(): void {
   );
 }
 
-export function usage(all = false): void {
-  if (!all) return shortUsage();
+/** `first`: the first-run lines (cli/chats.ts firstRunLines), only for the short list. */
+export function usage(all = false, first = ""): void {
+  if (!all) return shortUsage(first);
   console.log(
     [
       "monomem <command>",
@@ -155,6 +159,16 @@ export function usage(all = false): void {
       "  blame \"<claim or topic>\" [--limit N] [--json]",
       "            Which notes match a claim, and for each: who wrote it, when, from which source and session, how many versions,",
       "            whether a person confirmed it, held, replaced, in conflict or backed by other writers, and what changed it last.",
+      "  who",
+      "            Which chat windows (and keys) wrote to memory in the last 24 hours, with counts. A chat name is a claim by the app, not a login.",
+      "  tail [same options as watch]",
+      "            The live feed of changes (the same as watch / activity --follow).",
+      "  say \"<one line>\"",
+      "            A note tagged broadcast that expires in 1 day, written as you. Chats see it as a change in their Inbox line and read it with memory_catch_up.",
+      "  leaves",
+      "            A self-test on a temporary empty store: runs the MCP server and everyday commands while a watcher records and blocks any connection to an address outside this computer. Prints PASS or the list of attempts. Exit 1 on a fail.",
+      "  send <chat|app> \"<text>\"",
+      "            A message for one chat (claude-code@7f3a) or every window of an app (claude-code). It is not put in any chat: the chat sees a count and reads the text with memory_catch_up action=inbox. Expires in 24 hours.",
       "  ask \"<question>\" [--since 7d|<date>] [--writer <label>] [--limit N] [--json]",
       "            A retrieval timeline, no model: matching notes grouped by topic, newest first, replaced notes marked.",
       "  commit-trail [on | off | status] [--json]",

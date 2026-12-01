@@ -28,7 +28,7 @@ One download, nothing else to install (no Node needed): each release has one arc
 
 Setup finds your apps (Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI, VS Code, Zed and ten more, listed in docs/apps.md), shows exactly what it will change, keeps a backup of every file, and asks before it writes. `monomem setup --undo` takes it all back. Already have Node 22.16 or newer? `npx monomem setup` does the same. Which file to pick, and what Windows or macOS may say about an unsigned download: [INSTALL.md](./INSTALL.md#download-no-nodejs-needed).
 
-**What it costs your assistant.** The seven tools shown by default add 10,051 characters of tool definitions (names, descriptions and input schemas), about 2,510 tokens (estimated: characters divided by 4, not a tokenizer count). A session start adds up to about 1,500 tokens of your notes (you can change that limit).
+**What it costs your assistant.** The seven tools shown by default add 10,547 characters of tool definitions (names, descriptions and input schemas), about 2,637 tokens (estimated: characters divided by 4, not a tokenizer count). A session start adds up to about 1,500 tokens of your notes (you can change that limit).
 
 **What it does not do (what it is NOT).** Please read this before you rely on it:
 
@@ -63,7 +63,7 @@ More: [install it with your agent](./docs/install-with-your-agent.md) · [what i
 
 ![A write that matches a known attack pattern is held, a second agent's search never sees it, and the dashboard rejects it](https://raw.githubusercontent.com/calasdan-sketch/monomem/main/docs/monomem-demo.gif)
 
-*Recorded on 1.8.0 on 2026-11-27, from a real run against a throwaway store ([transcript](https://github.com/calasdan-sketch/monomem/blob/main/docs/brand/demo-transcript.txt)): a write containing an injected instruction is held and never reaches the other agent's search, then rejected from the real dashboard. The two terminal panes are drawn from the real REST responses; the dashboard is a screen recording. Nothing sped up.*
+*Recorded on 1.8.0 on 2026-11-27 (an older recording: not re-recorded for 1.9.0), from a real run against a throwaway store ([transcript](https://github.com/calasdan-sketch/monomem/blob/main/docs/brand/demo-transcript.txt)): a write containing an injected instruction is held and never reaches the other agent's search, then rejected from the real dashboard. The two terminal panes are drawn from the real REST responses; the dashboard is a screen recording. Nothing sped up.*
 
 Useful commands: `monomem digest` (same as `monomem activity --summary`; add `--verbose` for the outside-read ranges) says in plain words what changed; `monomem bench --longmemeval --data <file> --per-question out.ndjson` writes one line per question so two systems can be compared question by question; `monomem tidy marks` is a dry run until you add `--yes`.
 

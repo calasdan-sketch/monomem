@@ -10,11 +10,13 @@ import { audit } from "../security.js";
 import { runSearch, runSearchExplained, semanticNotice, parseMode, runRelevantSearch, roundRobin, SEARCH_MODES, type ExplainedHit } from "../search-service.js";
 import { parseTimePhrase } from "../time-parse.js";
 import { timeZone } from "../config.js";
-import { withWhenBase, textResult, zInt, READ_MAX_CHARS, MULTI_READ_MAX, CUT_NOTE, untrustedResultCut, untrustedResult, INCLUDE_DISTRUSTED_SHAPE, WRITER_FILTER_SHAPE, SUPERSEDED_SHAPE, supersededArg, writerFilterArgs, errorResult, errorFor } from "./shared.js";
+import { withWhenBase, textResult, zInt, READ_MAX_CHARS, MULTI_READ_MAX, CUT_NOTE, untrustedResultCut, untrustedResult, INCLUDE_DISTRUSTED_SHAPE, WRITER_FILTER_SHAPE, SUPERSEDED_SHAPE, supersededArg, writerFilterArgs, errorResult, errorFor, untrustedError } from "./shared.js";
+import { staleDetail } from "../note-update.js";
+import { lastActorOf } from "../store/chat-feed.js";
 import type { McpCtx } from "./context.js";
 
 export function registerNotesReadTools(c: McpCtx): void {
-  const { server, store, conn, withWhen, denyIfUnder, nsActive, ownNs, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, readOne } = c;
+  const { server, store, conn, withWhen, denyIfUnder, nsActive, ownNs, readable, trustedHint, searchReadable, relevantReadable, listReadable, archivedMessage, readOne, seenRevs } = c;
   server.registerTool(
     "state_read",
     {
@@ -455,6 +457,12 @@ export function registerNotesReadTools(c: McpCtx): void {
         if (!before) return errorResult(`no note with id ${id}`);
         if (before.archived_at) return errorResult(before.superseded_by == null ? archivedMessage(id, "already ") : `note ${id} is already archived`);
         if (!store.readVisible(id)) return errorResult(`no note with id ${id}`); // a distrusted writer's note reads as missing here too
+        // Auto-CAS (seen-revs.ts): this window was shown the note and another chat has changed it since: refuse, with the diff.
+        const seen = seenRevs.get(id);
+        if (conn.chat && seen !== undefined && seen !== before.rev && lastActorOf(store, id) !== conn.chat) {
+          const d = staleDetail(store, id, seen);
+          if (d) return untrustedError(`${d.message}. (Archiving was refused because another chat changed this note after you were shown it. Read it again, then archive it if you still want to. Nothing was changed.)`, { stale: d.stale });
+        }
         store.archive(id);
         audit({ op: "note.archive", id, namespace: before.namespace, label: conn.label, kind: "note", detail: "state_delete" });
         return textResult({

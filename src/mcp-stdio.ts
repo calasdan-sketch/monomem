@@ -17,6 +17,7 @@ import { startStdioDailyBackup } from "./backup-schedule.js";
 import { resolveStartupNamespace } from "./namespace.js";
 import { setProcessWriter, stdioWriter } from "./actor.js";
 import { adoptClientWriter } from "./mcp/client-writer.js";
+import { chatLabel } from "./chat.js";
 import { audit, printable } from "./security.js";
 import { parseSensitivity, SENSITIVITY_HELP } from "./sensitivity.js";
 
@@ -55,7 +56,7 @@ if (stdioCeiling && !stdioMax) {
   process.exit(1);
 }
 // The connection's folder is read per call, so adopting the client's workspace root (below) applies to later writes.
-const conn: { local: true; cwd: string; maxSensitivity?: NonNullable<typeof stdioMax> } = stdioMax ? { maxSensitivity: stdioMax, local: true, cwd: process.cwd() } : { local: true, cwd: process.cwd() };
+const conn: { local: true; cwd: string; chat?: string; maxSensitivity?: NonNullable<typeof stdioMax> } = stdioMax ? { maxSensitivity: stdioMax, local: true, cwd: process.cwd() } : { local: true, cwd: process.cwd() };
 const server = createMcpServer(store, "admin", nsOpts ?? undefined, conn);
 const transport = new StdioServerTransport();
 /** How long to wait for the app to say which folder it has open (MCP roots) before keeping the launch folder. */
@@ -64,8 +65,9 @@ const ROOTS_WAIT_MS = 30_000;
 // send any clientInfo. Without MONOMEM_CLIENT it names the writer (stdio:<app>, a claim like MONOMEM_CLIENT); it is no access decision.
 server.server.oninitialized = (): void => {
   const c = server.server.getClientVersion();
-  stdio.writer = adoptClientWriter(c?.name, stdio.writer); // no MONOMEM_CLIENT: stdio:<app> from the handshake, so apps get their own flood budget
-  audit({ op: "mcp.connect", label: stdio.writer, kind: "connection", detail: `claimed clientInfo: ${printable(c?.name, 60)} ${printable(c?.version, 30)}` });
+  stdio.writer = adoptClientWriter(c?.name, stdio.writer);
+  conn.chat = chatLabel(stdio.writer); // this window's own name and marker (a claim like the app name, not a login) // no MONOMEM_CLIENT: stdio:<app> from the handshake, so apps get their own flood budget
+  audit({ op: "mcp.connect", label: stdio.writer, kind: "connection", detail: `claimed clientInfo: ${printable(c?.name, 60)} ${printable(c?.version, 30)}; chat ${conn.chat}` });
   // C18: an app that launches this server outside the project (Cursor's global config, Claude Desktop, Codex) can still say
   // which workspace it has open (MCP roots). A single file:// root becomes the folder later writes record (notes.writer_cwd),
   // so session start can rank this project's notes first. No roots, an error or a slow answer: the launch folder stays.

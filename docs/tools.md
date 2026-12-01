@@ -4,16 +4,16 @@
 
 **Seven tools are shown by default:** `memory_save`, `memory_search`, `memory_read`, `memory_list`,
 `memory_archive`, `memory_replace` and `memory_catch_up`. Over a local (stdio) connection, which is what
-`monomem setup` connects, their schemas are 10,051 characters in `tools/list`: about 2,510 tokens, estimated at
+`monomem setup` connects, their schemas are 10,547 characters in `tools/list`: about 2,637 tokens, estimated at
 4 characters a token, not counted with a tokenizer. The nine default tools of 1.5 were 21,114 characters (about 5,280
 tokens). A client that loads every tool's schema up front pays this on each request, so the other tools are operator
 tooling you switch on yourself:
 
-- `MONOMEM_TOOLS=all` over stdio: 13 tools, 14,942 characters (about 3,740 tokens). `memory_held`, `memory_rollback`
+- `MONOMEM_TOOLS=all` over stdio: 13 tools, 15,438 characters (about 3,860 tokens). `memory_held`, `memory_rollback`
   and `memory_trust` stay hidden on a local connection unless you set `MONOMEM_STDIO_ADMIN_TOOLS=1`, because a local
   connection has no app key and nobody deliberately gave the agent those powers.
-- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,180 characters (about
-  4,545 tokens). The 37 tools of 1.5 were 64,501 characters.
+- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,676 characters (about
+  4,667 tokens). The 37 tools of 1.5 were 64,501 characters.
 - Or name only the ones you want: `MONOMEM_TOOLS=memory_sessions,memory_held`.
 
 Every tool states all four behaviour hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`: the store is local, so open-world is always false), a title, and a description on every parameter. `node scripts/grade-tools.mjs` scores each tool 0-100 on those and similar checks (our own lint, not a third-party grade); a test fails any tool below 95.
@@ -41,7 +41,7 @@ repository.
 | `memory_list` | read | list notes, newest first | `state_list` |
 | `memory_archive` | admin | archive a note (it can be restored); a permanent delete is for a person, in the dashboard or with `monomem delete <id>` | `state_delete` |
 | `memory_replace` | write | replace a note in two steps: action `preview` changes nothing, `confirm` needs its one-time `code`, `undo` brings the old note back ([replacing-memories.md](./replacing-memories.md)) | `memory_supersede_preview` / `_confirm` / `_undo` |
-| `memory_catch_up` | read | action `catch_up` (changes since you last looked + open tasks + latest handoff), `changes` (the change feed; `wait_seconds` = live wait), `ack` (confirm a manual-ack page) | `catch_up`, `memory_since`, `memory_ack` |
+| `memory_catch_up` | read | action `catch_up` (changes since you last looked + open tasks + latest handoff), `changes` (the change feed; `wait_seconds` = live wait), `ack` (confirm a manual-ack page), `whoami` (this chat's name and the other chats that wrote in the last 24 hours) | `catch_up`, `memory_since`, `memory_ack` |
 | `memory_review` | write | action `confirm` (you checked an unconfirmed note against a source; counts only for an app key that did not write the note, and a person's pin still needs a person) or `flag` (a note looks wrong, with a one-line reason) | `memory_confirm`, `memory_flag` |
 | `memory_history` | admin | action `list` (earlier versions), `restore` (put one back as a new version), `purge` (forget them) | `memory_history`, `memory_restore_version`, `memory_history_purge` |
 | `memory_rollback` | admin | undo what one writer did since a time, or (`note`) one note and what was built on it ([what-a-note-touched.md](./what-a-note-touched.md)): preview, then confirm with the one-time code (operator-only: off over stdio unless `MONOMEM_STDIO_ADMIN_TOOLS=1`) | `memory_rollback` |

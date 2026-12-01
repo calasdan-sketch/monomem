@@ -5,6 +5,7 @@ import readline from "node:readline";
 import { SELF_CLI, serviceLaunch } from "./self.js";
 import { parseFlags, str, terminalIO, errorLine } from "./cli/shared.js";
 import { usage, helpFor, printCommandHelp } from "./cli/help.js";
+import { GUESSED_WORD_HINTS, firstRunLines } from "./cli/first-run.js";
 import { gatePinned, gateOutside, requireOperator } from "./operator-gate.js";
 import { actorStore, setProcessWriter } from "./actor.js";
 import type { RestatedNote } from "./search-service.js";
@@ -23,7 +24,7 @@ const COMMANDS = [
   "encrypt", "meter", "receipts", "why", "never-show", "supersede", "history", "pin", "unpin", "rollback", "bench", "drill", "health", "audit", "verify-receipt",
   "add", "show", "ls", "forget", "edit", "connect", "open", "label", "scrub", "purge-deleted", "pii", "digest", "safety-report", "demo", "snippet", "confirm", "review", "taint", "config", "service", "stale", "project-rules", "update", "stop", "commit-trail", "backfill-marks",
   "help", "--help", "-h", "--version", "-v", "version",
-  "check", "activity", "tidy", "keys", "settings", "replace", "tasks", "oauth", "drift", "audit-memory", "prune", "handoff", "tools", "rescan", "lint-model", "verify-lossless", "integrity", "crash-check", "report", "blame", "ask",
+  "check", "activity", "tidy", "keys", "settings", "replace", "tasks", "oauth", "drift", "audit-memory", "prune", "handoff", "tools", "rescan", "lint-model", "verify-lossless", "integrity", "crash-check", "report", "blame", "ask", "who", "say", "send", "leaves", "tail",
 ];
 
 /** Plain edit distance; the command list is tiny, so the simple version is fine. */
@@ -42,6 +43,7 @@ function editDistance(a: string, b: string): number {
  * and distrust are trust decisions, so the person types the full command and sees what it does).
  */
 const VERB_HINTS: Record<string, string> = {
+  ...GUESSED_WORD_HINTS,
   undo: [
     "There is no 'undo' command. What do you want to undo?",
     "  An edit to one note:            monomem history <id>, then  monomem history restore <id> <version>",
@@ -2144,6 +2146,7 @@ async function main(): Promise<void> {
       await runnerStatusCmd();
       break;
     case "watch":
+    case "tail":
       await watchCmd();
       break;
     case "export":
@@ -2226,6 +2229,11 @@ async function main(): Promise<void> {
       break;
     case "add":
       await (await import("./everyday-cli.js")).addCmd(process.argv.slice(3));
+      break;
+    case "who":
+    case "say":
+    case "send": case "leaves":
+      await (await import("./cli/chats.js"))[({ who: "whoCmd", say: "sayCmd", send: "sendCmd", leaves: "leavesCmd" } as Record<string, "whoCmd" | "sayCmd" | "sendCmd" | "leavesCmd">)[cmd]](process.argv.slice(3));
       break;
     case "show":
       await (await import("./everyday-cli.js")).showCmd(process.argv.slice(3));
@@ -2402,7 +2410,7 @@ async function main(): Promise<void> {
       const sub = process.argv[3];
       if (sub && Object.hasOwn(VERB_HINTS, sub.toLowerCase())) console.log(VERB_HINTS[sub.toLowerCase()]);
       else if (sub && sub !== "all" && !sub.startsWith("-") && helpFor(sub)) printCommandHelp(sub);
-      else usage(process.argv.includes("--all") || sub === "all");
+      else usage(process.argv.includes("--all") || sub === "all", sub ? "" : firstRunLines((await import("./config.js")).DB_PATH));
       break;
     }
     default:

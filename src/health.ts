@@ -18,6 +18,8 @@ import { searchStatusText } from "./search-status.js";
 import { acceptLegacyHeartbeats } from "./liveness.js";
 import { scanPii } from "./pii.js";
 import { qualityReport } from "./quality.js";
+/** The hygiene line scans the newest notes only: the pair scans are quadratic (2,000 notes took 4 s). `monomem review duplicates` scans more. */
+const HYGIENE_NEWEST = 400;
 import { backupFailure, backupsDir, dailyBackupsOn } from "./backup-schedule.js";
 import { backupAgeDays } from "./digest.js";
 import { recallRate, renderRecallRate } from "./recall-rate.js";
@@ -361,10 +363,11 @@ export async function runHealth(o: HealthOpts = {}): Promise<HealthReport> {
           }
           // Memory hygiene is heuristic, so it informs and never costs a grade step.
           try {
-            const c = (await qualityReport(s, undefined, ["empty", "restated", "duplicate"])).counts;
+            const c = (await qualityReport(s, undefined, ["empty", "restated", "duplicate"], HYGIENE_NEWEST)).counts;
             hygiene = c.empty + c.restated + c.duplicate
               ? `${plural(c.empty, "empty note")}, ${plural(c.restated, "note")} restated but never retired, ${c.duplicate} ${c.duplicate === 1 ? "group" : "groups"} of duplicates: monomem review duplicates lists each with its fix`
               : "no empty notes, no notes restated but never retired, no duplicates";
+            if (notes > HYGIENE_NEWEST) hygiene = `checked the newest ${HYGIENE_NEWEST} of ${notes} notes by id (a note edited recently but made long ago counts as old; monomem review duplicates scans all): ${hygiene}`;
           } catch (e) {
             hygiene = `could not be checked: ${(e as Error).message}`;
           }

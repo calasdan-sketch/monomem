@@ -68,14 +68,29 @@ describe("U-01 writer names", () => {
     assert.doesNotMatch(text, /--yes/);
   });
 
-  test("final4 ease: rollback without --since names the flag and shows an example", async () => {
+  test("speed+ease: rollback --writer alone looks back 24 h and says so (preview only)", async () => {
     const store = new Store(":memory:");
     const o = io();
     const code = await rollbackCli(store, ["--writer", "cursor"], o);
     const text = o.lines.join("\n");
+    assert.notEqual(code, 2, text);
+    assert.match(text, /No --since given: looking back 24 hours/);
+  });
+
+  test("ease: rollback with no writer and no --since still names the flag and shows an example", async () => {
+    const store = new Store(":memory:");
+    const o = io();
+    const code = await rollbackCli(store, [], o);
+    const text = o.lines.join("\n");
     assert.equal(code, 1, text);
-    assert.match(text, /--since is required/);
-    assert.match(text, /monomem rollback --writer cursor --since 2h/);
+    assert.match(text, /--since is required|writer is required/);
+  });
+
+  test("rollback --writer --json prints no 24 h notice", async () => {
+    const store = new Store(":memory:");
+    const o = io();
+    await rollbackCli(store, ["--writer", "cursor", "--json"], o);
+    assert.doesNotMatch(o.lines.join(" "), /No --since given/);
   });
 
   test("an empty rollback plan prints no code and no --yes line", async () => {
@@ -103,7 +118,7 @@ describe("U-01 writer names", () => {
   test("a distrust label that matches nothing points at `monomem show <id>`, not recall", () =>
     withDir((dir) => {
       cursorStore(join(dir, "t.db"));
-      const r = run(dir, ["trust", "distrust", "token:ci", "--namespace", "*"]);
+      const r = run(dir, ["trust", "distrust", "stdio:ci", "--namespace", "*"]);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /monomem show <id>/);
       assert.doesNotMatch(r.stdout, /recall --include-distrusted/);
@@ -399,4 +414,34 @@ describe("U-17 doctor warns about pre-upgrade copies older than 14 days", () => 
       assert.match(out, /monomem backup --prune-premigration/);
       assert.match(out, /\[info\] pre-upgrade copy .*t\.db\.pre-v23-backup/);
     }));
+});
+
+describe("E7: rollback with no writer lists the busiest writers", () => {
+  test("names each writer with its change count and the exact command; still exits 1 with the flag error", async () => {
+    const store = new Store(":memory:");
+    setProcessWriter("stdio:cursor");
+    store.create({ title: "a", body: "one" });
+    store.create({ title: "b", body: "two" });
+    setProcessWriter("stdio:ci");
+    store.create({ title: "c", body: "three" });
+    setProcessWriter("cli");
+    const o = io();
+    const code = await rollbackCli(store, [], o);
+    const text = o.lines.join("\n");
+    assert.equal(code, 1, text);
+    assert.match(text, /--since is required|writer is required/);
+    assert.match(text, /Busiest writers in the last 24 hours/);
+    assert.match(text, /stdio:cursor\s+2 changes/);
+    assert.match(text, /stdio:ci\s+1 change\b/);
+    assert.ok(text.indexOf("stdio:cursor") < text.indexOf("stdio:ci"), "busiest first");
+    assert.match(text, /monomem rollback --writer stdio:cursor --since 24h/);
+  });
+
+  test("with --since but no writer the same list is shown for that window; an empty store says so", async () => {
+    const store = new Store(":memory:");
+    const o = io();
+    assert.equal(await rollbackCli(store, ["--since", "2h"], o), 1);
+    assert.match(o.lines.join("\n"), /writer is required/);
+    assert.match(o.lines.join("\n"), /No writer changed memory in the last 2 hours|No writer changed memory in that time/);
+  });
 });

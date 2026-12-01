@@ -9,6 +9,8 @@ import { ackChanges } from "../changes.js";
 import { runnerStatus } from "../liveness.js";
 import { audit } from "../security.js";
 import { maybeEmbed } from "../search-service.js";
+import { activeClaims } from "../work-claims.js";
+import { countMessages } from "../messages.js";
 import { textResult, zInt, untrustedResult, INCLUDE_DISTRUSTED_SHAPE, WRITER_FILTER_SHAPE, NOTE_WRITER_SHAPE, writerFilterArgs, noteWriterArgs, quarantinedResult, withWarnings, errorResult, errorFor, STDIO_ADMIN_HINT } from "./shared.js";
 import type { McpCtx } from "./context.js";
 
@@ -350,7 +352,9 @@ export function registerTaskTools(c: McpCtx): void {
             detail: `consumer=${out.changes.consumer} total=${out.changes.counts.total}${out.changes.ack_token ? " manual-ack" : " marker-advanced"}${out.changes.acked ? " acked" : ""}`,
           });
         }
-        return untrustedResult({ ...out, searchedNamespaces: namespaces ?? [] });
+        const claims = conn.chat ? activeClaims(store, Date.now(), c.nsActive ? c.readable() : undefined).map((k) => ({ what: k.what, by: k.by, until: k.until, ...(k.by === conn.chat ? { mine: true } : {}) })) : [];
+        const waiting = conn.chat ? countMessages(store, conn.chat) : 0;
+        return untrustedResult({ ...out, ...(claims.length ? { claims } : {}), ...(waiting ? { messages_waiting: waiting } : {}), searchedNamespaces: namespaces ?? [] });
       } catch (e) {
         return errorFor(e);
       }
