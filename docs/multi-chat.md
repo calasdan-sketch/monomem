@@ -43,7 +43,7 @@ Saving a note whose title (ignoring case and spacing) matches a live note anothe
 `memory_catch_up` with `action: "claim"`, `what: "src/auth.ts"` and optional `minutes` (default 30, at most 240) says you are on
 something. Other chats see it in the `claims` list of their `memory_catch_up`; trying to claim the same thing returns who
 holds it and until when. It is advice, not a lock: nothing stops an edit, and a claim ends by itself. `action: "release"` ends
-yours early. A claim belongs to the project (namespace) of the window that made it and is shown only to windows that can read that project. One chat holds at most 5 claims (50 in all). Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
+yours early. A claim belongs to the project (namespace) of the window that made it and is shown only to windows that can read that project. One chat holds at most 5 claims, one app 10 across all its chats, one project 25 (50 in all). Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
 
 ## From the terminal
 
