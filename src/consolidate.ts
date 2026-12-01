@@ -22,7 +22,7 @@ import type { NoteRecord } from "./store.js";
 import { maybeEmbed } from "./search-service.js";
 import { currentWriter } from "./actor.js";
 import { strictestLabel } from "./sensitivity.js";
-import { tokenize, termFreq, cosineOfFreq, cosineOfFreqNormed, freqNormSq } from "./text-sim.js";
+import { tokenize, termFreq, cosineOfFreqNormed, freqNormSq } from "./text-sim.js";
 // The text-similarity primitives moved to text-sim.ts (1.5.0) so store.ts can use them without importing this module;
 // re-exported so existing imports from consolidate.ts keep working.
 export { tokenize, termFreq, cosineOfFreq, cosineSimilarity, jaccardSimilarity, precomputeTfMaps, computeDocFreqs, sharedTokenCount, idf, idfFromCount, MIN_SHARED_TOKENS_FOR_EDGE, cosineTfIdf } from "./text-sim.js";

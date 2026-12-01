@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { Store } from "../src/store.js";
 import { openChat } from "./chat-helpers.js";
 
-const lastText = (r: any): string => r.content[r.content.length - 1].text as string;
 const inboxOf = (r: any): string | undefined => r.content.map((c: any) => c.text as string).find((t: string) => t.startsWith("Inbox:"));
 
 test("another chat's write shows up as one Inbox line on the next reply, once, and catch_up clears it", async () => {
