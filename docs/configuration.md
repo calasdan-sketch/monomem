@@ -13,6 +13,8 @@ All environment variables are optional. This table lists **every** `MONOMEM_*` v
 | `MONOMEM_WAIT_MAX_PER_NAMESPACE` | `32` | Live wait: max parked requests per namespace scope, across all tokens |
 | `MONOMEM_WAIT_MAX_TOTAL` | `64` | Live wait: max parked requests per process |
 | `MONOMEM_AUDIT_LOG` | `<data dir>/audit.log` | Audit log path (create/update/delete, task / handoff / catch_up / approve entries with the token label and kind; never note text or tokens) |
+| `MONOMEM_WARM` | unset | `1` = `monomem mcp` and `monomem-mcp` forward to a local warm daemon (same as `--warm`). Opt-in, loopback only. See [warm-daemon.md](./warm-daemon.md) |
+| `MONOMEM_WARM_IDLE_MS` | `600000` | The warm daemon exits after this many milliseconds with no connection. See [warm-daemon.md](./warm-daemon.md) |
 | `MONOMEM_LEAVES_LOG` | unset | Internal: set by `monomem leaves` for the processes it checks, naming the file the watcher writes outside-connection attempts to. You do not set it |
 | `MONOMEM_AUDIT_MAX_BYTES` | `5000000` | Rotate audit.log when it reaches this size (`0` = never) |
 | `MONOMEM_AUDIT_KEEP` | `5` | Rotated audit files kept (`audit.log.1` ... `.N`). These two also rotate `server.log` (what a server started with `start --log`, `monomem open` or `monomem service` prints) |

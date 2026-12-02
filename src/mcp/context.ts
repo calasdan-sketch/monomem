@@ -132,6 +132,7 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
           label: conn.label ?? "",
           authed: conn.authed === true,
           ...(conn.chat ? { chat: conn.chat } : {}),
+          ...(conn.writer ? { writer: conn.writer } : {}),
           ...(conn.maxSensitivity !== undefined ? { maxSensitivity: conn.maxSensitivity } : {}),
           canDeclassify: scopeAllows(scope, "admin"),
           taint: connTaint(),

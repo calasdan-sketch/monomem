@@ -2096,7 +2096,9 @@ async function main(): Promise<void> {
       break;
     case "mcp":
     case "mcp:stdio": // the one-file build (scripts/bundle-mcp.mjs) starts faster; the plain files are the fallback
-      await import((await import("node:fs")).existsSync(new URL("./mcp-stdio.bundle.js", import.meta.url)) ? "./mcp-stdio.bundle.js" : "./mcp-stdio.js");
+      // --warm / MONOMEM_WARM=1 (opt-in, docs/warm-daemon.md) forwards to a local daemon; the standalone download has no daemon file.
+      const { existsSync } = await import("node:fs"), has = (f: string): boolean => existsSync(new URL(f, import.meta.url));
+      await import((process.env.MONOMEM_WARM === "1" || process.argv.includes("--warm")) && has("./warm/daemon.js") ? "./warm/client.js" : has("./mcp-stdio.bundle.js") ? "./mcp-stdio.bundle.js" : "./mcp-stdio.js");
       break;
     case "doctor":
       await (await import("./doctor/index.js")).doctor(SELF_CLI);
