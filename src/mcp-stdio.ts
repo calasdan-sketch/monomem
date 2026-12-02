@@ -51,7 +51,7 @@ if (stdioCeiling && !stdioMax) {
   console.error(`[monomem] MONOMEM_STDIO_MAX_SENSITIVITY must be ${SENSITIVITY_HELP} (got ${JSON.stringify(stdioCeiling)}); not starting.`);
   process.exit(1);
 }
-const { transport } = await connectStdio(store, { cwd: process.cwd(), writer: stdio.writer, maxSensitivity: stdioMax ?? undefined, nsOpts });
+await connectStdio(store, { cwd: process.cwd(), writer: stdio.writer, maxSensitivity: stdioMax ?? undefined, nsOpts });
 
 // eslint-disable-next-line no-console
 console.error(`[monomem] MCP stdio server connected. DB: ${DB_PATH}`);
