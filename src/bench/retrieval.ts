@@ -18,6 +18,7 @@ import { embed, embeddingsConfig, embeddingsEnabled } from "../embeddings.js";
 import { renderRecallAtK } from "./retrieval-table.js";
 import { maybeEmbed, runRelevantSearch, runSearch } from "../search-service.js";
 import { PASSAGE_SETTING, syncPassages } from "../store/passages.js";
+import { plainBm25 } from "./plain-bm25.js";
 import { aggregate, dedupe, percentile, scoreQuestion, type MetricRow, type QuestionScore } from "./retrieval-metrics.js";
 
 const SOURCES = {
@@ -211,6 +212,8 @@ export interface RetrievalReport {
   indexMs: { total: number; p50PerHaystack: number };
   keyword: ModeResult;
   relevant: ModeResult;
+  /** Textbook BM25 over the same documents (plain-bm25.ts), no Monomem ranking logic. */
+  plainBm25: ModeResult;
   /** Embedding cosine only (no keyword part); present with --mode hybrid when an embedder answers. */
   semantic?: ModeResult;
   hybrid: ModeResult | { skipped: string };
@@ -248,6 +251,11 @@ export async function runRetrieval(o: RetrievalOptions): Promise<RetrievalReport
   const sem: typeof kw = [];
   const semLat: number[] = [];
   const rel: typeof kw = [];
+  const pl: typeof kw = [];
+  const plainLat: number[] = [];
+  const pq = (q: Question, mode: string, score: QuestionScore): void => {
+    if (o.perQuestion) appendFileSync(o.perQuestion, JSON.stringify({ id: q.id, type: q.type, mode, ...score }) + "\n");
+  };
   const relLat: number[] = [];
   const kwLat: number[] = [];
   const hyLat: number[] = [];
@@ -293,20 +301,28 @@ export async function runRetrieval(o: RetrievalOptions): Promise<RetrievalReport
         const hits = await runSearch(store, q.query, { mode: "keyword", limit: TOP, asOf });
         kwLat.push(performance.now() - t);
         kw.push({ type: q.type, score: scoreQuestion(units(hits.map((n) => n.id)), q.gold) });
-      if (o.perQuestion) appendFileSync(o.perQuestion, JSON.stringify({ id: q.id, type: q.type, mode: "keyword", ...kw[kw.length - 1].score }) + "\n");
+        pq(q, "keyword", kw[kw.length - 1].score);
         t = performance.now();
         const relHits = (await runRelevantSearch(store, q.query, { limit: TOP, asOf })).results;
         relLat.push(performance.now() - t);
         rel.push({ type: q.type, score: scoreQuestion(units(relHits.map((n) => n.id)), q.gold) });
+        pq(q, "relevant", rel[rel.length - 1].score);
+        t = performance.now();
+        const plain = plainBm25(h.docs.map((d) => d.body.slice(0, LIMITS.body)), q.query).slice(0, TOP).map((j) => h.docs[j].unit);
+        plainLat.push(performance.now() - t);
+        pl.push({ type: q.type, score: scoreQuestion(dedupe(plain), q.gold) });
+        pq(q, "plain-bm25", pl[pl.length - 1].score);
         if (useHybrid) {
           t = performance.now();
           const res = await runSearch(store, q.query, { mode: "hybrid", limit: TOP, asOf });
           hyLat.push(performance.now() - t);
           hy.push({ type: q.type, score: scoreQuestion(units(res.map((n) => n.id)), q.gold) });
+          pq(q, "hybrid", hy[hy.length - 1].score);
           t = performance.now();
           const semRes = await runSearch(store, q.query, { mode: "semantic", limit: TOP, asOf });
           semLat.push(performance.now() - t);
           sem.push({ type: q.type, score: scoreQuestion(units(semRes.map((n) => n.id)), q.gold) });
+          pq(q, "semantic", sem[sem.length - 1].score);
         }
       }
     } finally {
@@ -329,6 +345,7 @@ export async function runRetrieval(o: RetrievalOptions): Promise<RetrievalReport
     indexMs: { total: indexTimes.reduce((a, b) => a + b, 0), p50PerHaystack: percentile(indexTimes, 50) },
     keyword: { metrics: aggregate(kw), latencyMs: lat(kwLat) },
     relevant: { metrics: aggregate(rel), latencyMs: lat(relLat) },
+    plainBm25: { metrics: aggregate(pl), latencyMs: lat(plainLat) },
     ...(useHybrid ? { semantic: { metrics: aggregate(sem), latencyMs: lat(semLat) }, embedModel: embeddingsConfig().model } : {}),
     hybrid: useHybrid ? { metrics: aggregate(hy), latencyMs: lat(hyLat) } : { skipped: hybridSkip || "not requested (--mode hybrid)" },
     node: process.version,
@@ -355,6 +372,7 @@ export function renderRetrieval(r: RetrievalReport): string {
   };
   table("keyword (runSearch mode=keyword / state_search: BM25, all-terms first, then any-keyword BM25 x keyword coverage)", r.keyword);
   table("relevant (runRelevantSearch / state_relevant: stop-words dropped, any keyword matches, BM25 x keyword coverage)", r.relevant);
+  table("plain-bm25 (reference Okapi BM25 over the same documents, no store, no stop-words, no coverage boost)", r.plainBm25);
   if (r.semantic) table(`semantic (runSearch mode=semantic, embedding cosine only, model ${r.embedModel ?? "?"})`, r.semantic);
   if ("skipped" in r.hybrid) lines.push("", `hybrid: skipped, ${r.hybrid.skipped}`);
   else table("hybrid (runSearch mode=hybrid, BM25 + embeddings, 0.5/0.5 score blend)", r.hybrid);

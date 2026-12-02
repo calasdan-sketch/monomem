@@ -143,7 +143,7 @@ test("--per-question writes one line per question with the same scores the repor
   const withDump = await runRetrieval({ dataset: "longmemeval", data: file, mode: "keyword", granularity: "session", perQuestion: out });
   assert.deepEqual(withDump.keyword.metrics, plain.keyword.metrics);
   const lines = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { id: string; type: string; mode: string; rAll5: number });
-  assert.equal(lines.length, 1);
+  assert.deepEqual(lines.map((l) => l.mode), ["keyword", "relevant", "plain-bm25"]); // one line per question and mode
   assert.deepEqual([lines[0].id, lines[0].type, lines[0].mode], ["q1", "single-session-user", "keyword"]);
   assert.equal(lines[0].rAll5, withDump.keyword.metrics.all.rAll5);
 });

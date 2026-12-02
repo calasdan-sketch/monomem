@@ -7,6 +7,7 @@ interface ModeLike {
 interface ReportLike {
   keyword: ModeLike;
   relevant: ModeLike;
+  plainBm25?: ModeLike;
   semantic?: ModeLike;
   hybrid: ModeLike | { skipped: string };
 }
@@ -17,13 +18,13 @@ const pct = (x: number): string => (x * 100).toFixed(1).padStart(7);
 /** Any-hit recall at each k, all questions, one row per mode that ran (a skipped mode is named, not dropped). */
 export function renderRecallAtK(r: ReportLike): string {
   const rows: Array<[string, ModeLike | { skipped: string } | undefined]> = [
-    ["keyword", r.keyword], ["relevant", r.relevant], ["semantic", r.semantic], ["hybrid", r.hybrid],
+    ["keyword", r.keyword], ["relevant", r.relevant], ["plain-bm25", r.plainBm25], ["semantic", r.semantic], ["hybrid", r.hybrid],
   ];
-  const lines = ["recall@k, any gold hit in the top k, all questions", `${"mode".padEnd(10)}${KS.map(([h]) => h.padStart(7)).join("")}`];
+  const lines = ["recall@k, any gold hit in the top k, all questions", `${"mode".padEnd(11)}${KS.map(([h]) => h.padStart(7)).join("")}`];
   for (const [name, m] of rows) {
     if (!m) continue;
-    if ("skipped" in m) lines.push(`${name.padEnd(10)}skipped: ${m.skipped}`);
-    else lines.push(`${name.padEnd(10)}${KS.map(([, f]) => pct(m.metrics.all[f])).join("")}`);
+    if ("skipped" in m) lines.push(`${name.padEnd(11)}skipped: ${m.skipped}`);
+    else lines.push(`${name.padEnd(11)}${KS.map(([, f]) => pct(m.metrics.all[f])).join("")}`);
   }
   return lines.join("\n");
 }
