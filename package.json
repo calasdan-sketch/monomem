@@ -43,7 +43,7 @@
     "build": "tsc -p tsconfig.json && node scripts/bundle-mcp.mjs",
     "start": "node dist/src/start.js",
     "api": "node dist/src/index.js",
-    "mcp:stdio": "node dist/src/mcp-stdio.js",
+    "mcp:stdio": "node dist/src/mcp-bin.js",
     "mcp:http": "node dist/src/mcp-http.js",
     "doctor": "node dist/src/cli.js doctor",
     "bench": "npm run build && node dist/src/cli.js bench",
@@ -58,7 +58,7 @@
   },
   "bin": {
     "monomem": "dist/src/cli.js",
-    "monomem-mcp": "dist/src/mcp-stdio.js",
+    "monomem-mcp": "dist/src/mcp-bin.js",
     "onememory": "dist/src/cli.js"
   },
   "files": [

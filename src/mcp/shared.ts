@@ -329,6 +329,8 @@ export interface ConnectionCtx {
   cwd?: string;
   /** The chat label of this stdio connection (chat.ts), set once the app has said its name. A claim, not a login. */
   chat?: string;
+  /** The stdio writer marker of this connection, when its process serves several (the warm daemon). Unset = the process writer. */
+  writer?: string;
 }
 
 /**

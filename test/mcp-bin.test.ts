@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 test("the monomem-mcp bin starts the stdio MCP server with no arguments", async () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { bin: Record<string, string> };
-  assert.equal(pkg.bin["monomem-mcp"], "dist/src/mcp-stdio.js");
+  assert.equal(pkg.bin["monomem-mcp"], "dist/src/mcp-bin.js");
   const bin = join(ROOT, pkg.bin["monomem-mcp"]);
   assert.ok(readFileSync(bin, "utf8").startsWith("#!/usr/bin/env node"), "npm needs the shebang to link the bin on macOS/Linux");
 

@@ -45,13 +45,26 @@ const CLI_STEPS: Array<{ name: string; args: string[] }> = [
   { name: "monomem export --format json", args: ["export", "--format", "json"] },
 ];
 
-async function mcpSteps(home: string, log: string): Promise<LeavesPath> {
+async function mcpSteps(home: string, log: string, warm = false): Promise<LeavesPath> {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
-  const transport = new StdioClientTransport({ command: process.execPath, args: ["--import", new URL("./leaves-probe.js", import.meta.url).href, here("./cli.js"), "mcp"], env: childEnv(home, log) as Record<string, string>, stderr: "ignore" });
-  const client = new Client({ name: "monomem-leaves", version: "1" });
+  const name = warm ? "MCP server, warm daemon (opt-in)" : "MCP server (save, search, list, catch-up, whoami)";
+  const open = async (): Promise<InstanceType<typeof Client>> => {
+    const transport = new StdioClientTransport({ command: process.execPath, args: ["--import", new URL("./leaves-probe.js", import.meta.url).href, here("./cli.js"), "mcp"], env: { ...childEnv(home, log), ...(warm ? { MONOMEM_WARM: "1" } : {}) } as Record<string, string>, stderr: "ignore" });
+    const c = new Client({ name: "monomem-leaves", version: "1" });
+    await c.connect(transport);
+    return c;
+  };
+  let client = await open().catch(() => null);
+  if (!client) return { name, ok: false, detail: "could not start" };
   try {
-    await client.connect(transport);
+    if (warm) {
+      // The first launch serves itself and starts the daemon; the second goes through it. The daemon runs under the same probe.
+      await client.close().catch(() => undefined);
+      for (let i = 0; i < 100 && !existsSync(join(home, "warm.json")); i++) await new Promise((r) => setTimeout(r, 100));
+      client = await open().catch(() => null);
+      if (!client) return { name, ok: false, detail: "could not start through the daemon" };
+    }
     const calls: Array<[string, Record<string, unknown>]> = [
       ["memory_save", { title: "Leaves check", body: "Written by the leaves self-test." }],
       ["memory_search", { query: "leaves" }],
@@ -59,15 +72,25 @@ async function mcpSteps(home: string, log: string): Promise<LeavesPath> {
       ["memory_catch_up", {}],
       ["memory_catch_up", { action: "whoami" }],
     ];
-    for (const [name, args] of calls) {
-      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean };
-      if (r.isError) return { name: "MCP server (save, search, list, catch-up, whoami)", ok: false, detail: `${name} returned an error` };
+    for (const [tool, args] of calls) {
+      const r = (await client!.callTool({ name: tool, arguments: args })) as { isError?: boolean };
+      if (r.isError) return { name, ok: false, detail: `${tool} returned an error` };
     }
-    return { name: "MCP server (save, search, list, catch-up, whoami)", ok: true, detail: `${calls.length} tool calls answered` };
+    return { name, ok: true, detail: `${calls.length} tool calls answered` };
   } catch (e) {
-    return { name: "MCP server (save, search, list, catch-up, whoami)", ok: false, detail: (e as Error).message };
+    return { name, ok: false, detail: (e as Error).message };
   } finally {
-    await client.close().catch(() => undefined);
+    await client?.close().catch(() => undefined);
+    if (warm) stopDaemon(home);
+  }
+}
+
+/** The check started a daemon under its temporary folder: stop it, so the folder can be removed. */
+function stopDaemon(home: string): void {
+  try {
+    process.kill((JSON.parse(readFileSync(join(home, "warm.json"), "utf8")) as { pid: number }).pid);
+  } catch {
+    /* none was started */
   }
 }
 
@@ -88,6 +111,10 @@ export async function runLeaves(): Promise<LeavesResult> {
     const m = await mcpSteps(home, log);
     result.paths.push(m);
     mark(m.name, baseline);
+    const wFrom = attempts(log).length;
+    const w = await mcpSteps(home, log, true);
+    result.paths.push(w);
+    mark(w.name, wFrom);
     for (const s of CLI_STEPS) {
       const from = attempts(log).length;
       const r = await new Promise<{ code: number | null; err: string }>((res) => {

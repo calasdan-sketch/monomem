@@ -45,6 +45,8 @@ export interface ActorRef {
   readable?: readonly string[];
   /** The stdio chat label (src/chat.ts), recorded as change_log.actor for a call with no token. A claim, not a login. */
   chat?: string;
+  /** The writer marker of one stdio connection when several share a process (the warm daemon, src/warm/). Unset = the process writer. */
+  writer?: string;
 }
 
 export const actorStore = new AsyncLocalStorage<ActorRef>();
@@ -175,5 +177,5 @@ export function currentWriter(): string {
     // `stdio:` is reserved for the per-app stdio markers (stdioWriter): a token cannot pose as a local app either.
     return (WRITER_MARKERS as readonly string[]).includes(lower) || lower.startsWith("token:") || lower.startsWith("stdio:") ? cleanWriter(`token:${label}`) : label;
   }
-  return processWriter;
+  return a?.writer ?? processWriter;
 }
