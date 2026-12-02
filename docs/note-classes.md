@@ -22,3 +22,5 @@ If a note has words from more than one row, the more changeable row wins.
 - A note with no cue counts as lasting, so a note that none of the rules recognise is treated exactly as before.
 
 Note: the class comes from cue words in the note text, so the person or agent who writes a note can steer its class by wording. Treat the class as a hint, not a safety control.
+
+A person or an agent who writes a note can change its class by choosing cue words (for example adding a date). Notes that read like a rule (never, always, must not) always keep the advice "a person should decide", whatever the class.

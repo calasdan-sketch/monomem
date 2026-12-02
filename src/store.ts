@@ -11,7 +11,8 @@
 // This means search can never go stale after a write -- there is no
 // app-level "remember to reindex" step to forget.
 
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { prepCached } from "./store/stmt-cache.js"; // search statements
 import { mkdirSync, statSync, statfsSync, readdirSync, renameSync, linkSync, existsSync, unlinkSync, copyFileSync, readFileSync } from "node:fs";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
@@ -4922,8 +4923,7 @@ export class Store {
     try {
       let rows: Array<NoteRow & { score: number }>;
       if (opts.namespace) {
-        rows = this.db
-          .prepare(
+        rows = this.cachedPrepare(
             `SELECT notes.*, -bm25(${fts}, ${FTS_WEIGHTS}) AS score FROM ${fts}
              JOIN notes ON notes.id = ${fts}.rowid
              WHERE ${fts} MATCH ? AND notes.namespace = ? AND ${liveSql(opts.includeSuperseded)}${range.sql}
@@ -4934,8 +4934,7 @@ export class Store {
           NoteRow & { score: number }
         >;
       } else {
-        rows = this.db
-          .prepare(
+        rows = this.cachedPrepare(
             `SELECT notes.*, -bm25(${fts}, ${FTS_WEIGHTS}) AS score FROM ${fts}
              JOIN notes ON notes.id = ${fts}.rowid
              WHERE ${fts} MATCH ? AND ${liveSql(opts.includeSuperseded)}${range.sql}
@@ -4982,7 +4981,7 @@ export class Store {
       for (const p of prefixes) {
         let d = cache.get(p);
         if (d === undefined) {
-          st ??= this.db.prepare(`SELECT COALESCE(SUM(doc), 0) AS d FROM temp.om_vocab_${schema} WHERE term >= ? AND term < ?`);
+          st ??= this.cachedPrepare(`SELECT COALESCE(SUM(doc), 0) AS d FROM temp.om_vocab_${schema} WHERE term >= ? AND term < ?`);
           d = Number((st.get(p, p + "\uffff") as { d: number }).d);
           if (cache.size < 5000) cache.set(p, d);
         }
@@ -4995,13 +4994,14 @@ export class Store {
     }
   }
 
+  private stmtCache = new Map<string, StatementSync>(); /** @internal */ cachedPrepare = (sql: string): StatementSync => prepCached(this.db, this.stmtCache, sql);
   /** prefixDocFreqs' counts per prefix, for one search table and store size (see the tolerance there). */
   private dfCache: { table: string; n: number; at: number; df: Map<string, number> } | null = null;
 
   /** Live notes in the whole store, reused while nothing changed (same key as unconfirmedRows): a search must not add a scan. */
   private liveTotalCache: { key: string; n: number } | null = null;
   /** @internal */ liveNoteTotal(): number {
-    const t = (this.db.prepare("SELECT total_changes() AS t").get() as { t: number }).t - this.bookkeepingChanges;
+    const t = (this.cachedPrepare("SELECT total_changes() AS t").get() as { t: number }).t - this.bookkeepingChanges;
     const key = `${t}:${this.dataVersion()}`;
     if (this.liveTotalCache?.key === key) return this.liveTotalCache.n;
     const n = Number((this.db.prepare("SELECT COUNT(*) AS c FROM notes WHERE archived_at IS NULL").get() as { c: number }).c);

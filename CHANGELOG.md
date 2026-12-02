@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims
 to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Not released. Version is unchanged (1.9.0).
+
+### Fixed (from the second security review)
+- `monomem leaves` now also watches `dns.Resolver`, `dns.promises.Resolver` and `dgram` connect. Only the exact name `localhost` counts as this computer (`x.localhost` is treated as outside). Still not watched: native add-ons and programs Monomem starts. docs/what-leaves.md matches.
+- `monomem leaves` needs two test connections caught (a fetch and a raw socket to 192.0.2.1) before it reports a result. The PASS line says it was tested on Windows only.
+- Work claims: one app holds at most 10 claims across its chats, and one project at most 25.
+- Notes that read like a rule (never, always, must not, do not) keep the advice "a person should decide" in contradiction results, whatever date or version words they contain.
+- basic-memory export prefixes Windows reserved folder names (`con`, `nul`, `aux`, `prn`, `com1`-`com9`, `lpt1`-`lpt9`) with `ns-`.
+- docs: claim caps; note classes can be steered by a writer's choice of words.
+
+### Added
+- `MONOMEM_MODE=read` on a local (stdio) window: it lists only `memory_search`, `memory_read` and `memory_list`, and the write and catch-up tools are not registered. It stops that window writing through Monomem; a program that can open the database file still can. See docs/multi-chat.md.
+- `monomem report --cost`: an estimate (about 4 characters a token) of the tokens session-start recall put in prompts over the access-log window, from receipts the hook already keeps. Counts only, no note text. It does not measure answer quality or money saved. It says "cannot tell" when the access log is off.
+
+### Not done
+- `monomem export --format memory-jsonl|mem0|basic-memory` is still not wired to a command (library only): writing the new CLI file was blocked by a safety hook in this build, so it was left for a person.
+
 ## [1.9.0] - 2026-11-30
 
 Upgrade and downgrade: the database schema stays at v23, so a 1.8.0 store opens in 1.9.0 with no migration step, and 1.8.0 opens a store 1.9.0 has used. Work claims and `send` messages live in the `_meta` table; 1.8.0 ignores those rows. After upgrading, run `monomem setup` again so app entries name 1.9.0 (see docs/upgrading.md).

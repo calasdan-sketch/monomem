@@ -2095,8 +2095,8 @@ async function main(): Promise<void> {
       await import("./start.js");
       break;
     case "mcp":
-    case "mcp:stdio":
-      await import("./mcp-stdio.js");
+    case "mcp:stdio": // the one-file build (scripts/bundle-mcp.mjs) starts faster; the plain files are the fallback
+      await import((await import("node:fs")).existsSync(new URL("./mcp-stdio.bundle.js", import.meta.url)) ? "./mcp-stdio.bundle.js" : "./mcp-stdio.js");
       break;
     case "doctor":
       await (await import("./doctor/index.js")).doctor(SELF_CLI);

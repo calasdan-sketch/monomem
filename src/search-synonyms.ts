@@ -30,6 +30,7 @@ const GROUPS: readonly string[] = [
   "new recent fresh", "wrong incorrect", "right correct", "true accurate", "answer solution",
   "vacation holiday trip", "lunch meal", "dinner supper", "kid child", "mom mother", "dad father",
   "buy shop", "run execute", "wait pause", "fail break", "backup snapshot", "log record", "alert alarm warn",
+  "office workplace", "wifi wireless", "webhook callback", "subscription membership", "vendor supplier provider", "developer engineer programmer",
   "bill invoice", "refund reimburse", "sign contract agreement", "deadline duedate", "stuck blocked frozen hung",
 ];
 

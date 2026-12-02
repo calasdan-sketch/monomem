@@ -7,6 +7,7 @@ COPY package*.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY scripts/bundle-mcp.mjs ./scripts/bundle-mcp.mjs
 RUN npm run build
 
 # Runtime stage: prod deps only, no toolchain

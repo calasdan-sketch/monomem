@@ -99,6 +99,37 @@ for (const name of ["lookup", "resolve", "resolve4", "resolve6", "resolveAny", "
   };
 }
 
+// dns.Resolver / dns.promises.Resolver (c-ares sends its own UDP, so the dgram patch would not see it)
+const RESOLVER_METHODS = ["resolve", "resolve4", "resolve6", "resolveAny", "resolveCname", "resolveMx", "resolveNs", "resolveSrv", "resolveTxt", "reverse"];
+for (const [proto, isPromise] of [[dns.Resolver.prototype, false], [dns.promises.Resolver.prototype, true]] as const) {
+  const pr = proto as unknown as Record<string, AnyFn>;
+  for (const name of RESOLVER_METHODS) {
+    const orig = pr[name];
+    if (typeof orig !== "function") continue;
+    pr[name] = function (this: unknown, host: unknown, ...rest: unknown[]) {
+      if (typeof host === "string" && !isLoopbackHost(host)) {
+        note("dns", host);
+        if (isPromise) return Promise.reject(blocked(host));
+        process.nextTick(() => lastFn(rest)?.(blocked(host)));
+        return;
+      }
+      return orig.call(this, host, ...rest);
+    };
+  }
+}
+
+// dgram connect(port, [address], [cb]): without it a later send(msg) has no address to check
+const origDgramConnect = dgram.Socket.prototype.connect as unknown as AnyFn;
+(dgram.Socket.prototype as unknown as Record<string, unknown>).connect = function (this: dgram.Socket, ...args: unknown[]) {
+  const addr = typeof args[1] === "string" ? args[1] : "localhost";
+  if (!isLoopbackHost(addr)) {
+    note("udp", addr);
+    process.nextTick(() => lastFn(args)?.(blocked(addr)));
+    return;
+  }
+  return origDgramConnect.apply(this, args);
+};
+
 const origSend = dgram.Socket.prototype.send as unknown as AnyFn;
 (dgram.Socket.prototype as unknown as Record<string, unknown>).send = function (this: dgram.Socket, ...args: unknown[]) {
   // send(msg, [offset, length,] port, address, cb) or send(msg, port, address, cb): the address is the last string before the callback

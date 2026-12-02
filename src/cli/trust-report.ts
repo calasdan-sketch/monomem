@@ -23,11 +23,23 @@ export async function collectTrustInput(dbPath: string): Promise<TrustInput> {
 
 export async function reportMain(args: string[]): Promise<number> {
   let out = "monomem-report.html";
+  if (args.includes("--cost")) {
+    const { DB_PATH } = await import("../config.js");
+    const { Store } = await import("../store.js");
+    const { costCard, renderCostCard } = await import("../cost-card.js");
+    const store = new Store(DB_PATH);
+    try {
+      console.log(renderCostCard(costCard(store)));
+      return 0;
+    } finally {
+      store.close();
+    }
+  }
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--out" && args[i + 1]) out = args[++i];
     else if (args[i].startsWith("--out=")) out = args[i].slice(6);
     else {
-      console.error(`Unknown option: ${args[i]}\nusage: monomem report [--out report.html]`);
+      console.error(`Unknown option: ${args[i]}\nusage: monomem report [--out report.html] | monomem report --cost`);
       return 2;
     }
   }

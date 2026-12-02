@@ -44,3 +44,22 @@ test("over MCP: claim, a refusal for the other window, the list in catch_up; the
   assert.equal(bad.isError, true);
   await a.close(); await b.close(); store.close();
 });
+
+test("per-writer and per-namespace caps: ten labels of one app cannot hold more than 10, one project not more than 25", () => {
+  const store = new Store(":memory:");
+  const t0 = Date.parse("2026-11-30T12:00:00Z");
+  let n = 0;
+  for (let label = 0; label < 3; label++) {
+    for (let i = 0; i < 5; i++) {
+      const r = n < 10 ? claimWork(store, `rogue@${label}`, `f${n}`, 30, t0) : null;
+      if (r) { assert.equal(r.claimed, true); n++; }
+    }
+  }
+  assert.throws(() => claimWork(store, "rogue@9", "one-more", 30, t0), /rogue.*10 claims/);
+  assert.equal(claimWork(store, "cursor@1", "other", 30, t0).claimed, true, "another app is not blocked");
+  const s2 = new Store(":memory:");
+  for (let i = 0; i < 25; i++) claimWork(s2, `app${i}@x`, `g${i}`, 30, t0, "proj");
+  assert.throws(() => claimWork(s2, "late@x", "g-late", 30, t0, "proj"), /project already has 25/);
+  assert.equal(claimWork(s2, "late@x", "g-late", 30, t0, "other-proj").claimed, true);
+  store.close(); s2.close();
+});

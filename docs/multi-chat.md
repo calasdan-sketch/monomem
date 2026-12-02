@@ -43,7 +43,7 @@ Saving a note whose title (ignoring case and spacing) matches a live note anothe
 `memory_catch_up` with `action: "claim"`, `what: "src/auth.ts"` and optional `minutes` (default 30, at most 240) says you are on
 something. Other chats see it in the `claims` list of their `memory_catch_up`; trying to claim the same thing returns who
 holds it and until when. It is advice, not a lock: nothing stops an edit, and a claim ends by itself. `action: "release"` ends
-yours early. A claim belongs to the project (namespace) of the window that made it and is shown only to windows that can read that project. One chat holds at most 5 claims (50 in all). Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
+yours early. A claim belongs to the project (namespace) of the window that made it and is shown only to windows that can read that project. One chat holds at most 5 claims, one app 10 across all its chats, one project 25 (50 in all). Claim text is written by an agent, so it is treated as untrusted data and is not put in the inbox line.
 
 ## From the terminal
 
@@ -62,3 +62,7 @@ Directed messages between chats, push notifications, an automatic handoff when a
 `monomem`. Read tools also accept `q`, `search` and `ns` as spellings of `query` and `namespace`, and say so in the reply.
 
 Messages are addressed by name, not by project: any local app that names itself like the target app can read messages sent to that name.
+
+## A read-only window
+
+Start a local (stdio) window with `MONOMEM_MODE=read` and it lists only `memory_search`, `memory_read` and `memory_list`. A helper agent in that window cannot write through Monomem, and its tool definitions are smaller. It stops that window writing through Monomem; a program that can open the database file still can. It also cannot call `memory_catch_up`, so it gets no inbox, claims or messages.

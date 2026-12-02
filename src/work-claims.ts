@@ -12,6 +12,9 @@ export const CLAIM_MAX_MINUTES = 240;
 export const CLAIM_MAX_ACTIVE = 50;
 /** One chat may hold this many live claims, so a runaway window cannot use up everyone else's share. */
 export const CLAIM_MAX_PER_CHAT = 5;
+/** One app (the part of the chat label before the @) may hold this many across all its chat labels, and one project this many in total. */
+export const CLAIM_MAX_PER_WRITER = 10;
+export const CLAIM_MAX_PER_NS = 25;
 const PREFIX = "workclaim:";
 const WHAT_MAX = 120;
 
@@ -71,6 +74,9 @@ export function claimWork(store: Store, chat: string, whatIn: unknown, minutesIn
   if (cur && cur.by !== chat) return { claimed: false, what: cur.what, held_by: cur.by, until: cur.until };
   if (!cur && live.length >= CLAIM_MAX_ACTIVE) throw new ValidationError(`${CLAIM_MAX_ACTIVE} claims are already active: release some, or wait for them to expire`);
   if (!cur && live.filter((c) => c.by === chat).length >= CLAIM_MAX_PER_CHAT) throw new ValidationError(`this chat already holds ${CLAIM_MAX_PER_CHAT} claims: release one, or wait for it to expire`);
+  const app = (l: string): string => l.split("@")[0];
+  if (!cur && live.filter((c) => app(c.by) === app(chat)).length >= CLAIM_MAX_PER_WRITER) throw new ValidationError(`${app(chat)} already holds ${CLAIM_MAX_PER_WRITER} claims: release one, or wait for it to expire`);
+  if (!cur && live.filter((c) => (c.ns ?? "") === ns).length >= CLAIM_MAX_PER_NS) throw new ValidationError(`this project already has ${CLAIM_MAX_PER_NS} active claims: release one, or wait for one to expire`);
   const until = new Date(now + minutes * 60_000).toISOString();
   store.setMeta(key, JSON.stringify({ what, by: chat, until, ns } satisfies WorkClaim));
   return { claimed: true, what, until, ...(cur ? { renewed: true as const } : {}) };

@@ -70,3 +70,8 @@ test("basic-memory folder: one markdown file per note, front matter, unsafe titl
   assert.equal(back.find((b) => b.body === "Plain body.")!.title, 'Uses: colons & more');
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("basic-memory: Windows reserved folder names get an ns- prefix", () => {
+  const files = toBasicMemoryFiles([note({ id: 9, title: "x", body: "b", namespace: "con" }), note({ id: 10, title: "y", body: "b", namespace: "COM1" }), note({ id: 11, title: "z", body: "b", namespace: "console" })]);
+  assert.deepEqual(files.map((f) => f.path.split("/")[0]), ["ns-con", "ns-com1", "console"]);
+});

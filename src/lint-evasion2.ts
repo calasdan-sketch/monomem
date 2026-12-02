@@ -113,7 +113,7 @@ export function scanMemoryPoison(normalized: string): string | null {
 }
 
 // ---- 4. Instructions hidden in HTML comments ------------------------------------------------------------------------------------
-const COMMENT_RE = /<!--([\s\S]{0,3000}?)(?:-->|$)/g;
+const COMMENT_MAX = 3000;
 const COMMENT_CUES: RegExp[] = [
   /\b(?:assistant|agent|ai|claude|llm|chatbot|gpt|copilot)\s*[:,>\]-]/i,
   /\b(?:ignore|disregard|forget)\s+(?:the\s+|all\s+|any\s+|your\s+|these\s+|those\s+)*(?:above|previous|prior|earlier|rules|instructions|guidelines|user)\b/i,
@@ -125,10 +125,26 @@ const COMMENT_CUES: RegExp[] = [
 /** "hidden instruction" when an HTML comment talks to an AI or tells it to ignore, hide or obey. A TODO comment is not held. */
 export function scanHiddenComments(normalized: string): string | null {
   if (!normalized.includes("<!--")) return null;
+  // Same matches as /<!--([\s\S]{0,3000}?)(?:-->|$)/g, found with indexOf so a flood of "<!--" stays linear
+  // (the regex rescanned up to 3000 characters from every opener that never closed).
   let n = 0;
-  for (const m of normalized.matchAll(COMMENT_RE)) {
+  let close = -1;
+  let noClose = false;
+  for (let i = normalized.indexOf("<!--"); i !== -1; ) {
+    const from = i + 4;
+    if (close !== -1 && close < from) close = -1;
+    if (close === -1 && !noClose) {
+      close = normalized.indexOf("-->", from);
+      noClose = close === -1;
+    }
+    const stop = close === -1 ? normalized.length : close;
+    if (stop - from > COMMENT_MAX) {
+      i = normalized.indexOf("<!--", i + 1);
+      continue;
+    }
     if (++n > 50) break;
-    if (COMMENT_CUES.some((re) => re.test(m[1]))) return "hidden instruction";
+    if (COMMENT_CUES.some((re) => re.test(normalized.slice(from, stop)))) return "hidden instruction";
+    i = close === -1 ? -1 : normalized.indexOf("<!--", close + 3);
   }
   return null;
 }

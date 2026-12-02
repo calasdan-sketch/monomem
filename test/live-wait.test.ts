@@ -76,8 +76,7 @@ describe("waitForChanges", () => {
     prime(store, "pc");
     const t0 = Date.now();
     const p = waitForChanges(store, req("pc"), { waitSeconds: 30, key: "k" });
-    await sleep(60);
-    assert.equal(activeWaiters(), 1);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     store.create({ title: "idea from the phone", source: "phone" });
     const out = await p;
     assert.ok(Date.now() - t0 < slow(2000), "should not have waited out the timeout");
@@ -186,8 +185,7 @@ describe("waitForChanges", () => {
     prime(store, "w");
     const ac = new AbortController();
     const p = waitForChanges(store, req("w"), { waitSeconds: 55, key: "k", signal: ac.signal });
-    await sleep(40);
-    assert.equal(activeWaiters(), 1);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     const t0 = Date.now();
     ac.abort();
     await p;
@@ -327,8 +325,7 @@ describe("memory_since wait_seconds (MCP)", () => {
     const client = await connect(store, "read", {}, { waitKey: "mcp-tok", signal: gone.signal });
     await client.callTool({ name: "memory_since", arguments: { since: "last", consumer: "d" } });
     const pending = client.callTool({ name: "memory_since", arguments: { since: "last", consumer: "d", wait_seconds: 55 } });
-    await sleep(60);
-    assert.equal(activeWaiters(), 1);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     gone.abort();
     await pending;
     assert.equal(activeWaiters(), 0);
@@ -344,7 +341,7 @@ describe("memory_since wait_seconds (MCP)", () => {
       const client = await connect(store, "read", {}, { waitKey: "one", signal: gone.signal });
       await client.callTool({ name: "memory_since", arguments: { since: "last", consumer: "b" } });
       const first = client.callTool({ name: "memory_since", arguments: { since: "last", consumer: "b", wait_seconds: 55 } });
-      await sleep(60);
+      assert.ok(await settled(() => activeWaiters() === 1), "the first request parked");
       const second: any = await client.callTool({
         name: "memory_since",
         arguments: { since: "last", consumer: "b", wait_seconds: 55 },
@@ -401,8 +398,7 @@ describe("REST GET /changes?wait=", () => {
   test("parked request is answered when a write lands", async () => {
     await fetch(`${base}/changes?since=last&consumer=pc`, h());
     const p = fetch(`${base}/changes?since=last&consumer=pc&wait=20`, h());
-    await sleep(80);
-    assert.equal(activeWaiters(), 1);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     store.create({ title: "idea from the phone", source: "phone" });
     const res = await p;
     assert.equal(res.status, 200);
@@ -427,8 +423,7 @@ describe("REST GET /changes?wait=", () => {
     const before = listeners(store);
     const ac = new AbortController();
     const p = fetch(`${base}/changes?since=last&consumer=gone&wait=55`, { ...h(), signal: ac.signal }).catch((e) => e);
-    await sleep(100);
-    assert.equal(activeWaiters(), 1);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     ac.abort();
     await p;
     assert.ok(await settled(() => activeWaiters() === 0), "waiter slot leaked after disconnect");
@@ -441,7 +436,7 @@ describe("REST GET /changes?wait=", () => {
       await fetch(`${base}/changes?since=last&consumer=cap`, h());
       const ac = new AbortController();
       const first = fetch(`${base}/changes?since=last&consumer=cap&wait=55`, { ...h(), signal: ac.signal }).catch((e) => e);
-      await sleep(100);
+      assert.ok(await settled(() => activeWaiters() === 1), "the first request parked");
       const second = await fetch(`${base}/changes?since=last&consumer=cap&wait=55`, h());
       assert.equal(second.status, 429);
       // another token is unaffected
@@ -458,7 +453,7 @@ describe("REST GET /changes?wait=", () => {
   test("a namespace-pinned token is only woken by its own namespace", async () => {
     await fetch(`${base}/changes?since=last&consumer=pin`, h(PINNED));
     const p = fetch(`${base}/changes?since=last&consumer=pin&wait=2`, h(PINNED));
-    await sleep(60);
+    assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     store.create({ title: "other ns", namespace: "home" });
     await sleep(200);
     store.create({ title: "my ns", namespace: "work" });

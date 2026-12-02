@@ -14,8 +14,8 @@ import { ADMIN_SCOPE_NEEDED, scopeAllows, UNTRUSTED_BANNER } from "../security.j
 import { runSearch, runRelevantSearch, roundRobin, type SearchOpts, type RelevantOpts } from "../search-service.js";
 import { type ServerNamespaceOpts, canRead, readableNamespaces } from "../namespace.js";
 import { withWhenBase, WriterFilterArgs, splitIgnored, ignoredRefusal, withFields, withIgnored, errorResult, ConnectionCtx, OPERATOR_ONLY_TOOLS, READ_TOOLS, ID_PROBE_TOOLS, CREATING_TOOLS, noteIdsIn, STDIO_ADMIN_HINT, stdioAdminToolsAllowed } from "./shared.js";
-import { toolProfile, newName, NEW_TOOLS, withToolHints, type ToolProfile } from "./tool-names.js";
-import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { toolProfile, readOnlyMode, READ_ONLY_TOOLS, newName, NEW_TOOLS, withToolHints, type ToolProfile } from "./tool-names.js";
+import { SERVER_INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
 import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
 import { buildInstructions } from "./briefing.js";
@@ -28,14 +28,16 @@ import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
 const renameHintsShown = new WeakMap<ReadTaint, Set<string>>();
 
 export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts, conn: ConnectionCtx) {
+  const readOnly = conn.local === true && readOnlyMode();
   // A local (stdio) window also gets the sharing lines and a counts-only sentence about memory right now (briefing.ts).
   const briefingNs = typeof opts.namespace === "string" && opts.namespace ? readableNamespaces(opts.namespace, opts.readsFrom ?? {}) : undefined;
-  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: buildInstructions(SERVER_INSTRUCTIONS, store, conn.local === true, briefingNs, Date.now(), conn.maxSensitivity === undefined) });
+  const server = new McpServer({ name: "monomem", version: PACKAGE_VERSION }, { instructions: readOnly ? READ_ONLY_INSTRUCTIONS : buildInstructions(SERVER_INSTRUCTIONS, store, conn.local === true, briefingNs, Date.now(), conn.maxSensitivity === undefined) });
 
   // Stamp the connection's label on every write a tool makes (change_log.actor),
   // by running each tool handler inside the actor context.
-  const profile: ToolProfile =
-    opts.tools === "all" ? { legacy: false, visible: null } : opts.tools ? { legacy: false, visible: new Set(opts.tools.map(newName)) } : toolProfile();
+  const profile: ToolProfile = readOnly
+    ? { legacy: false, visible: new Set(READ_ONLY_TOOLS) }
+    : opts.tools === "all" ? { legacy: false, visible: null } : opts.tools ? { legacy: false, visible: new Set(opts.tools.map(newName)) } : toolProfile();
   const enabled = profile.visible;
   /** Whether a 1.5 tool answers on this server: as itself (legacy-1.5), or as the hidden alias of a shown 1.6 tool. */
   const oldCallable = (name: string): boolean => !enabled || enabled.has(profile.legacy ? name : newName(name));
