@@ -8,6 +8,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Not released. Version is unchanged (1.9.0).
 
+### Changed
+- A `negation` conflict link no longer brings a note into search results that the query did not match; it can still reorder notes that both matched. Chat-style data produced wrong negation links (LoCoMo R@5 63.9 to 65.4, one run, retrieval only). `switch` links still bring the newer note in.
+
 ### Fixed (from the second security review)
 - `monomem leaves` now also watches `dns.Resolver`, `dns.promises.Resolver` and `dgram` connect. Only the exact name `localhost` counts as this computer (`x.localhost` is treated as outside). Still not watched: native add-ons and programs Monomem starts. docs/what-leaves.md matches.
 - `monomem leaves` needs two test connections caught (a fetch and a raw socket to 192.0.2.1) before it reports a result. The PASS line says it was tested on Windows only.

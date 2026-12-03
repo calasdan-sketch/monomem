@@ -35,7 +35,7 @@ export function applyConflicts(store: Store, hits: Hit[], inject: boolean): Hit[
     const oldAt = hits.findIndex((h) => h.note.id === l.older);
     if (oldAt < 0) continue;
     const old = hits[oldAt];
-    const mayInject = inject && l.kind !== "value" && extra.length < MAX_INJECTED && oldAt < INJECT_WITHIN;
+    const mayInject = inject && l.kind !== "value" && l.kind !== "negation" && extra.length < MAX_INJECTED && oldAt < INJECT_WITHIN;
     const newer = hits.find((h) => h.note.id === l.newer)?.note ?? (mayInject ? store.readVisible(l.newer) : null);
     if (!newer || !usable(newer, enforce) || (personConfirmed(old.note) && !personConfirmed(newer))) continue;
     const ns = score.get(l.newer);

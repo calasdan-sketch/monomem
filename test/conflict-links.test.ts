@@ -41,6 +41,14 @@ describe("links and search", () => {
     const ids = (await runSearch(s, "what database do we use", { mode: "keyword", limit: 5 })).map((x) => x.id);
     assert.deepEqual(ids.slice(0, 2), [n.id, o.id]);
   });
+  test("a negation link never brings in a note the query did not match (switch links still do)", async () => {
+    const s = new Store(":memory:");
+    const o = put(s, "a", "Feature flag dark mode", "dark mode is enabled for all users", 20);
+    const n = put(s, "b", "Rollout", "Dark mode: not enabled for any users, rolled back.", 2);
+    const ids = (await runSearch(s, "feature flag", { mode: "keyword", limit: 5 })).map((x) => x.id);
+    assert.deepEqual(ids, [o.id], "newer negation note shares no query word, so it is not injected");
+    assert.ok(s.read(n.id), "nothing deleted");
+  });
   test("C1c: the older note is demoted below the newer one that negates it, and both stay", async () => {
     const s = new Store(":memory:");
     const o = put(s, "a", "Feature flag dark mode", "dark mode is enabled for all users", 20);
