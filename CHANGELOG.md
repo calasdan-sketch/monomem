@@ -6,7 +6,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Not released. Version is unchanged (1.9.0).
+## [1.10.0] - 2026-12-03
 
 ### Changed
 - A `negation` conflict link no longer brings a note into search results that the query did not match; it can still reorder notes that both matched. Chat-style data produced wrong negation links (LoCoMo R@5 63.9 to 65.4, one run, retrieval only). `switch` links still bring the newer note in.
