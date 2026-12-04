@@ -46,7 +46,16 @@ export function exclusionReason(store: Store, n: NoteRecord, enforce: boolean): 
 
 /** One line per note: `- <title>: <first part of the body> (om:#12)`. Never starts with note text; one printable line. */
 export function ruleLine(n: NoteRecord): string {
-  const flat = (s: string): string => printable(s.replace(/\s+/g, " ").replace(INVISIBLE_RE, "").trim(), LINE_CHARS).replace(/<!--|-->/g, "");
+  // Comment markers are removed until none is left, so `<!<!---->--` cannot rebuild one after a single pass.
+  const noMarkers = (s: string): string => {
+    let out = s;
+    for (let prev = ""; prev !== out; ) {
+      prev = out;
+      out = out.replace(/<!--|-->/g, "");
+    }
+    return out;
+  };
+  const flat = (s: string): string => noMarkers(printable(s.replace(/\s+/g, " ").replace(INVISIBLE_RE, "").trim(), LINE_CHARS));
   const title = flat(n.title);
   const body = flat(n.body);
   const text = body && body !== title ? `${title}: ${body}` : title;
