@@ -16,7 +16,7 @@ not remove it. Its write-time checker is pattern matching and says so in its own
    content (a web page, a file) are marked, and cannot be promoted to trusted or pinned by a trusted writer saving them again.
 4. **Trust controls.** A person can distrust a writer. Notes from a distrusted writer are removed from every answer. A weak writer cannot
    silently overwrite a trusted note.
-5. **A person confirms replacements (on the hardening branch, not yet released; planned for 1.8.0).** An agent can preview replacing a note but cannot approve it. See
+5. **A person confirms replacements (since 1.8.0).** An agent can preview replacing a note but cannot approve it. See
    [replacing-memories.md](./replacing-memories.md).
 6. **Approve-first namespaces.** Optional. Agent writes in a namespace wait for review.
 

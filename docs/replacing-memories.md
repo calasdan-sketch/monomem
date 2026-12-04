@@ -50,7 +50,7 @@ shortened warning, or confirm without asking. The tool descriptions tell the age
 you. The command line is the strongest gate: it asks you, at your own keyboard, and cannot be answered by an agent.
 For notes you care about, replace from the command line.
 
-## Who confirms: a person, not an agent (on the hardening branch; planned for 1.8.0, not yet released)
+## Who confirms: a person, not an agent (since 1.8.0)
 
 Before this change (1.7.0 and earlier) the preview handed the one-time code back to the same agent, and the tool text only *asked* the agent to show the warning to a person and wait. Nothing in the server enforced it, so an agent could preview and then confirm its own replacement. Now the server enforces it.
 
