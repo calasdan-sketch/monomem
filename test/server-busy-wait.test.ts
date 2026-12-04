@@ -68,7 +68,18 @@ describe("HTTP server busy wait (U-09)", () => {
         await new Promise((r) => setTimeout(r, 100));
       }
       other = new DatabaseSync(join(dir, "data", "state.db"));
-      other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
+      other.exec("PRAGMA busy_timeout = 0;");
+      // The server can still be finishing its own start-up write for a moment on a slow runner: take the lock as soon
+      // as it lets go (up to 5 s), and fail with the real error if it never does.
+      for (let tries = 0; ; tries++) {
+        try {
+          other.exec("BEGIN IMMEDIATE;");
+          break;
+        } catch (e) {
+          assert.ok(tries < 100 && /locked|busy/i.test(String(e)), "could not take the write lock: " + String(e));
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
       const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
       const write = timed(() => fetch(`http://127.0.0.1:${api}/notes`, { method: "POST", headers: auth, body: JSON.stringify({ title: "blocked", body: "x" }) }));
       await new Promise((r) => setTimeout(r, 100)); // the write is now waiting on the lock

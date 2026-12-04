@@ -16,7 +16,8 @@ import { missingAcks, verifyAll } from "../src/store/integrity.js";
 
 process.env.MONOMEM_HISTORY_VERSIONS = "500"; // the property is about what was acknowledged; keep every version
 const WORKER = fileURLToPath(new URL("./lossless-worker.js", import.meta.url));
-const MS = Number(process.env.MONOMEM_LOSSLESS_MS ?? 4000);
+// Windows CI runners are slow: a 4 s window sometimes acknowledged only 5 writes, so give them twice as long.
+const MS = Number(process.env.MONOMEM_LOSSLESS_MS ?? (process.platform === "win32" ? 8000 : 4000));
 type Ack = { id: number; rev: number; body: string };
 
 const run = (dir: string, seed: number, ms: number, killAfter: number | null): Promise<void> =>
