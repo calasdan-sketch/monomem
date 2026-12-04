@@ -51,7 +51,7 @@ export function ruleLine(n: NoteRecord): string {
     let out = s;
     for (let prev = ""; prev !== out; ) {
       prev = out;
-      out = out.replace(/<!--|-->/g, "");
+      out = out.replace(/<!--|--!?>/g, "");
     }
     return out;
   };
