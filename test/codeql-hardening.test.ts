@@ -9,6 +9,12 @@ describe("CodeQL hardening", () => {
   test("ruleLine leaves no comment marker, even when markers are nested", () => {
     const n = { id: 12, title: "rule <!<!---->-- one", body: "x <!<!-- y -->--> z --<!---> end" } as unknown as NoteRecord;
     const line = ruleLine(n);
-    assert.doesNotMatch(line, /<!--|-->/, line);
+    assert.doesNotMatch(line, /<!--|--!?>/, line);
+  });
+
+  test("ruleLine also removes --!>, which browsers accept as a comment end", () => {
+    const n = { id: 13, title: "rule a --!> b", body: "x <!<!-- y --!> z -<!---!>-> end" } as unknown as NoteRecord;
+    const line = ruleLine(n);
+    assert.doesNotMatch(line, /<!--|--!?>/, line);
   });
 });
