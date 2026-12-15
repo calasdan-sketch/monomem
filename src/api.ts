@@ -12,12 +12,12 @@
 // src/api/shared.ts. This file authenticates each request, then tries the route files in a fixed order.
 
 import { createServer, ServerResponse, Server, type IncomingMessage } from "node:http";
-import { actorStore, currentWriter } from "./actor.js";
+import { actorStore, currentWriter, type ActorRef } from "./actor.js";
 import { Store, ValidationError, NoteUnreadableError } from "./store.js";
 import { distrustedOptInRefusal } from "./trust.js";
 import { originAllowed, hostAllowed, hostRefusal, clientKey, tokenKey, authenticateEntry, scopeAllows } from "./security.js";
 import { type TokenEntry, resolveToken, tokenId, sha256Hex } from "./config.js";
-import { PayloadTooLargeError, readPreAuthBody, applyServerLimits, healthBody, serverProof } from "./http-common.js";
+import { PayloadTooLargeError, readPreAuthBody, applyServerLimits, healthBody, serverProof, closeUnreadBodyAfterReply } from "./http-common.js";
 import { DASHBOARD_HTML, DASHBOARD_JS, FAVICON_PNG } from "./dashboard.js";
 import { type ServerNamespaceOpts, type NsCtx, NS_DISABLED, resolveRequestNamespace } from "./namespace.js";
 import { redeemLogin } from "./login-code.js";
@@ -361,6 +361,9 @@ export function createApiServer(
   // Every request gets its own actor holder; the label is filled in once the
   // token is authenticated, so change_log records who actually wrote.
   return applyServerLimits(createServer((req, res) => {
-    void actorStore.run({ label: "" }, () => handle(req, res));
+    const actor: ActorRef = { label: "" };
+    // A caller with no valid key that is still sending a body is not kept connected once it has its answer.
+    closeUnreadBodyAfterReply(req, res, () => actor.authed === true);
+    void actorStore.run(actor, () => handle(req, res));
   }));
 }

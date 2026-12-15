@@ -4707,7 +4707,7 @@ export class Store {
   }
 
   /** One write through beginWrite (S-04: refused under a newer schema); inside a caller's transaction it just runs. */
-  private writeTx<T>(fn: () => T): T {
+  /** @internal */ writeTx<T>(fn: () => T): T {
     if (this.db.isTransaction) return fn();
     this.beginWrite();
     try {

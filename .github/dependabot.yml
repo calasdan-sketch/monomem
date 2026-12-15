@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # The types must describe the oldest Node the package supports (engines: >=22.16.0). A newer @types/node major
+      # type-checks APIs that 22.16 does not have; raise it only together with the engines floor.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -26,7 +26,7 @@ import { actorStore, currentWriter } from "./actor.js";
 import { originAllowed, hostAllowed, hostRefusal, RateLimiter, AuthTarpit, clientKey, tokenKey, authenticateEntry } from "./security.js";
 import { type TokenEntry, tokenId } from "./config.js";
 import { type ServerNamespaceOpts, resolveRequestNamespace } from "./namespace.js";
-import { PayloadTooLargeError, readBody, normalizeTokens, exitOnListenError, applyServerLimits, healthBody } from "./http-common.js";
+import { PayloadTooLargeError, readBody, normalizeTokens, exitOnListenError, applyServerLimits, healthBody, closeUnreadBodyAfterReply } from "./http-common.js";
 import { handleOAuth, oauthChallenge } from "./oauth/routes.js";
 import { parseErrorBody } from "./mcp/rpc-errors.js";
 
@@ -72,6 +72,10 @@ export function createMcpHttpServer(
 
   return applyServerLimits(createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    // A caller with no valid key that is still sending a body is not kept connected once it has its answer (OAuth routes
+    // read their own small bodies with readPreAuthBody before answering).
+    let signedIn = false;
+    closeUnreadBodyAfterReply(req, res, () => signedIn);
 
     if (req.method === "GET" && url.pathname === "/health") {
       sendJson(res, 200, healthBody(authenticateEntry(req, tokens, "mcp") !== null));
@@ -106,6 +110,7 @@ export function createMcpHttpServer(
       }
       return;
     }
+    signedIn = true;
     if (!perToken.check(tokenKey(tokenId(principal)))) {
       sendJson(res, 429, { error: "rate limit exceeded" });
       return;
@@ -185,8 +190,8 @@ async function runStandalone(): Promise<void> {
   assertSafeExposure();
   (await import("./tokens-admin.js")).hardenTokensFile(); // 1.5.0: plain-text keys in tokens.json become hashes on the first start
   const tokens = resolveTokens();
-  const { openStoreOrExit, SERVER_BUSY_TIMEOUT_MS } = await import("./db-problem.js");
-  const store = openStoreOrExit(DB_PATH, { busyTimeoutMs: SERVER_BUSY_TIMEOUT_MS });
+  const { openStoreOrExit, SERVER_BUSY_TIMEOUT_MS, serverBusyBudgetMs } = await import("./db-problem.js");
+  const store = openStoreOrExit(DB_PATH, { busyTimeoutMs: SERVER_BUSY_TIMEOUT_MS, busyBudgetMs: serverBusyBudgetMs() });
   warnUnlabelledExposure(store, tokens);
   setImmediate(() => store.warmBodyIndex()); // C-06: build the encrypted-body search index now, not on the first agent search
   startTokenReload(tokens);

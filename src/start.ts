@@ -31,7 +31,7 @@ import {
 import { autoConsolidateCooperative, AUTO_MERGE_SCORE } from "./consolidate.js";
 import { resolveStartupNamespace } from "./namespace.js";
 import { warnUnlabelledExposure } from "./sensitivity.js";
-import { openStoreOrExit, SERVER_BUSY_TIMEOUT_MS } from "./db-problem.js";
+import { openStoreOrExit, SERVER_BUSY_TIMEOUT_MS, serverBusyBudgetMs } from "./db-problem.js";
 import { abortAllWaiters } from "./change-wait.js";
 import { pruneStaleHeartbeats } from "./liveness.js";
 import { rotateLogIfNeeded } from "./security.js";
@@ -65,7 +65,7 @@ if (process.argv.includes("--log")) logToFile(join(dirname(resolve(DB_PATH)), "s
 assertSafeExposure();
 hardenTokensFile(); // 1.5.0: plain-text keys in tokens.json become hashes on the first start
 const tokens = resolveTokens();
-const store = openStoreOrExit(DB_PATH, { busyTimeoutMs: SERVER_BUSY_TIMEOUT_MS });
+const store = openStoreOrExit(DB_PATH, { busyTimeoutMs: SERVER_BUSY_TIMEOUT_MS, busyBudgetMs: serverBusyBudgetMs() });
 warnUnlabelledExposure(store, tokens);
 setImmediate(() => store.warmBodyIndex()); // C-06: build the encrypted-body search index now, not on the first agent search
 startTokenReload(tokens);

@@ -938,7 +938,19 @@ describe("docs and CI stay in step with the code", () => {
     const ci = read(".github", "workflows", "ci.yml");
     const m = /include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[[^']*\])' \|\| '(\[[^']*\])'\) \}\}/.exec(ci);
     assert.ok(m, "the matrix is chosen by event: pull_request small, everything else full");
-    const cells = (j: string): string[] => (JSON.parse(j) as Array<{ os: string; node: string }>).map((c) => `${c.os}/${c.node}`).sort();
+    // A cell may be split into shards ("shard": "k/n", node --test --test-shard). Each system/Node pair counts once, and a
+    // sharded pair must list every shard 1/n..n/n exactly once, or some test files would never run there.
+    const cells = (j: string): string[] => {
+      const rows = JSON.parse(j) as Array<{ os: string; node: string; shard?: string }>;
+      const shards = new Map<string, string[]>();
+      for (const c of rows) if (c.shard) shards.set(`${c.os}/${c.node}`, [...(shards.get(`${c.os}/${c.node}`) ?? []), c.shard]);
+      for (const [cell, got] of shards) {
+        const n = Number(got[0].split("/")[1]);
+        assert.ok(rows.filter((c) => `${c.os}/${c.node}` === cell).every((c) => c.shard), `${cell} mixes a sharded and an unsharded run`);
+        assert.deepEqual(got.slice().sort(), Array.from({ length: n }, (_, i) => `${i + 1}/${n}`), `${cell} must run every shard of ${n} once`);
+      }
+      return [...new Set(rows.map((c) => `${c.os}/${c.node}`))].sort();
+    };
     const pr = cells(m[1]);
     const full = cells(m[2]);
     const want = ["ubuntu-latest", "windows-latest", "macos-latest"].flatMap((os) => ["22.16.0", "22", "24", "26"].map((n) => `${os}/${n}`)).sort();

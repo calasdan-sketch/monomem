@@ -48,7 +48,13 @@ export interface BeginHooks {
  * (attempts included, monotonic clock), so a crowd of writers stops colliding in step and the "database is busy, nothing saved"
  * refusal almost never reaches the agent. `budgetMs` is a test hook; the default is MONOMEM_BUSY_RETRY_MS.
  */
-export function beginImmediate(db: DatabaseSync, budgetMs: number = busyBudgetMs(), hooks: BeginHooks = {}): void {
+const budgets = new WeakMap<DatabaseSync, number>();
+/** A server's total lock-wait budget for every write on `db` (see serverBusyBudgetMs in db-problem.ts); unset = MONOMEM_BUSY_RETRY_MS. */
+export function setBusyBudget(db: DatabaseSync, ms: number): void {
+  budgets.set(db, Math.max(0, Math.floor(ms)));
+}
+
+export function beginImmediate(db: DatabaseSync, budgetMs: number = budgets.get(db) ?? busyBudgetMs(), hooks: BeginHooks = {}): void {
   const now = hooks.now ?? ((): number => performance.now());
   const waitMs = pragmaNum(db, "busy_timeout");
   const start = now();

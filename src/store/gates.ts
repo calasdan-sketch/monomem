@@ -76,7 +76,10 @@ export function floodGate(s: Store, mode: LintMode, count = true): void {
     console.error(`[monomem] flood guard: paused writer "${w}" after ${n} writes in an hour. Resume with: monomem resume ${w}`);
     throw s.pausedError(w);
   }
-  s.db.prepare("INSERT INTO write_rate (writer, at) VALUES (?, ?)").run(w, new Date(now).toISOString());
+  // Through writeTx, not autocommit: an autocommit INSERT waits with SQLite's plain busy handler, which gives up after one
+  // busy_timeout although other writers keep committing (the unfair wait write-lock.ts exists for). Every agent write
+  // passed this first, so a crowd of agents was refused "database is locked" here before the note's own progress-aware wait.
+  s.writeTx(() => s.db.prepare("INSERT INTO write_rate (writer, at) VALUES (?, ?)").run(w, new Date(now).toISOString()));
   s.bookkeepingChanges += 1;
 }
 

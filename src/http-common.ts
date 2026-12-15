@@ -2,7 +2,7 @@
 // MCP-over-HTTP server) so their request handling can't drift: one body-size
 // cap, one body reader with one error type, and one token normalizer.
 
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { StringDecoder } from "node:string_decoder";
 import { createHmac } from "node:crypto";
 import { envNum as num, PACKAGE_VERSION, type TokenEntry } from "./config.js";
@@ -118,6 +118,19 @@ export function readPreAuthBody(req: IncomingMessage, maxBytes = PRE_AUTH_BODY_B
   const ms = Number(process.env.MONOMEM_PREAUTH_BODY_TIMEOUT_MS);
   const idle = Number.isFinite(ms) && ms > 0 ? ms : 10_000;
   return readBody(req, maxBytes, idle, Math.round(idle * 1.5)); // total deadline: 15 s by default
+}
+
+/**
+ * A request refused before anyone read its body (wrong Host or Origin, rate limit, no key, unknown route) must not keep its
+ * connection open. Node answers it but keeps the socket while the client is still "sending" the body, up to requestTimeout
+ * (300 s): a client with no key could drip a body to any route and fill MONOMEM_MAX_CONNECTIONS (audit 2026-12-15; the
+ * 2026-11-23 fix covered only the routes that read a body before sign-in). Once the reply is sent, a request whose body
+ * has not fully arrived is closed, unless `keep()` says the caller signed in (its body has requestTimeout and a body cap).
+ */
+export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerResponse, keep: () => boolean): void {
+  res.once("finish", () => {
+    if (!req.complete && !keep()) req.socket?.destroySoon();
+  });
 }
 
 // Accept either the historical single admin token (a string) or a scoped list.
