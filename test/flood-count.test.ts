@@ -116,7 +116,10 @@ test("an agent write against a crowd is counted and lands with one lock wait", a
   process.env.MONOMEM_FLOOD_WRITES_PER_HOUR = "500";
   const dir = mkdtempSync(join(tmpdir(), "mm-fc-"));
   const file = join(dir, "state.db");
-  const s = new Store(file, { busyTimeoutMs: 1000, bodyIndex: "off" } as ConstructorParameters<typeof Store>[1]);
+  // The wait is how long the store lets a lock go with NO commit before it calls the lock stuck. On a loaded Windows runner
+  // the crowd process itself was starved for over a second while holding the lock (CI, Node 24), so give that the same
+  // slow() room as every other wall-clock bound. The point of the test (one lock wait, the attempt counted) is unchanged.
+  const s = new Store(file, { busyTimeoutMs: slow(1000), bodyIndex: "off" } as ConstructorParameters<typeof Store>[1]);
   setProcessWriter("stdio:bot");
   const holder = crowd(file, 1500);
   try {
