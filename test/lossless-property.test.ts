@@ -51,8 +51,17 @@ test("random multi-process writes with one writer killed: every acknowledged wri
     first.close();
     const seeds = [1, 2, 3];
     await Promise.all([run(dir, 1, MS, 1000 + Math.floor(Math.random() * Math.max(500, MS / 2))), run(dir, 2, MS, null), run(dir, 3, MS, null)]);
-    const acks = readAcks(dir, seeds);
-    assert.ok(acks.length >= 10, `too few acknowledged writes to mean anything (${acks.length})`);
+    let acks = readAcks(dir, seeds);
+    // A loaded Windows runner spent most of the window starting the three processes and acknowledged only 3 or 5 writes
+    // (CI runs 47281495569, 48941896364). Too few writes prove nothing, so more writers run on the SAME store until there are
+    // enough. The property only gets stronger: every round's acks are checked against the one store, killed writer included.
+    for (let round = 1; acks.length < 10 && round <= 3; round++) {
+      const more = [3 * round + 1, 3 * round + 2];
+      seeds.push(...more);
+      await Promise.all(more.map((seed) => run(dir, seed, MS, null)));
+      acks = readAcks(dir, seeds);
+    }
+    assert.ok(acks.length >= 10, `too few acknowledged writes to mean anything (${acks.length}) after 3 extra rounds`);
     const s = new Store(join(dir, "state.db"));
     // L1: acknowledged implies in the ledger
     assert.deepEqual(missingAcks(s, acks), [], "an acknowledged write has no ledger entry");

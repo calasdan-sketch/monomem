@@ -81,29 +81,41 @@ describe("HTTP server busy wait (U-09)", () => {
         }
       }
       const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
-      const write = timed(() => fetch(`http://127.0.0.1:${api}/notes`, { method: "POST", headers: auth, body: JSON.stringify({ title: "blocked", body: "x" }) }));
-      await new Promise((r) => setTimeout(r, 100)); // the write is now waiting on the lock
-      const health = await timed(() => fetch(`http://127.0.0.1:${api}/health`));
-      const w = await write;
-      const wait = oneLockWaitMs(dir);
+      // The baseline is the slower of a measurement before and one after: a single sample taken in a quiet moment made a
+      // loaded Windows runner's ordinary 4.5 s look like two waits (CI runs 48729214332, 47281495569).
+      let wait = oneLockWaitMs(dir);
       // Under two lock waits: catches a second wait or the Store's 20 s, without a fixed margin a slow runner overruns.
       const within = (ms: number): boolean => ms < wait * 1.8 && ms < 10_000;
-      assert.equal(w.v.status, 503);
-      assert.ok(within(w.ms), `REST write took ${w.ms} ms; one plain lock wait here takes ${wait} ms`);
-      assert.equal(health.v.status, 200);
-      assert.ok(within(health.ms), `/health took ${health.ms} ms; one plain lock wait here takes ${wait} ms`);
+      // Each timing is tried up to 3 times while the lock stays held: a real second wait (or the 20 s) is in every try and
+      // still fails; one slow sample on a busy runner is not. Status codes and messages are checked on every try.
+      const seen: string[] = [];
+      for (let i = 0; ; i++) {
+        const write = timed(() => fetch(`http://127.0.0.1:${api}/notes`, { method: "POST", headers: auth, body: JSON.stringify({ title: "blocked", body: "x" }) }));
+        await new Promise((r) => setTimeout(r, 100)); // the write is now waiting on the lock
+        const health = await timed(() => fetch(`http://127.0.0.1:${api}/health`));
+        const w = await write;
+        assert.equal(w.v.status, 503);
+        assert.equal(health.v.status, 200);
+        if (i === 0) wait = Math.max(wait, oneLockWaitMs(dir));
+        if (within(w.ms) && within(health.ms)) break;
+        seen.push(`REST write took ${w.ms} ms, /health ${health.ms} ms`);
+        assert.ok(i < 2, `${seen.join("; ")}; one plain lock wait here takes ${wait} ms`);
+      }
 
-      const m = await timed(() =>
-        fetch(`http://127.0.0.1:${mcp}/mcp`, {
-          method: "POST",
-          headers: { ...auth, Accept: "application/json, text/event-stream" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "state_write", arguments: { title: "blocked", body: "x" } } }),
-        }).then((r) => r.text())
-      );
-      assert.ok(within(m.ms), `MCP write took ${m.ms} ms; one plain lock wait here takes ${wait} ms`);
-      assert.match(m.v, /isError/);
-      assert.match(m.v, /busy.*try again/i, m.v);
-      assert.doesNotMatch(m.v, /internal error/);
+      for (let i = 0; ; i++) {
+        const m = await timed(() =>
+          fetch(`http://127.0.0.1:${mcp}/mcp`, {
+            method: "POST",
+            headers: { ...auth, Accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "state_write", arguments: { title: "blocked", body: "x" } } }),
+          }).then((r) => r.text())
+        );
+        assert.match(m.v, /isError/);
+        assert.match(m.v, /busy.*try again/i, m.v);
+        assert.doesNotMatch(m.v, /internal error/);
+        if (within(m.ms)) break;
+        assert.ok(i < 2, `MCP write took ${m.ms} ms in 3 tries; one plain lock wait here takes ${wait} ms`);
+      }
     } finally {
       try {
         other?.exec("ROLLBACK");

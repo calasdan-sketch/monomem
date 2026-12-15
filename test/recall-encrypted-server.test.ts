@@ -57,6 +57,21 @@ async function noProbeMs(db: string, dir: string): Promise<number> {
   }
 }
 
+/**
+ * A timing bound checked up to 3 times. A loaded Windows runner once took 2.8 s for a session start whose no-probe baseline,
+ * measured moments earlier, was 0.6 s (CI run 48941896364): one noisy sample, not a slow ask. A real cost (a hook that
+ * waits too long) is there in every attempt, so it still fails; noise is not. Each attempt measures its own baseline.
+ */
+async function withinBudgetOnce(attempt: () => Promise<{ took: number; base: number; extra: number }>): Promise<void> {
+  const seen: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const { took, base, extra } = await attempt();
+    if (took < base + extra) return;
+    seen.push(`took ${took} ms; session start without asking took ${base} ms`);
+  }
+  assert.fail(`over budget in all 3 attempts: ${seen.join("; ")}`);
+}
+
 describe("session start on an encrypted store asks a local server for body matches", () => {
   // The hook reads the main key from MONOMEM_TOKEN (else the .token file); every case has one, so every case really asks.
   before(() => (process.env.MONOMEM_TOKEN = TOKEN));
@@ -89,11 +104,13 @@ describe("session start on an encrypted store asks a local server for body match
     try {
       // "No server costs almost nothing", measured against the same session start with no server probe at all (a fixed
       // 800 ms failed on a loaded Windows runner where session start itself took longer).
-      const base = await noProbeMs(db, dir);
-      const t0 = Date.now();
-      const ctx = contextOf(await runRecall({ dbPath: db, cwd: dir, signals, serverPort: port }));
-      const took = Date.now() - t0;
-      assert.ok(took < base + slow(500), `no server took ${took} ms; session start without asking took ${base} ms`);
+      let ctx = "";
+      await withinBudgetOnce(async () => {
+        const base = await noProbeMs(db, dir);
+        const t0 = Date.now();
+        ctx = contextOf(await runRecall({ dbPath: db, cwd: dir, signals, serverPort: port }));
+        return { took: Date.now() - t0, base, extra: slow(500) };
+      });
       assert.doesNotMatch(ctx, new RegExp(`#${target}\\b`), "the body-only note is not found without the server");
       assert.match(ctx, /filler/, "the rest of session start is unchanged");
     } finally {
@@ -109,14 +126,18 @@ describe("session start on an encrypted store asks a local server for body match
     });
     const port = await listen(hang);
     try {
-      const base = await noProbeMs(db, dir);
-      const t0 = Date.now();
-      const ctx = contextOf(await runRecall({ dbPath: db, cwd: dir, signals, serverPort: port }));
-      const took = Date.now() - t0;
-      // The ask adds at most its budget on top of session start itself (measured above on this machine; a fixed
+      // The ask adds at most its budget on top of session start itself (measured on this machine; a fixed
       // SERVER_ASK_MS + 600 failed on a loaded Windows runner where session start alone took longer).
-      assert.ok(took < base + SERVER_ASK_MS + slow(500), `took ${took} ms; session start without asking took ${base} ms`);
-      assert.equal(asked, 1, "the hook did ask, then gave up");
+      let ctx = "";
+      await withinBudgetOnce(async () => {
+        const base = await noProbeMs(db, dir);
+        asked = 0;
+        const t0 = Date.now();
+        ctx = contextOf(await runRecall({ dbPath: db, cwd: dir, signals, serverPort: port }));
+        const took = Date.now() - t0;
+        assert.equal(asked, 1, "the hook did ask, then gave up");
+        return { took, base, extra: SERVER_ASK_MS + slow(500) };
+      });
       assert.doesNotMatch(ctx, new RegExp(`#${target}\\b`));
     } finally {
       hang.closeAllConnections();
