@@ -2,7 +2,7 @@
 # cannot silently pick up a different image. To update: pick a newer even-numbered (LTS) x.y.z-alpine tag and its multi-arch index digest together; that
 # Node line must be one the CI matrix tests (ci.yml runs 22.16.0, 22, 24 and 26).
 # Build stage: compile TypeScript -> dist/
-FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS build
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --ignore-scripts
@@ -12,7 +12,7 @@ COPY scripts/bundle-mcp.mjs ./scripts/bundle-mcp.mjs
 RUN npm run build
 
 # Runtime stage: prod deps only, no toolchain
-FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
