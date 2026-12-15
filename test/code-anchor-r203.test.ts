@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Store } from "../src/store.js";
 import { actorStore } from "../src/actor.js";
-import { gitStats } from "../src/code-anchor.js";
+import { FILES_LOCAL_ONLY, gitStats } from "../src/code-anchor.js";
 import { injectContext } from "../src/context-inject.js";
 
 const NO_GIT = { signals: { branch: "", diffFiles: [] } };
@@ -126,6 +126,22 @@ describe("R2-03 code anchors", () => {
     }
     if (linked) assert.throws(() => at(repo, () => s.create({ title: "t", body: "b" }, { files: ["escape/secret.txt"] })), /outside this repository/);
     assert.equal(s.list({ limit: 10 }).total, 0, "nothing was written");
+    s.close();
+  });
+
+  test("a remote connection (no folder of its own) is refused with one message, whatever the paths name", () => {
+    // REST tokens, MCP over HTTP and OAuth run with no cwd. Their `files` used to resolve against the server's own folder, so
+    // a tracked file, a folder, a missing path and a link out each got a different answer (a map of the server's disk).
+    const s = new Store(":memory:");
+    const remote = <T>(fn: () => T): T => actorStore.run({ label: "remotebot", authed: true }, fn);
+    for (const files of [["src/auth.ts"], ["src"], ["src/new.ts"], ["no-such-file.ts"], [join(outside, "secret.txt")], ["escape/secret.txt"]]) {
+      assert.throws(() => remote(() => s.create({ title: "t", body: "b" }, { files })), { message: FILES_LOCAL_ONLY }, files.join(","));
+    }
+    assert.equal(s.list({ limit: 10 }).total, 0, "nothing was written");
+    assert.equal((s.db.prepare("SELECT count(*) AS c FROM code_anchors").get() as { c: number }).c, 0);
+    // The same file from a local (stdio) connection still anchors.
+    const n = at(repo, () => s.create({ title: "local", body: "b" }, { files: ["src/auth.ts"] }));
+    assert.equal((s.db.prepare("SELECT count(*) AS c FROM code_anchors WHERE note_id = ?").get(n.id) as { c: number }).c, 1);
     s.close();
   });
 

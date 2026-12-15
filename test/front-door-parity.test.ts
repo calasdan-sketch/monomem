@@ -330,21 +330,26 @@ describe("R2-02: REST and MCP decide a flag the same way", () => {
 });
 
 describe("R2-03: REST and MCP decide `files` the same way", () => {
-  // [caller, files, accepted?]. The servers run in this checkout (a git repository), so package.json is a tracked file.
-  // Outside a git checkout every row is accepted with no anchors (today's behaviour): the refusals are skipped then.
-  type Row = [Who, unknown, boolean];
+  // [caller, files, accepted?, refused for being remote?]. Both surfaces here are remote connections (a REST token and an
+  // authed MCP connection with no folder of its own), so a well-formed `files` is refused on both with FILES_LOCAL_ONLY,
+  // whatever the paths name. This used to expect ["writer", ["package.json"], true] and specific refusals for '..' and a
+  // missing file: that resolved a remote caller's paths against the server's own git checkout, so a remote key could map
+  // the server's disk from which refusal it got (and ran git on the server). Shape errors stay specific: they read no file.
+  // Local callers (stdio, CLI) still anchor: test/code-anchor-r203.test.ts.
+  type Row = [Who, unknown, boolean, boolean];
   const rows: Row[] = [
-    ["writer", ["package.json"], true],
-    ["pinned-writer", ["package.json"], true],
-    ["writer", ["../package.json"], false],
-    ["writer", ["no-such-file-r203.ts"], false],
-    ["writer", Array.from({ length: 21 }, () => "package.json"), false],
-    ["writer", "package.json", false],
+    ["writer", ["package.json"], false, true],
+    ["pinned-writer", ["package.json"], false, true],
+    ["writer", ["../package.json"], false, false],
+    ["writer", ["no-such-file-r203.ts"], false, true],
+    ["writer", ["src"], false, true],
+    ["writer", Array.from({ length: 21 }, () => "package.json"), false, false],
+    ["writer", "package.json", false, false],
+    ["writer", [], true, false],
   ];
   test("the table, through POST /notes and state_write", async () => {
-    const { anchorsFor } = await import("../src/code-anchor.js");
-    const inRepo = anchorsFor(["package.json"], process.cwd()).length === 1;
-    for (const [who, files, want] of rows) {
+    const { FILES_LOCAL_ONLY } = await import("../src/code-anchor.js");
+    for (const [who, files, want, remote] of rows) {
       const w = seed();
       const io = await surfaces(w);
       try {
@@ -352,9 +357,14 @@ describe("R2-03: REST and MCP decide `files` the same way", () => {
         const r = await io.rest(who, "POST", "/notes", body);
         const m = await io.mcp(who, "state_write", body);
         const label = `${who} ${JSON.stringify(files).slice(0, 60)}`;
-        const expect = want || (!inRepo && Array.isArray(files) && files.length <= 20 && !files.some((f) => String(f).includes("..")));
-        assert.equal(r.ok, expect, `REST ${label}: ${r.text.slice(0, 200)}`);
-        assert.equal(m.ok, expect, `MCP ${label}: ${m.text.slice(0, 200)}`);
+        assert.equal(r.ok, want, `REST ${label}: ${r.text.slice(0, 200)}`);
+        assert.equal(m.ok, want, `MCP ${label}: ${m.text.slice(0, 200)}`);
+        if (remote) {
+          // One fixed answer: a tracked file, a missing one and a folder cannot be told apart.
+          assert.ok(r.text.includes(JSON.stringify(FILES_LOCAL_ONLY).slice(1, -1)), `REST ${label}: ${r.text.slice(0, 200)}`);
+          assert.ok(m.text.includes(FILES_LOCAL_ONLY.slice(0, 60)), `MCP ${label}: ${m.text.slice(0, 200)}`);
+        }
+        assert.equal((w.s.db.prepare("SELECT count(*) AS c FROM code_anchors").get() as { c: number }).c, 0, `${label}: no anchors stored`);
       } finally {
         await io.close();
       }

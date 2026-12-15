@@ -6,6 +6,27 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- `files` and `claims` on a new note are refused from remote connections (REST keys, MCP over HTTP, OAuth) with one fixed message. Before, a remote key could make the server run git on its own folder and tell folders, tracked files and symlinks apart from the error text.
+- Attestations are v3: they also sign sensitivity, confidence, the replaced-by link and a hash of the note's history. v1/v2 backups still restore and stay verified, but what v2 did not sign is not trusted (a `public` label is raised to `internal`, the replaced-by link is not restored). `MONOMEM_ATTEST_MIN_VERSION=3` refuses older ones.
+- A signed-in request body ends after 30 s with no byte (before: the 300 s request timeout). A request with no valid key whose body has not arrived is closed once the answer is sent.
+- `GET /export` stops when the client disconnects (it used to wait for ever) and is still logged, marked as cut off.
+- `tokens.json` and its `.bak` are locked to your Windows account when rewritten, as the other key files are.
+- A server write waits for the lock once (2 s), instead of up to a minute with the server frozen; `MONOMEM_BUSY_RETRY_MS` still overrides it.
+
+### Changed (easier to start)
+- `monomem help` shows seven commands to start with; `monomem help all` lists every command grouped by purpose. No command was renamed.
+- `monomem check` on a fresh install says "Not set up yet" or "Nothing is saved yet" with the next step, instead of grading an empty store A. The rules text needs `--verbose`. `--json` gains `stage` and `next_step`; `grade` and exit codes are unchanged.
+- Setup prints numbered steps and ends with the exact sentence to say to your assistant.
+- Upgrades hand over: an older copy an app still starts passes the call to the newest installed copy that can read the database (`<data>/installs.json`). `monomem setup --pin` turns this off.
+- "Remember", "save this", "note that" and "keep in mind" go to Monomem unless you name another place; saving a file is not a memory request.
+- README starts with "Try it in 2 minutes"; INSTALL has click-by-click steps per system and a troubleshooting table; new docs/quickstart-experts.md.
+
+### Fixed
+- A write lock nobody commits through is refused after ONE busy timeout. Before, if anyone had committed earlier in the wait, a second full wait followed (the CLI's 20 s limit became about 40 s).
+- An agent's write takes the write lock once: the flood guard's count goes in with the write's own transaction, not a transaction of its own first (in a crowd that was about twice the wait). Refused attempts still count: a stale or otherwise refused write keeps its count (savepoint), a held write counts in the hold, and a write refused before the lock (invalid input) counts at once for the pause and reaches the table with the next write.
+- Session start records its receipt (which notes it showed) in one transaction: 63 commits (fsyncs) per session start became about 12.
+
 ## [1.10.0] - 2026-12-03
 
 ### Changed

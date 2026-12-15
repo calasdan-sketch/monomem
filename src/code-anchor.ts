@@ -35,6 +35,15 @@ function git(cwd: string, args: string[], maxBuffer = 1 << 20): string | null {
   }
 }
 
+/**
+ * `files` needs a folder of the writer's own, like claims (../claims.ts CLAIMS_LOCAL_ONLY). A remote connection (REST token,
+ * MCP over HTTP, OAuth) has none: resolving its paths against the server's own folder would let a key map the server's disk
+ * (folders, symlinks and tracked files were refused with different messages) and run git on the server for every write.
+ * Such a write is refused, with this one message whatever the paths are, before any file or git call.
+ */
+export const FILES_LOCAL_ONLY =
+  "files: code anchors are checked against the git repository of a local connection only (the folder its app runs in); this connection has none, so leave files out. Nothing was written.";
+
 /** `files` from a request: a list of at most 20 short strings, none with a `..` segment. Throws ValidationError. */
 export function checkFilesInput(files: unknown): string[] | undefined {
   if (files === undefined) return undefined;

@@ -5,7 +5,7 @@ import readline from "node:readline";
 import { SELF_CLI, serviceLaunch } from "./self.js";
 import { parseFlags, str, terminalIO, errorLine } from "./cli/shared.js";
 import { usage, helpFor, printCommandHelp } from "./cli/help.js";
-import { GUESSED_WORD_HINTS, firstRunLines } from "./cli/first-run.js";
+import { GUESSED_WORD_HINTS, firstRunLines, oldNodeText } from "./cli/first-run.js";
 import { gatePinned, gateOutside, requireOperator } from "./operator-gate.js";
 import { actorStore, setProcessWriter } from "./actor.js";
 import type { RestatedNote } from "./search-service.js";
@@ -1296,7 +1296,7 @@ async function importJsonFile(file: string, dedupe: boolean, json: boolean, requ
   // however big the backup is (both shapes: {"notes":[...]} with or without the `export` header, and a bare [...]).
   const IMPORT_FILE_BATCH = 500;
   const total: import("./store.js").ImportReport = { quarantined: [], rejected: [] };
-  const att = { verified: 0, unverified: 0, reasons: {} as Record<string, number>, untrusted_keys: new Map<string, { key_id: string; server_id: string; notes: number }>() };
+  const att = { verified: 0, unverified: 0, older: 0, reasons: {} as Record<string, number>, untrusted_keys: new Map<string, { key_id: string; server_id: string; notes: number }>() };
   let imported = 0;
   let skipped = 0;
   let pinnedInFile = 0; // an export carries `pinned: true` for reference; import never pins
@@ -1330,7 +1330,7 @@ async function importJsonFile(file: string, dedupe: boolean, json: boolean, requ
     const a = report.attestations;
     if (a) {
       att.verified += a.verified;
-      att.unverified += a.unverified;
+      att.unverified += a.unverified; att.older += a.older_version ?? 0;
       for (const [k, v] of Object.entries(a.reasons)) att.reasons[k] = (att.reasons[k] ?? 0) + v;
       for (const u of a.untrusted_keys) {
         const k = `${u.key_id}|${u.server_id}`;
@@ -1365,7 +1365,7 @@ async function importJsonFile(file: string, dedupe: boolean, json: boolean, requ
       );
       process.exit(1);
     }
-    total.attestations = { verified: att.verified, unverified: att.unverified, reasons: att.reasons, untrusted_keys: [...att.untrusted_keys.values()] };
+    total.attestations = { verified: att.verified, unverified: att.unverified, reasons: att.reasons, untrusted_keys: [...att.untrusted_keys.values()], ...(att.older ? { older_version: att.older } : {}) };
     if (skipped) total.skipped = skipped;
     if (json) {
       console.log(JSON.stringify({ imported, ...total, ...(importWarnings(shape, total).length ? { warnings: importWarnings(shape, total), empty_body: shape.empty } : {}), ...(notObjects ? { ignored_entries: notObjects } : {}), ...(pinnedInFile ? { pinned_not_imported: pinnedInFile } : {}), attestations: attestationsToShow(total.attestations) }, null, 2));
@@ -1377,7 +1377,7 @@ async function importJsonFile(file: string, dedupe: boolean, json: boolean, requ
     if (notObjects) console.log(`${notObjects} entr${notObjects === 1 ? "y" : "ies"} in the file ${notObjects === 1 ? "was" : "were"} not a note (not an object) and ${notObjects === 1 ? "was" : "were"} ignored.`);
     const a = attestationsToShow(total.attestations);
     if (a) {
-      console.log(`Attestations: ${a.verified} verified, ${a.unverified} unverified (stamped as imported by this command, flagged imported_unverified).`);
+      console.log(`Attestations: ${a.verified} verified, ${a.unverified} unverified (stamped as imported by this command, flagged imported_unverified).${a.older_version ? ` ${a.older_version} verified with an older signature format that does not cover the label, replaced-by link or history: labels below "internal" were raised to "internal", replaced-by links were not restored, history is kept as unverified claims.` : ""}`);
       for (const [why, n] of Object.entries(a.reasons)) console.log(`  ${n} x ${printable(why)}`);
       for (const k of a.untrusted_keys) {
         // key_id / server_id come from the file: shown quoted and stripped of control characters, never as part of a command to paste.
@@ -2047,14 +2047,7 @@ async function main(): Promise<void> {
   if (!["help", "--help", "-h"].includes(cmd)) {
     const { nodeIsOk, MIN_NODE_TEXT } = await import("./setup.js");
     if (!nodeIsOk(process.versions.node)) {
-      console.error(
-        `Monomem needs Node.js ${MIN_NODE_TEXT} or newer, and this computer has Node ${process.versions.node}.\n` +
-          "  Fix: install Node 22.16+ or 24 LTS (https://nodejs.org), open a NEW terminal, check with:  node -v\n" +
-          "  Just want to set it up now? This runs setup with a temporary Node 24 (nothing to install):\n" +
-          "      npx -y -p node@24 -p monomem monomem setup\n" +
-          "  Your apps will still start Monomem with the Node on this computer, so upgrade Node before relying on it.\n" +
-          "  Nothing was changed. (Can't upgrade Node? Docker works too: see INSTALL.md.)"
-      );
+      console.error(oldNodeText(MIN_NODE_TEXT, process.versions.node));
       process.exit(1);
     }
   }
@@ -2078,11 +2071,14 @@ async function main(): Promise<void> {
   // A dry run of `import --claude` / `import --from` or `sync` must not create anything, not even the data folder.
   const dry = (process.argv.includes("--dry-run") || (process.argv.includes("--auto") && !process.argv.includes("--yes"))) && ((cmd === "import" && (process.argv.includes("--claude") || process.argv.includes("--auto") || process.argv.includes("--from") || process.argv.includes("--rules"))) || cmd === "sync");
   // doctor on a machine with no data folder (never set up, or after uninstall --purge) says so and creates nothing.
-  if (cmd === "doctor" && (await (await import("./doctor/index.js")).notSetUp())) return;
+  const doctorHeader = /^check\b/.test(shown) ? "monomem check --setup" : "monomem doctor";
+  if (cmd === "doctor" && !process.argv.includes("--fix") && !process.argv.includes("--undo-fix") && (await (await import("./doctor/index.js")).notSetUp(doctorHeader))) return;
   if (!dry && !["help", "--help", "-h", "init", "bench", "demo", "snippet", "setup", "uninstall", "hook", "update"].includes(cmd)) {
     (await import("./config.js")).prepareDataDir();
     printable = (await import("./security.js")).printable;
   }
+  const handed = await (await import("./newer-install.js")).upgradeGate(cmd); // upgrades just work: see newer-install.ts
+  if (handed !== null) return void (process.exitCode = handed);
   // Fixed writer marker for notes this process writes with no token behind
   // them (written_by): the long-running server's own jobs, the stdio MCP
   // server, or an `monomem ...` command run by the machine owner.
@@ -2101,7 +2097,7 @@ async function main(): Promise<void> {
       await import((process.env.MONOMEM_WARM === "1" || process.argv.includes("--warm")) && has("./warm/daemon.js") ? "./warm/client.js" : has("./mcp-stdio.bundle.js") ? "./mcp-stdio.bundle.js" : "./mcp-stdio.js");
       break;
     case "doctor":
-      await (await import("./doctor/index.js")).doctor(SELF_CLI);
+      await (await import("./doctor/index.js")).doctor(SELF_CLI, doctorHeader);
       break;
     case "init":
       await (await import("./cli/init-repo.js")).initDispatch(SELF_CLI);

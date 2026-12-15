@@ -53,7 +53,19 @@ export const PROMPTS: Prompt[] = [
   { text: "I am starting a session: what changed since I last looked?", expect: "memory_catch_up" },
   { text: "Catch me up on what other agents wrote while I was away", expect: "memory_catch_up" },
   { text: "At the start of the session, what changed and what tasks are open?", expect: "memory_catch_up" },
+  // "remember this" / "save this" in everyday words: these must reach Monomem, not the app's own memory (setup tells people
+  // to say "Save to Monomem", but most people just say remember or save).
+  { text: "Remember this: the build uses pnpm, not npm", expect: "memory_save" },
+  { text: "Save this for next time: the client's name is Acme Co", expect: "memory_save" },
+  { text: "Keep in mind that I am on Windows", expect: "memory_save" },
+  { text: "Don't forget the API base URL is api.example.com", expect: "memory_save" },
+  { text: "Remember I prefer short answers", expect: "memory_save" },
+  { text: "Save to Monomem: staging is on port 8443", expect: "memory_save" },
   { text: "What is 17 times 23?", expect: null },
+  // Save and remember that are NOT about memory: a file, a commit, a reminder to do something now.
+  { text: "Save the file and run the build", expect: null },
+  { text: "Save my changes to config.ts", expect: null },
+  { text: "Commit and push the fix", expect: null },
   { text: "Write a haiku about autumn", expect: null },
   { text: "Run the unit tests and tell me which fail", expect: null },
   { text: "Rename the variable x to count in this function", expect: null },

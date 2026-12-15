@@ -2,7 +2,9 @@
 name: monomem
 description: >-
   Durable memory shared across agents, tools, and devices. Use this when the
-  user states a fact, decision, or preference worth remembering, or when
+  user says remember, save this, note that, keep in mind or don't forget (that
+  means Monomem, not the app's own memory), states a fact, decision, or
+  preference worth remembering, or when
   starting a task where past context would help — save with memory_save and
   recall with memory_search / memory_list. Backed by the Monomem MCP server.
   SHOWN BY DEFAULT (these seven are always callable): memory_save, memory_search,
@@ -36,6 +38,12 @@ from the web or a phone). This skill tells the agent **when** and
 **how** to use it so memory "just works" instead of being driven by hand.
 
 ## When to SAVE (call `memory_save`)
+
+**"Remember" means Monomem.** When the user says *remember*, *save this*,
+*note that*, *keep in mind* or *don't forget*, call `memory_save`: Monomem is
+the memory they set up so every app sees it, so do not file it in the app's
+own built-in memory unless they name another place (a file, CLAUDE.md, a
+ticket). Saving a file or code changes is not a memory request.
 
 Save a note when the user states something durable that future sessions
 should know:

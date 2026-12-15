@@ -2,6 +2,9 @@
 import "./setup-env.js"; // throwaway MONOMEM_HOME before src loads, so a file run alone never touches the real data folder
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Store } from "../src/store.js";
@@ -90,6 +93,24 @@ describe("receipts", () => {
     }
     assert.ok(!receiptList(s).some((x) => x.session_id === "off"));
     s.close();
+  });
+
+  test("a session start's receipt is one commit, not one per note shown (each commit is an fsync on a real disk)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mm-receipt-"));
+    const s = new Store(join(dir, "state.db"));
+    try {
+      const frames = (): number => Number((s.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as { log: number }).log);
+      receiptAdd(s, { sessionId: "warm", namespace: "", client: "", shown: [{ id: 1, why: "{0d}", tokens: 1 }] }); // makes the table
+      s.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      const shown = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, why: "{0d}", tokens: 3 }));
+      receiptAdd(s, { sessionId: "big", namespace: "", client: "", shown });
+      assert.equal(receiptGet(s, "big")!.notes.length, 40);
+      // One transaction writes each changed page once; before, every row was its own commit (40+ WAL frames, 52 fsyncs measured).
+      assert.ok(frames() < 10, `WAL frames written: ${frames()}`);
+    } finally {
+      s.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("footnote is two lines, 1 session is singular", () => {

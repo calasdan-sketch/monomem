@@ -119,7 +119,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
           .array(z.string())
           .max(20)
           .optional()
-          .describe("When creating: the files in this git repository the note is about (at most 20, e.g. [\"src/auth.ts\"], tracked by git). When one of them changes in a later commit, reads label the note `[code changed since this was written: ...]` until a person checks it."),
+          .describe("When creating: the files in this git repository the note is about (at most 20, e.g. [\"src/auth.ts\"], tracked by git). When one of them changes in a later commit, reads label the note `[code changed since this was written: ...]` until a person checks it. Apps on this computer only."),
         claims: z
           .array(
             z.union([
@@ -130,7 +130,7 @@ export function registerNotesWriteTools(c: McpCtx): void {
           .max(20)
           .optional()
           .describe(
-            "When creating: checks against files in this git repository that must stay true (at most 20). Each is { file, contains: \"exact text\" }, { file: \"package.json\", dependency: \"name\" }, { file, exists: true }, or a line citation \"src/a.ts:10-20\" (its lines are hashed). Each must hold now. Files are only read, never run. When one stops holding, reads label the note `[no longer true in code: ...]` or `[cited code changed: ...]` until a person checks it."
+            "When creating: checks against files in this git repository that must stay true (at most 20). Each is { file, contains: \"exact text\" }, { file: \"package.json\", dependency: \"name\" }, { file, exists: true }, or a line citation \"src/a.ts:10-20\" (its lines are hashed). Each must hold now. Files are only read, never run. When one stops holding, reads label the note `[no longer true in code: ...]` or `[cited code changed: ...]` until a person checks it. Apps on this computer only."
           ),
       },
     },

@@ -22,7 +22,7 @@ async function shippedTools(): Promise<ToolDoc[]> {
 }
 
 // The floor is set from the first honest run (see docs/tool-call-rate.md for the misses). Raise it when the wording improves.
-const FLOOR = 0.75;
+const FLOOR = 0.8;
 
 test("the stub picks the expected tool, or none, for realistic prompts with the shipped descriptions", async () => {
   const tools = await shippedTools();
@@ -46,4 +46,19 @@ test("the harness can tell: with the descriptions cut down to the tool names, th
 test("a prompt that needs no memory tool is left alone", async () => {
   const tools = await shippedTools();
   assert.equal(chooseTool(tools, "Write a haiku about autumn"), null);
+});
+
+test("everyday 'remember this' / 'save this' wording reaches memory_save; saving a file or a commit picks no memory tool", async () => {
+  const tools = await shippedTools();
+  const everyday = ["Remember this: the build uses pnpm, not npm", "Save this for next time: the client's name is Acme Co", "Keep in mind that I am on Windows", "Don't forget the API base URL is api.example.com", "Remember I prefer short answers", "Save to Monomem: staging is on port 8443"];
+  const hits = everyday.filter((p) => chooseTool(tools, p) === "memory_save");
+  assert.ok(hits.length >= 5, `memory_save for ${hits.length}/${everyday.length}: missed ${everyday.filter((p) => !hits.includes(p)).join(" | ")}`);
+  for (const p of ["Save the file and run the build", "Save my changes to config.ts", "Commit and push the fix"]) assert.equal(chooseTool(tools, p), null, p);
+});
+
+test("the server instructions route remember/save to Monomem and say a file save is not a memory request", async () => {
+  const { SERVER_INSTRUCTIONS } = await import("../src/mcp/instructions.js");
+  assert.match(SERVER_INSTRUCTIONS, /says remember, save this, note that, keep in mind or don't forget, that means Monomem \(memory_save\)/);
+  assert.match(SERVER_INSTRUCTIONS, /unless they name another place/);
+  assert.match(SERVER_INSTRUCTIONS, /Saving a file or code changes is not a memory request/);
 });

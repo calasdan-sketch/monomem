@@ -277,7 +277,7 @@ interface RecallData {
 /** r2-engineering #5: what session start says when the database was moved to a newer schema by a newer Monomem. */
 export const newerDbNotice = (found: number, mine: number): string =>
   `Monomem: no memory loaded. The memory database was upgraded by a newer Monomem (database v${found}, this hook reads v${mine}). ` +
-  "Tell the user to run `monomem setup` (it points the hooks at the new version), then start a new session.";
+  "Tell the user to run `monomem setup` (or `npx -y monomem@latest setup` when monomem is not installed): it points the hooks at the new version. Then start a new session.";
 
 async function fetchRecentNotes(opts: RecallOptions): Promise<RecallData> {
   const { DB_PATH } = await import("./config.js");

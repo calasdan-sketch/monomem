@@ -25,18 +25,18 @@ describe("check output", () => {
     ],
   } as unknown as HealthReport;
 
-  test("quiet: only the warning, a count of the rest, the grade and what is not covered", () => {
+  test("quiet: only the warning, a count of the rest and the grade (the rule and the limits are behind --verbose)", () => {
     const out = renderHealth(report, false);
     assert.match(out, /Backups: no backup yet/);
     assert.doesNotMatch(out, /Node: fine|about hooks|RULE TEXT/);
     assert.match(out, /2 check\(s\) fine/);
     assert.match(out, /Grade B/);
-    assert.match(out, /Not covered/);
+    assert.doesNotMatch(out, /Not covered/);
   });
 
   test("verbose: every line and the rule", () => {
     const out = renderHealth(report, true);
-    for (const t of ["Node: fine", "about hooks", "Rule: RULE TEXT"]) assert.ok(out.includes(t), t);
+    for (const t of ["Node: fine", "about hooks", "Rule: RULE TEXT", "Not covered: x."]) assert.ok(out.includes(t), t);
   });
 });
 

@@ -53,26 +53,15 @@ export function receiptAdd(
 ): void {
   const days = accessLogDays();
   if (!r.sessionId || !r.shown.length || days === 0) return;
-  const db = store.captureDb();
-  // Session start must never wait behind another process's write lock for a receipt: fail fast, say so, keep going.
-  const prev = Number((db.prepare("PRAGMA busy_timeout").get() as Record<string, unknown> | undefined)?.timeout ?? 0);
-  try {
-    db.exec("PRAGMA busy_timeout = 0;");
+  // Session start must never wait behind another process's write lock for a receipt: fail fast, say so, keep going (quick).
+  quick(store, (db) => {
     db.exec(SCHEMA);
     db.prepare("DELETE FROM memory_receipts WHERE at < ?").run(new Date(now - days * 86_400_000).toISOString());
     db.prepare("DELETE FROM memory_receipts WHERE session_id = ?").run(r.sessionId);
     const ins = db.prepare("INSERT OR REPLACE INTO memory_receipts (session_id, note_id, namespace, client, at, rank, why, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     const at = new Date(now).toISOString();
     r.shown.forEach((n, i) => ins.run(r.sessionId, n.id, r.namespace, r.client, at, i + 1, n.why, Math.max(0, Math.round(n.tokens))));
-  } catch (e) {
-    process.stderr.write(`monomem: receipt not saved (${(e as Error).message})\n`);
-  } finally {
-    try {
-      db.exec(`PRAGMA busy_timeout = ${prev};`);
-    } catch {
-      /* the connection is gone; nothing to restore */
-    }
-  }
+  });
 }
 
 /**
@@ -142,11 +131,21 @@ export function noticesMark(store: Store, sessionId: string, said: Array<{ id: n
 function quick(store: Store, fn: (db: ReturnType<Store["captureDb"]>) => void): boolean {
   const db = store.captureDb();
   const prev = Number((db.prepare("PRAGMA busy_timeout").get() as Record<string, unknown> | undefined)?.timeout ?? 0);
+  // One transaction, so one commit: a session start shows up to ~50 notes, and each row written in autocommit was a commit of
+  // its own (an fsync each: 52 of the 63 a session start made). All or nothing too: a busy lock no longer leaves half a receipt.
+  const own = !db.isTransaction;
   try {
     db.exec("PRAGMA busy_timeout = 0;");
+    if (own) db.exec("BEGIN IMMEDIATE");
     fn(db);
+    if (own) db.exec("COMMIT");
     return true;
   } catch (e) {
+    try {
+      if (own && db.isTransaction) db.exec("ROLLBACK");
+    } catch {
+      /* the connection is gone; nothing to undo */
+    }
     process.stderr.write(`monomem: receipt not saved (${(e as Error).message})\n`);
     return false;
   } finally {

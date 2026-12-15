@@ -229,17 +229,64 @@ describe("monomem health", () => {
       out.length = 0;
       assert.equal(await healthMain(["--card", f], (s) => out.push(s), opts), 0);
       assert.match(readFileSync(f, "utf8"), /^<svg/);
-      assert.match(out[0], /Grade A/);
+      assert.match(out[0], /Nothing is saved yet, so there is nothing to grade/, "an empty store gets the next step, not a grade");
+      assert.doesNotMatch(out[0], /Grade A/);
       assert.match(out[0], /pattern linter/);
       out.length = 0;
       await healthMain(["--json"], (s) => out.push(s), opts);
       assert.equal(JSON.parse(out[0]).grade, "A");
+      assert.equal(JSON.parse(out[0]).stage, "empty");
+      assert.match(JSON.parse(out[0]).next_step, /Save to Monomem/);
       assert.equal(await healthMain(["--bogus"], () => undefined), 2);
       out.length = 0;
       assert.equal(await healthMain(["--card"], (s) => out.push(s), opts), 0);
       assert.match(readFileSync(join(dir, "monomem-health.svg"), "utf8"), /^<svg/);
       assert.match(out[0], /wrote .*monomem-health\.svg/);
       assert.ok(!readdirSync(process.cwd()).includes("monomem-health.svg"), "nothing written into the current folder");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("a store with nothing to grade", () => {
+  test("no database: 'not set up yet' and the next step, no grade (quiet and verbose); --json says the stage", async () => {
+    const { dir, opts } = setup();
+    try {
+      const r = await runHealth({ ...opts, dbPath: join(dir, "missing.db") });
+      assert.equal(r.stage, "not-set-up");
+      assert.match(r.next_step!, /^monomem setup/);
+      const quiet = renderHealth(r, false);
+      assert.match(quiet, /Not set up yet/);
+      assert.match(quiet, /Next step: monomem setup/);
+      assert.doesNotMatch(quiet, /Grade|Not covered|Rule:/);
+      assert.ok(quiet.split("\n").length <= 4, quiet);
+      const verbose = renderHealth(r, true);
+      assert.doesNotMatch(verbose, /Grade A/);
+      assert.match(verbose, /Rule: /);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test("an empty database says nothing is saved yet; one note gives the usual grade", async () => {
+    const { dir, opts, store } = setup();
+    try {
+      const empty = await runHealth(opts);
+      assert.equal(empty.stage, "empty");
+      assert.match(renderHealth(empty, false), /Nothing is saved yet[\s\S]*Next step: .*Save to Monomem/);
+      const s = store();
+      s.create({ title: "Port", body: "staging runs on 8443" });
+      s.close();
+      const ready = await runHealth(opts);
+      assert.equal(ready.stage, "ready");
+      assert.equal(ready.next_step, undefined);
+      assert.match(renderHealth(ready, false), /Grade [A-F]/);
+      assert.doesNotMatch(renderHealth(ready, false), /Nothing is saved yet/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test("a warning on a fresh store still shows the grade and the warning", async () => {
+    const { dir, opts } = setup();
+    try {
+      const r = await runHealth({ ...opts, bindHost: "0.0.0.0" });
+      const out = renderHealth(r, false);
+      assert.match(out, /Grade B/);
+      assert.doesNotMatch(out, /Nothing is saved yet/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -381,7 +381,11 @@ that read outside content are not marked differently yet.
 
 A note can name the files it is about: `files: ["src/auth.ts"]` on `memory_save` or `POST /notes` when creating it (at most
 20). Each file must be tracked by git in the writer's repository: the folder a local MCP server was started in, otherwise the
-folder the Monomem process runs in. Monomem records the file's id in git's index, the commit and the repository folder, using
+folder the Monomem process runs in (the CLI and scripts). **Local connections only:** a remote connection (a REST token, MCP over
+HTTP, an OAuth login) has no folder of its own, so a write from one that names `files` is refused with one fixed message
+(nothing is written; leave `files` out), whatever the paths are, before git or the disk is touched. Resolving its paths
+against the server's own folder let a remote key tell folders, tracked files and symlinks on the server apart from the
+answer it got, and ran git on the server for every such write. Claim checks follow the same rule ([claim-checks.md](./claim-checks.md)). Monomem records the file's id in git's index, the commit and the repository folder, using
 the local `git` program only (no network, short timeout, the repository's fsmonitor and hooks switched off).
 
 - When a later commit changes or removes one of those files, reads carry `code_changed: [{path, since_commit}]` and the label
@@ -577,13 +581,33 @@ safe, and it loses the information. An attestation brings it back **for servers 
   with no header and no signatures (an early release added them by default and was changed back, because a plain
   backup consumer expects the old shape). `/import` and `import --file` accept the plain object, the
   attested envelope and a bare array alike.
-- The signature (version 2) covers `{server_id, exported_at, note id, namespace, content hash,
-  written_by, created_by, updated_at, created_at, source, expires_at, archived_at, rev,
-  attested_writer, attested_by, merged_from_writers}`; the content hash is a SHA-256 of the title,
-  body and sorted tags. Version 1 attestations (from early exports) still verify, but they do not
-  cover `created_at`, `source`, `expires_at`, `archived_at` or `rev`, and they carry no signed export
-  time, so a key with a `not_after` rejects them. If the key cannot be created (read-only directory)
-  the export is still written, without signatures.
+- The signature (version 3) covers these fields:
+
+  ```text
+  server_id, exported_at, note id, namespace, content hash, written_by, created_by, updated_at,
+  created_at, source, expires_at, archived_at, rev, attested_writer, attested_by,
+  merged_from_writers, sensitivity, confidence, superseded_by, superseded_at, history
+  ```
+
+  The content hash is a SHA-256 of the title, body and sorted tags. The signed
+  bytes are JSON with every object's keys sorted. A field an export leaves out because it has its default
+  is signed as that default: no `sensitivity` is `"internal"`; no `confidence`, `superseded_by` or
+  `superseded_at` is `null`; no `history` (or an empty one) is `[]`. Any other value is signed as it is
+  (a `null` label is not `"internal"`). The history is signed as a SHA-256 over the whole list **in the
+  order the export lists it** (newest first; the order decides which versions an import keeps), each
+  entry with all its fields, so adding, removing, reordering or editing an earlier version breaks the
+  signature. If the key cannot be created (read-only directory) the export is still written, without
+  signatures.
+- **Older attestations.** Version 2 (exports from 1.4.1 up to this release) and version 1 (early exports)
+  still verify, so old backups restore. Version 1 does not cover `created_at`, `source`, `expires_at`,
+  `archived_at` or `rev`, and carries no signed export time, so a key with a `not_after` rejects it. Neither
+  version covers the label, confidence, replaced-by link or history, so for a note verified under one of
+  them those fields are **claims**, not verified: a label below `internal` (that is, `public`) is raised to
+  `internal` (a higher label is kept, but an edited file can still change `private` to `internal` undetected: only
+  `MONOMEM_ATTEST_MIN_VERSION=3` closes that), the replaced-by link is not restored (the note stays archived), and
+  the history and confidence are imported as for every import (history entries marked `imported` with a
+  `claimed_writer`; the confidence recorded as claimed by the importer). The note itself still counts as
+  verified, and the import report says how many notes this applied to (`attestations.older_version`).
 - On import, each attestation is checked against the **trust list**: public keys an admin added
   (`trust attester-add`) plus `MONOMEM_TRUSTED_ATTESTERS`. **A key is pinned to one `server_id`.**
   Without the pin a trusted key could claim to be any server (including a peer you pinned another key
@@ -601,7 +625,8 @@ safe, and it loses the information. An attestation brings it back **for servers 
   `MONOMEM_TRUSTED_ATTESTERS`; `attester-unrevoke` lifts it). Notes already imported keep their
   recorded provenance either way.
 - **Minimum version.** `MONOMEM_ATTEST_MIN_VERSION=2` refuses version 1 attestations (the first format,
-  which does not cover `created_at`, `source`, `expires_at`, `archived_at` or `rev`).
+  which does not cover `created_at`, `source`, `expires_at`, `archived_at` or `rev`); `3` also refuses
+  version 2 (once every peer exports with a release that signs version 3).
 - **Imported without a verified attestation.** A note that arrived without a verifiable attestation is
   marked `imported_unverified: true` (shown in reads and in the provenance banner an agent sees). The
   default still imports such notes, so backups and plain exports keep working. To refuse them instead, use
@@ -625,8 +650,8 @@ safe, and it loses the information. An attestation brings it back **for servers 
 
 Tampering with the **content** (title, body, tags), the **writer** (`written_by`, `created_by`), the
 **namespace**, `updated_at`, `created_at`, `source`, `expires_at`, `archived_at`, `rev`, the note id,
-the export time or the attestation itself makes the signature fail, and the note is imported as
-unverified. Each of these has its own test (`test/trust-attest.test.ts`, `test/trust-141.test.ts`). A
+the export time, (version 3) the label, confidence, replaced-by link or history, or the attestation itself makes the signature fail, and the note is imported as
+unverified. Each of these has its own test (`test/trust-attest.test.ts`, `test/trust-141.test.ts`, `test/attest-v3.test.ts`). A
 signed note cannot be moved into another namespace either: a namespace-pinned import rewrites the
 namespace, which breaks the signature.
 

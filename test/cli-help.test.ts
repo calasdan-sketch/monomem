@@ -11,12 +11,18 @@ const CLI = join(PROJECT_ROOT, "dist", "src", "cli.js");
 const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
 
 describe("cli help", () => {
-  test("default help is short and grouped; --all keeps the full text", () => {
+  test("default help is a short task-first list; help all has every command grouped by purpose, then every option", () => {
     const short = run(["help"]).stdout;
-    for (const g of ["Get started", "Notes", "Review", "Data and settings"]) assert.match(short, new RegExp(g));
-    assert.match(short, /help --all/);
-    assert.doesNotMatch(short, /rebuild-edges/);
-    assert.match(run(["help", "--all"]).stdout, /rebuild-edges/);
+    assert.match(short, /^Start here$/m);
+    const starters = [...short.matchAll(/^ {2}monomem ([a-z]+)/gm)].map((m) => m[1]);
+    assert.deepEqual(starters, ["setup", "check", "add", "search", "open", "doctor", "update"]);
+    assert.ok(short.trimEnd().split("\n").length <= 20, `${short.split("\n").length} lines`);
+    assert.match(short, /monomem help all/);
+    for (const g of ["Get started", "Data and settings", "rebuild-edges", "leaves"]) assert.ok(!short.includes(g), g);
+    const all = run(["help", "--all"]).stdout;
+    assert.match(all, /^Every command, grouped by purpose\n\nGet started[\s\S]*\nNotes\n[\s\S]*\nReview\n[\s\S]*\nData and settings\n[\s\S]*Every command and option/);
+    assert.match(all, /rebuild-edges/);
+    assert.equal(run(["help", "all"]).stdout, all);
   });
   test("--help and -h are the general help; ls --help and help ls show ls's real line; hook --help prints help and runs no hook", () => {
     const general = run(["help"]).stdout;

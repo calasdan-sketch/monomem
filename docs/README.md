@@ -6,7 +6,8 @@ Pick by what you want to do. Everything here is also linked from the main [READM
 
 | I want to... | Read |
 |---|---|
-| connect my apps in a minute | [INSTALL.md](../INSTALL.md), then [live-claude-code.md](./live-claude-code.md) if something goes wrong |
+| connect my apps in a minute | [INSTALL.md](../INSTALL.md) (it ends with a troubleshooting table), then [live-claude-code.md](./live-claude-code.md) if something goes wrong |
+| run it as an operator: settings, MCP over HTTP, app keys, backup, upgrade, on one page | [quickstart-experts.md](./quickstart-experts.md) |
 | let my coding agent install Monomem, or fix what `monomem check` warns about | [install-with-your-agent.md](./install-with-your-agent.md) |
 | see which apps setup connects, where each keeps its settings, and what happens when I install one later | [apps.md](./apps.md) |
 | back up my notes, or restore a backup | [backups.md](./backups.md) |

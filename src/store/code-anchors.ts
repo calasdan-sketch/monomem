@@ -6,7 +6,8 @@
 import type { NoteRecord, NoteRow, Store } from "../store.js";
 import { actorStore, currentWriter } from "../actor.js";
 import { printable } from "../security.js";
-import { anchorsFor, changedAnchors, checkFilesInput, headBlobs, type CodeAnchor } from "../code-anchor.js";
+import { anchorsFor, changedAnchors, checkFilesInput, FILES_LOCAL_ONLY, headBlobs, type CodeAnchor } from "../code-anchor.js";
+import { ValidationError } from "../errors.js";
 
 /** One changed file as a reader sees it: the path and the commit the note was written against. */
 export interface CodeChange { path: string; since_commit: string }
@@ -23,11 +24,17 @@ function anyAnchors(s: Store): boolean {
   return any;
 }
 
-/** The anchors for `files`, from the writer's folder (a local server's launch folder, else this process's). Git runs here, outside any transaction. */
+/**
+ * The anchors for `files`, from the writer's folder: a local stdio server's launch folder, or this process's for the CLI and
+ * scripts (no connection at all). A connection with no folder of its own (REST, MCP over HTTP, OAuth) is refused with one
+ * fixed message before git or the disk is touched (FILES_LOCAL_ONLY). Git runs here, outside any transaction.
+ */
 export function prepareAnchors(files: string[] | undefined): CodeAnchor[] {
   const list = checkFilesInput(files);
   if (!list?.length) return [];
-  return anchorsFor(list, actorStore.getStore()?.cwd ?? process.cwd());
+  const actor = actorStore.getStore();
+  if (actor && actor.cwd === undefined) throw new ValidationError(FILES_LOCAL_ONLY);
+  return anchorsFor(list, actor?.cwd ?? process.cwd());
 }
 
 /** Replace a note's anchors. Runs inside the caller's write transaction. */
