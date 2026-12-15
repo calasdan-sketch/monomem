@@ -252,7 +252,9 @@ From this version on, every Monomem copy records how to start itself in `<data f
 older copy (the version written into its settings) and that copy cannot read the newer database, it hands the call to the newest
 recorded copy that can, with one line on stderr saying so. If none is left, it prints one `Error: ... Fix: ...` line. Copies
 released before this version cannot hand off, so after upgrading from one of them, run `monomem setup` once.
-It runs a recorded copy only when the program and script are absolute paths that no other user can change, and (on
-macOS and Linux) only when `installs.json` and the data folder are yours and not writable by others; otherwise the older copy
-refuses the newer database as before.
+It runs a recorded copy only when it is a Node runtime (by name, at an absolute path) with one absolute `.js` script, or
+Monomem's own executable alone, never a shell or another program. On macOS and Linux the script (or executable), `installs.json`
+and the data folder must also be yours and not writable by others. The Node runtime itself is not held to that: a preinstalled
+Node is often owned by the system, and it is the same Node you already run everything with. Otherwise the older copy refuses
+the newer database as before, and its error line says which file was not safe to start.
 For reproducible installs that must never switch copies, run `monomem setup --pin` (undo with `--no-pin`).

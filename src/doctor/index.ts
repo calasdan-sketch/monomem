@@ -105,11 +105,13 @@ export async function doctor(cliPath: string, header = "monomem doctor"): Promis
   // A data folder with no database yet (a key or a setting made by another command): every check passes on nothing, so
   // say what is missing and the next step instead of "All good".
   const { DB_PATH } = await import("../config.js");
-  const fresh = !existsSync(DB_PATH) && failures === 0 && warnings === 0;
+  // Warnings (e.g. a Windows folder also open to Administrators) do not change that: it is still not set up; they are named after.
+  const fresh = !existsSync(DB_PATH) && failures === 0;
   console.log(
     "\n" +
       (fresh
-        ? "Verdict: Not set up yet: there is no database, so nothing is saved yet.\nNext step: monomem setup   (connects your AI apps; shows each change and asks first)"
+        ? "Verdict: Not set up yet: there is no database, so nothing is saved yet.\nNext step: monomem setup   (connects your AI apps; shows each change and asks first)" +
+          (warnings > 0 ? `\nAlso worth a look: ${warnings} [warn] line(s) above.` : "")
         : failures > 0
         ? `Verdict: PROBLEM - ${failures} thing(s) must be fixed${warnings ? `, ${warnings} more worth a look` : ""}. Read the [fail] and [warn] lines above.`
         : warnings > 0

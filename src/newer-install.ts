@@ -8,7 +8,7 @@
 // older copy then refuses the newer database as before.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 export const INSTALLS_FILE = "installs.json";
 /** Commands an app starts on its own (its MCP entry and its hooks): the only ones that hand off. */
@@ -98,22 +98,27 @@ export function setPinned(dataDir: string, version: string | null): void {
  * Windows has no POSIX owner or mode bits here: only the absolute-path and regular-file checks apply.
  */
 export function ownedByMe(p: string, file = true): boolean {
-  if (!isAbsolute(p)) return false;
+  return whyUnsafe(p, file) === null;
+}
+
+/** Why `p` may not be used for a hand-off (one plain phrase), or null when it may. */
+export function whyUnsafe(p: string, file = true): string | null {
+  if (!isAbsolute(p)) return `${p} is not an absolute path`;
   try {
     const real = realpathSync(p);
-    if (file ? !statSync(real).isFile() : !statSync(real).isDirectory()) return false;
+    if (file ? !statSync(real).isFile() : !statSync(real).isDirectory()) return `${p} is not a ${file ? "file" : "folder"}`;
     const uid = process.getuid?.();
-    if (uid === undefined) return true;
+    if (uid === undefined) return null;
     const gid = process.getgid?.();
     for (const q of file ? [real, dirname(real)] : [real]) {
       const st = statSync(q);
-      if (st.uid !== uid && st.uid !== 0) return false;
-      if (st.mode & 0o002) return false;
-      if (st.mode & 0o020 && st.gid !== gid && st.gid !== 0) return false;
+      if (st.uid !== uid && st.uid !== 0) return `${q} belongs to another user`;
+      if (st.mode & 0o002) return `${q} can be changed by any user`;
+      if (st.mode & 0o020 && st.gid !== gid && st.gid !== 0) return `${q} can be changed by group ${st.gid}`;
     }
-    return true;
+    return null;
   } catch {
-    return false;
+    return `${p} could not be read`;
   }
 }
 
@@ -121,7 +126,22 @@ export function ownedByMe(p: string, file = true): boolean {
 export function launchableEntry(i: Install, safe: (p: string) => boolean = ownedByMe): boolean {
   if (i.args.length > 1) return false;
   if (i.args.length === 1 && !/\.[cm]?js$/i.test(i.args[0])) return false;
-  return [i.command, ...i.args].every((p) => isAbsolute(p) && safe(p));
+  // The program is a Node runtime (with the script) or Monomem's own executable (alone), by name: never a shell.
+  if (!isAbsolute(i.command) || !(i.args.length === 1 ? NODE_NAME : MONOMEM_EXE_NAME).test(basename(i.command))) return false;
+  // Monomem's own files must be this user's alone. The Node runtime is the one this user already runs everything with:
+  // a preinstalled Node (CI images, system packages) is often owned or writable by others, and refusing it would refuse
+  // every upgrade there while protecting nothing node does not already expose. It must still be a real file.
+  const runtimeOk = (p: string): boolean => (safe === ownedByMe ? isRegularFile(p) : safe(p));
+  return i.args.length === 1 ? runtimeOk(i.command) && isAbsolute(i.args[0]) && safe(i.args[0]) : safe(i.command);
+}
+const NODE_NAME = /^(node|nodejs)(\.exe)?$/i;
+const MONOMEM_EXE_NAME = /^monomem[\w.-]*?(\.exe)?$/i;
+function isRegularFile(p: string): boolean {
+  try {
+    return statSync(realpathSync(p)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** The copy to hand a call to: the newest recorded one, newer than this, that reads the on-disk schema and is still there. */
@@ -159,7 +179,9 @@ export async function handOffIfNewer(o: { dataDir: string; dbPath: string; versi
   if (onDisk === null || onDisk <= SCHEMA_VERSION) return null;
   const target = handOffTarget(f, onDisk, { version: o.version, schema: SCHEMA_VERSION });
   if (!target) {
-    console.error(noNewerCopyLine(o.version, onDisk, SCHEMA_VERSION, f.pinned));
+    // A newer copy may be recorded but refused as unsafe: say why, so the person can fix the folder instead of guessing.
+    const skipped = f.pinned ? [] : f.installs.filter((i) => compareVersions(i.version, o.version) > 0 && i.schema >= onDisk).flatMap((i) => [i.command, ...i.args].map((q) => whyUnsafe(q)).filter((w): w is string => w !== null));
+    console.error(noNewerCopyLine(o.version, onDisk, SCHEMA_VERSION, f.pinned) + (skipped.length ? ` (A newer copy is recorded but was not started: ${skipped[0]}.)` : ""));
     return null; // this copy goes on and refuses the file as before (the session-start hook tells the agent too)
   }
   console.error(handOffLine(o.version, target.version));

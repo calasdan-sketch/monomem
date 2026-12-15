@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { PROJECT_ROOT, PACKAGE_VERSION } from "../src/config.js";
 import { SCHEMA_VERSION } from "../src/store.js";
-import { compareVersions, handOffTarget, ownedByMe, readInstalls, recordInstall, setPinned, INSTALLS_FILE, type Install } from "../src/newer-install.js";
+import { compareVersions, handOffTarget, ownedByMe, whyUnsafe, readInstalls, recordInstall, setPinned, INSTALLS_FILE, type Install } from "../src/newer-install.js";
 import { TRY_LINE } from "../src/setup/progress.js";
 
 const CLI = join(PROJECT_ROOT, "dist", "src", "cli.js");
@@ -28,7 +28,7 @@ function sandbox(): { dir: string; data: string; env: NodeJS.ProcessEnv; run: (a
 
 describe("upgrades just work: the install list and the hand-off", () => {
   const me = { version: "1.10.0", schema: 23 };
-  const inst = (version: string, schema: number, command = "/n", args = ["/c.js"]): Install => ({ version, schema, command, args, at: "2026-12-15T00:00:00Z" });
+  const inst = (version: string, schema: number, command = "/usr/bin/node", args = ["/c.js"]): Install => ({ version, schema, command, args, at: "2026-12-15T00:00:00Z" });
 
   test("compareVersions orders x.y.z numerically", () => {
     assert.equal(compareVersions("1.10.0", "1.9.9"), 1);
@@ -72,18 +72,25 @@ describe("upgrades just work: the install list and the hand-off", () => {
     assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/n", ["c.js"])] }, 24, me, yes), null, "a relative script is never run");
     assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/bin/sh", ["-c", "touch /tmp/x"])] }, 24, me, yes), null, "only program + one script");
     assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/bin/sh", ["/x.sh"])] }, 24, me, yes), null, "the one argument is a .js file");
+    assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/bin/sh", ["/x.js"])] }, 24, me, yes), null, "the program is a Node runtime by name, never a shell");
+    assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/opt/monomem/monomem.exe", [])] }, 24, me, yes)?.version, "1.12.0", "Monomem's own executable alone");
+    assert.equal(handOffTarget({ installs: [inst("1.12.0", 25, "/usr/bin/python3", [])] }, 24, me, yes), null, "any other program alone is never run");
     const dir = mkdtempSync(join(tmpdir(), "ux-owned-"));
     try {
       const f = join(dir, "cli.js");
       writeFileSync(f, "");
       assert.equal(ownedByMe(f), true);
       assert.equal(ownedByMe("cli.js"), false, "relative");
-      chmodSync(f, 0o666);
-      assert.equal(ownedByMe(f), false, "anyone can rewrite it");
-      chmodSync(f, 0o644);
-      chmodSync(dir, 0o777);
-      assert.equal(ownedByMe(f), false, "anyone can replace it");
-      chmodSync(dir, 0o700);
+      // Windows has no POSIX mode bits (chmod only toggles read-only), so the permission checks are POSIX-only there by design.
+      if (process.platform !== "win32") {
+        chmodSync(f, 0o666);
+        assert.equal(ownedByMe(f), false, "anyone can rewrite it");
+        assert.match(whyUnsafe(f) ?? "", /can be changed by any user/, "the refusal says why");
+        chmodSync(f, 0o644);
+        chmodSync(dir, 0o777);
+        assert.equal(ownedByMe(f), false, "anyone can replace it");
+        chmodSync(dir, 0o700);
+      }
       if (process.getuid?.() === 0) {
         chownSync(f, 4242, 4242);
         assert.equal(ownedByMe(f), false, "another user's file (root started with that user's HOME)");
