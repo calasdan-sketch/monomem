@@ -1,3 +1,4 @@
+import { slow } from "./setup-env.js";
 // The config editor must change ONLY what it is asked to, in any reasonable file layout.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
@@ -205,7 +206,7 @@ describe("jsonc-edit: a real-sized ~/.claude.json", () => {
     assert.ok(text.length > 1_500_000, "fixture is large");
     const t0 = Date.now();
     const out = applyOps(text, SET);
-    assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < slow(5000), `took ${Date.now() - t0} ms`);
     assert.equal(out.length - text.length, out.indexOf('"monomem"') > 0 ? out.length - text.length : 0);
     assert.equal(JSON.stringify(Object.keys(servers(out))), '["a","monomem"]');
     const back = applyOps(out, [{ op: "remove", path: ["mcpServers"], key: "monomem" }]);

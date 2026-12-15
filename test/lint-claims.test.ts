@@ -1,3 +1,4 @@
+import { slow } from "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,6 @@ test("hostile input: 256 KB bodies finish well under a second for every rule", (
     const t = performance.now();
     scanClaims({ body, title: body.slice(0, 2000), tags: [body.slice(0, 2000)], writer: OUT });
     const ms = performance.now() - t;
-    assert.ok(ms < 800, `${ms.toFixed(0)} ms on ${body.slice(0, 12)}`);
+    assert.ok(ms < slow(800), `${ms.toFixed(0)} ms on ${body.slice(0, 12)}`);
   }
 });

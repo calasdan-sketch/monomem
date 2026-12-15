@@ -411,9 +411,13 @@ describe("monomem watch stops on signals", () => {
         { env, stdio: ["ignore", "pipe", "pipe"] }
       );
       let out = "";
+      let err = "";
       child.stdout!.on("data", (d) => (out += d));
+      child.stderr!.on("data", (d) => (err += d));
       const exited = new Promise<number | null>((res) => child.once("exit", (c) => res(c)));
-      await sleep(1500);
+      // Wait for the watcher to say it is watching (a fixed 1.5 s missed the write on a slow cold start), then a moment more.
+      for (let i = 0; i < 300 && !/watching as/.test(err); i++) await sleep(50);
+      await sleep(300);
       const w = new Store(db);
       w.create({ title: "wake up", source: "other" });
       w.close();

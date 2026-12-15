@@ -74,7 +74,19 @@ export async function backupRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
           // Backpressure: if the socket buffer is full, wait for drain
           // rather than queueing the whole backup in the process.
           if (!res.write(chunk)) {
-            await new Promise<void>((resolve) => res.once("drain", resolve));
+            // Also stop waiting when the client goes away: a disconnect mid-export left this handler waiting for a "drain"
+            // that never comes, holding a page of notes in memory (security review 2026-12-15).
+            await new Promise<void>((resolve) => {
+              const done = (): void => { res.off("drain", done); res.off("close", done); resolve(); };
+              res.once("drain", done);
+              res.once("close", done);
+            });
+            if (res.destroyed || res.writableEnded) {
+              // Part of the store may already have left: the read is still logged, marked as cut off.
+              store.logAccess({ tool: "GET /export", namespaces: exportNs, results: exported });
+              audit({ op: "export", label: principal.label || "(unnamed)", kind: "export", detail: `rest notes=${exported} aborted: the client disconnected` });
+              return true;
+            }
           }
         }
         // A short page means we reached the end of the table.

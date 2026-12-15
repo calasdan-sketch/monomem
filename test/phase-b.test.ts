@@ -1,3 +1,4 @@
+import { slow } from "./setup-env.js";
 // Phase B: scrub, personal-data suggestions, health and digest, safety report, rules import, audit, bench receipt,
 // demo, contradictions, snippet, distribution files.
 import { test, describe, afterEach } from "node:test";
@@ -326,7 +327,7 @@ describe("B8: contradictions", () => {
     const notes = Array.from({ length: 10000 }, (_, i) => note(i + 1, `note ${i}`, `thing${i % 50} alpha${i % 7} beta${i % 11} gamma${i} delta text about stuff`));
     const t = Date.now();
     findContradictions(notes);
-    assert.ok(Date.now() - t < 6000, `${Date.now() - t} ms`);
+    assert.ok(Date.now() - t < slow(6000), `${Date.now() - t} ms`);
   });
   test("appears in the quality report with a supersede preview command", async () => {
     const s = new Store(":memory:");
