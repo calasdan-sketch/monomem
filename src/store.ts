@@ -1644,6 +1644,8 @@ export class Store {
   private static readonly BUSY_TIMEOUT_MS = 20_000;
   /** This connection's lock wait (opts.busyTimeoutMs or BUSY_TIMEOUT_MS): what bestEffortWrite puts back after its zero wait. */
   private readonly busyTimeoutMs: number;
+  /** Total lock-wait budget of one write, retries included (opts.busyBudgetMs; undefined = MONOMEM_BUSY_RETRY_MS, see write-lock.ts). */
+  private readonly busyBudgetMs: number | undefined;
   /** SQLite page-cache cap: a negative value is KiB, so -65536 = 64 MB. */
   static readonly CACHE_SIZE_KIB = -65536;
   /** See the constructor: refuse instead of migrating. */
@@ -1657,13 +1659,14 @@ export class Store {
    * is refused with a SchemaMismatchError instead (the hook then spools the event). `opts.busyTimeoutMs` shortens the lock
    * wait for callers that would rather give up fast than block an agent.
    */
-  constructor(dbPath: string, opts: { noMigrate?: boolean; busyTimeoutMs?: number; bodyIndex?: "lazy" | "off"; /** Test hook: the body index's note cap. */ bodyIndexMaxNotes?: number; /** This store's own audit log, whatever MONOMEM_AUDIT_LOG says (the benchmark's several servers in one process). */ auditLog?: string } = {}) {
+  constructor(dbPath: string, opts: { noMigrate?: boolean; busyTimeoutMs?: number; /** A server passes serverBusyBudgetMs(): one short wait, not a minute of retries on the event loop. */ busyBudgetMs?: number; bodyIndex?: "lazy" | "off"; /** Test hook: the body index's note cap. */ bodyIndexMaxNotes?: number; /** This store's own audit log, whatever MONOMEM_AUDIT_LOG says (the benchmark's several servers in one process). */ auditLog?: string } = {}) {
     this.dbPath = dbPath;
     this.auditLog = opts.auditLog;
     // C-06: hooks pass "off" (one prompt's life is too short to build it); MONOMEM_BODY_INDEX=off turns it off everywhere.
     this.bodyIndex = new BodyIndex(this, opts.bodyIndex !== "off" && (process.env.MONOMEM_BODY_INDEX ?? "").trim().toLowerCase() !== "off", opts.bodyIndexMaxNotes);
     this.noMigrate = opts.noMigrate === true;
     this.busyTimeoutMs = Math.floor(opts.busyTimeoutMs ?? Store.BUSY_TIMEOUT_MS);
+    this.busyBudgetMs = opts.busyBudgetMs === undefined ? undefined : Math.max(0, Math.floor(opts.busyBudgetMs));
     if (dbPath !== ":memory:") {
       try {
         // final4 EASE-B1: a NEW data folder gets the owner-only lock (icacls on Windows); an existing one is left alone.
@@ -1782,7 +1785,7 @@ export class Store {
       return;
     }
     if (found >= 1) this.preMigrationBackup(found);
-    beginImmediate(this.db);
+    beginImmediate(this.db, this.busyBudgetMs);
     try {
       const v = version();
       if (v < SCHEMA_VERSION) {
@@ -1953,7 +1956,7 @@ export class Store {
     if (this.getMeta("labels_clean_v1") === "1") return;
     const own = !this.db.isTransaction;
     try {
-      if (own) beginImmediate(this.db);
+      if (own) beginImmediate(this.db, this.busyBudgetMs);
       try {
         const plain: Array<[string, string]> = [
           ["notes", "written_by"],
@@ -4697,7 +4700,7 @@ export class Store {
    * upgraded the file from another process can't slip in between the check and the write; this process then refuses.
    */
   /** @internal */ beginWrite(): void {
-    beginImmediate(this.db);
+    beginImmediate(this.db, this.busyBudgetMs);
     snapshotForeign(this); // seal_dirty rows already there are not this transaction's (store/ledger.ts)
     const uv = Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     if (uv > SCHEMA_VERSION) {
@@ -4707,7 +4710,7 @@ export class Store {
   }
 
   /** One write through beginWrite (S-04: refused under a newer schema); inside a caller's transaction it just runs. */
-  private writeTx<T>(fn: () => T): T {
+  /** @internal */ writeTx<T>(fn: () => T): T {
     if (this.db.isTransaction) return fn();
     this.beginWrite();
     try {

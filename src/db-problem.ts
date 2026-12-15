@@ -1,5 +1,6 @@
 import { Store } from "./store.js";
 import { missingKeyFile } from "./errors.js";
+import { busyBudgetMs } from "./store/write-lock.js";
 // A database that will not open: say which file, what likely happened, and what to do, in plain words.
 export function describeDbFailure(path: string, err: unknown): { problem: string; fix: string } {
   const msg = err instanceof Error ? err.message : String(err);
@@ -34,8 +35,18 @@ export function describeDbFailure(path: string, err: unknown): { problem: string
  */
 export const SERVER_BUSY_TIMEOUT_MS = 2000;
 
+/**
+ * The server's TOTAL lock-wait budget per write. Without it a server write kept the 60 s default of MONOMEM_BUSY_RETRY_MS:
+ * the 2 s wait was extended while any other program committed, and retried once more after a stall (two 2 s waits, ~4.5 s
+ * on Windows), all on the event loop. One wait unless the operator set MONOMEM_BUSY_RETRY_MS.
+ */
+export function serverBusyBudgetMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.MONOMEM_BUSY_RETRY_MS;
+  return raw === undefined || raw.trim() === "" ? SERVER_BUSY_TIMEOUT_MS : busyBudgetMs(env);
+}
+
 /** Open the database for a server; if it cannot be opened, say why and what to do, and stop (instead of a stack trace). */
-export function openStoreOrExit(path: string, opts: { busyTimeoutMs?: number } = {}): Store {
+export function openStoreOrExit(path: string, opts: { busyTimeoutMs?: number; busyBudgetMs?: number } = {}): Store {
   try {
     return new Store(path, opts);
   } catch (e) {

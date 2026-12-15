@@ -28,30 +28,47 @@ concurrency:
 
 jobs:
   test:
-    name: build & test (Node ${{ matrix.node }} / ${{ matrix.os }})
+    name: build & test (Node ${{ matrix.node }} / ${{ matrix.os }}${{ matrix.shard && format(' / shard {0}', matrix.shard) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       # 22.16.0 is the supported floor (node:sqlite unflagged there), so it is
       # tested, not assumed. Without this the package claimed support for a
-      # Node line nothing ever ran on. Full: 3 systems x 4 Node lines. Pull request: the 4 cells below.
+      # Node line nothing ever ran on. Full: 3 systems x 4 Node lines. Pull request: the 5 cells below (Windows split in two).
+      # Windows cells are split into two shards (node --test --test-shard, Node >= 20.5): every test file still runs on
+      # every Windows/Node pair, in two parallel jobs of about half the length. `lint` marks the one cell that runs the
+      # OS- and Node-independent unused-locals pass.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","node":"22.16.0"},{"os":"ubuntu-latest","node":"24"},{"os":"windows-latest","node":"24"},{"os":"macos-latest","node":"24"}]' || '[{"os":"ubuntu-latest","node":"22.16.0"},{"os":"ubuntu-latest","node":"22"},{"os":"ubuntu-latest","node":"24"},{"os":"ubuntu-latest","node":"26"},{"os":"windows-latest","node":"22.16.0"},{"os":"windows-latest","node":"22"},{"os":"windows-latest","node":"24"},{"os":"windows-latest","node":"26"},{"os":"macos-latest","node":"22.16.0"},{"os":"macos-latest","node":"22"},{"os":"macos-latest","node":"24"},{"os":"macos-latest","node":"26"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","node":"22.16.0"},{"os":"ubuntu-latest","node":"24","lint":true},{"os":"windows-latest","node":"24","shard":"1/2"},{"os":"windows-latest","node":"24","shard":"2/2"},{"os":"macos-latest","node":"24"}]' || '[{"os":"ubuntu-latest","node":"22.16.0"},{"os":"ubuntu-latest","node":"22"},{"os":"ubuntu-latest","node":"24","lint":true},{"os":"ubuntu-latest","node":"26"},{"os":"windows-latest","node":"22.16.0","shard":"1/2"},{"os":"windows-latest","node":"22.16.0","shard":"2/2"},{"os":"windows-latest","node":"22","shard":"1/2"},{"os":"windows-latest","node":"22","shard":"2/2"},{"os":"windows-latest","node":"24","shard":"1/2"},{"os":"windows-latest","node":"24","shard":"2/2"},{"os":"windows-latest","node":"26","shard":"1/2"},{"os":"windows-latest","node":"26","shard":"2/2"},{"os":"macos-latest","node":"22.16.0"},{"os":"macos-latest","node":"22"},{"os":"macos-latest","node":"24"},{"os":"macos-latest","node":"26"}]') }}
     env:
       # Tests only (test/setup-env.ts slow()): wall-clock bounds get 3x room on the Windows and macOS runners, which are
       # the loaded ones (every timing flake so far). Linux keeps the bounds as written.
       MONOMEM_TEST_TIME_SCALE: ${{ matrix.os == 'ubuntu-latest' && '1' || '3' }}
     steps:
+      # Defender's real-time scan of every file npm ci, tsc and the tests' temp stores write is a large share of the
+      # Windows job time. The hosted runner is thrown away after the job; nothing it scans here is shipped from it.
+      - name: Windows - skip Defender real-time scanning (throwaway runner)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
       - run: npm ci
       - run: npm run build
       - name: no unused locals or imports (src and test)
+        if: matrix.lint
         run: npx tsc -p tsconfig.json --noEmit --noUnusedLocals
-      - run: npm test
+      # `npm test` would run `npm run build` (a second full tsc + bundle) again; the build above is the one under test.
+      - name: test${{ matrix.shard && format(' (shard {0})', matrix.shard) || '' }}
+        shell: bash
+        # Same command as package.json "test" minus its build. Options must come BEFORE the file pattern: node --test
+        # silently ignores --test-shard placed after it (checked on Node 22), which would run every file in both shards.
+        run: node --test ${{ matrix.shard && format('--test-shard={0}', matrix.shard) || '' }} --import ./dist/test/setup-env.js "dist/test/*.test.js"
       - name: provenance benchmark (exit 1 on a failed scenario)
+        if: matrix.shard != '2/2'
         run: node dist/src/cli.js bench
 
   audit:
@@ -62,6 +79,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+          cache: npm
       - run: npm ci
       - run: npm audit --audit-level=high
 
@@ -77,6 +95,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+          cache: npm
       - run: npm ci
       - name: npm test + bench + write-cost speed gate with networking disabled
         # node_modules is installed above (the network is needed for that only; the deps are plain JavaScript). Runs as

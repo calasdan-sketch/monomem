@@ -89,8 +89,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "esbuild": "^0.25.12",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.2"
   },
   "overrides": {
