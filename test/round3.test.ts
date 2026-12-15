@@ -377,7 +377,7 @@ describe("R3-9: doctor", () => {
       const r = cli(home, "doctor");
       const out = String(r.stdout);
       assert.equal(r.status, 0, out + String(r.stderr));
-      assert.match(out, /Verdict: All good/);
+      assert.match(out, /Verdict: Not set up yet: there is no database, so nothing is saved yet\.\nNext step: monomem setup/, "no database yet: the next step, not 'All good'");
       assert.ok(!/Made the main app key|Generated new bearer token/.test(String(r.stderr)), "no stray key-creation line");
       assert.ok(!/recall failed/.test(String(r.stderr)));
       assert.ok(!/\[warn\]/.test(out), out);

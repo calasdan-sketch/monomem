@@ -245,3 +245,14 @@ automatically.
    (they are EXPERIMENTAL), and back up the signing key (`trust export-key --out <file>`,
    `backup --include-attest-key`).
 5. Update runners older than 1.3.4.
+
+## Upgrades without re-running setup
+
+From this version on, every Monomem copy records how to start itself in `<data folder>/installs.json`. When an app still starts an
+older copy (the version written into its settings) and that copy cannot read the newer database, it hands the call to the newest
+recorded copy that can, with one line on stderr saying so. If none is left, it prints one `Error: ... Fix: ...` line. Copies
+released before this version cannot hand off, so after upgrading from one of them, run `monomem setup` once.
+It runs a recorded copy only when the program and script are absolute paths that no other user can change, and (on
+macOS and Linux) only when `installs.json` and the data folder are yours and not writable by others; otherwise the older copy
+refuses the newer database as before.
+For reproducible installs that must never switch copies, run `monomem setup --pin` (undo with `--no-pin`).

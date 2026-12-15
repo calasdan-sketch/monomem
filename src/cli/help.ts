@@ -1,56 +1,74 @@
 // The CLI help text: the short list (`monomem`), the full list (`monomem help --all`) and one command's lines.
 import { OLD_COMMANDS } from "./verbs.js";
 
+/** The default help: a handful of task-first commands, one plain line each. `monomem help all` has everything. */
+export const START_HERE = [
+  "Monomem: one memory that all your AI coding apps share (Claude Code, Cursor, Codex, Gemini CLI, Claude Desktop ...).",
+  "",
+  "Start here",
+  "  monomem setup            Connect your AI apps (shows each change and asks first)",
+  "  monomem check            Is it working? Says in plain words what to do next",
+  "  monomem add \"text\"       Save a note yourself (in a chat, say: Save to Monomem: ...)",
+  "  monomem search \"words\"   Find notes (a whole sentence works too)",
+  "  monomem open             See and change your notes in the browser",
+  "  monomem doctor           Something wrong? Checks the install and names the fix",
+  "  monomem update           Get the newest version",
+  "",
+  "More commands, grouped by purpose:  monomem help all",
+  "One command in detail:              monomem help <command>",
+  "Docs: https://github.com/calasdan-sketch/monomem",
+  "",
+];
+
+/** `monomem help all` starts with every command grouped by purpose, one line each; the full option reference follows. */
+const GROUPED = [
+  "Every command, grouped by purpose",
+  "",
+  "Get started",
+  "  setup [--dry-run]       Connect Monomem to the AI apps on this computer (shows the changes, asks first)",
+  "  connect <app>           Connect one app (add --restricted to keep it away from private notes)",
+  "  open                    Open my notes in the browser",
+  "  stop                    Stop the background server that open started",
+  "  check [--verbose]       Is everything working? A grade A-F and only what needs a look (--setup: the install)",
+  "  demo                    A short tour on a throwaway store (never touches your notes)",
+  "  update [--check]        Get the newest version",
+  "",
+  "Notes",
+  "  add \"text\" [--title T]  Save a note (\"-\" reads the text from a pipe)",
+  "  search \"words\"          Find notes (a whole sentence works too)",
+  "  show <id> | ls          Read one note, or list them",
+  "  edit <id>               Change a note",
+  "  archive <id>            Hide a note (restore <id> brings it back); delete <id> removes it for good",
+  "  replace --old <ids>     Replace out-of-date notes with a newer one (shows what changes, asks first)",
+  "  history <id>            A note's earlier versions",
+  "  pin <id> | unpin <id>   Pin a note so agents can read it but not change it",
+  "",
+  "Review",
+  "  review [held|duplicates|conflicts|code|facts]   What needs a person: held writes, duplicates, disagreements",
+  "  confirm <id>            Confirm a note from outside after checking it",
+  "  activity [--follow]     What changed, and who did it (--reads: who read memory)",
+  "  why <id>                The story of one note",
+  "  blame \"<claim>\"        Who wrote what matches it, when, and whether a person confirmed it",
+  "  ask \"<question>\"       A timeline of the notes that match (a search, not a generated answer)",
+  "  who | tail | leaves   Which chats wrote lately | the live feed of changes | prove what leaves your machine",
+  "  say \"text\" | send <chat|app> \"text\"   One line for every chat (a day) | one message for one chat or app",
+  "",
+  "Data and settings",
+  "  backup | backup restore <folder>   Copy the database, or put a copy back",
+  "  export | import         Move notes in and out (import --claude brings in what Claude Code remembers)",
+  "  sync                    Use Monomem on your other computers",
+  "  keys                    App keys: make, list or remove them",
+  "  trust                   Distrust a writer; decide which signing keys to believe",
+  "  settings                Settings kept in the store",
+  "  tidy <job>              Maintenance: merge duplicates, rebuild links, scrub deleted text",
+  "  service install         Keep Monomem running in the background",
+  "  uninstall               Take Monomem out of every app setup connected",
+  "",
+];
+
 function shortUsage(first = ""): void {
   if (first) console.log(first);
-  console.log(
-    [
-      "monomem <command>      ('monomem help --all' lists every command and option)",
-      "",
-      "Get started",
-      "  setup [--dry-run]       Connect Monomem to the AI apps on this computer (shows the changes, asks first)",
-      "  connect <app>           Connect one app (add --restricted to keep it away from private notes)",
-      "  open                    Open my notes in the browser",
-      "  stop                    Stop the background server that open started",
-      "  check [--verbose]       Is everything working? A grade A-F and only what needs a look (--setup: the install)",
-      "  demo                    A short tour on a throwaway store (never touches your notes)",
-      "  update [--check]        Get the newest version",
-      "",
-      "Notes",
-      "  add \"text\" [--title T]  Save a note (\"-\" reads the text from a pipe)",
-      "  search \"words\"          Find notes (a whole sentence works too)",
-      "  show <id> | ls          Read one note, or list them",
-      "  edit <id>               Change a note",
-      "  archive <id>            Hide a note (restore <id> brings it back); delete <id> removes it for good",
-      "  replace --old <ids>     Replace out-of-date notes with a newer one (shows what changes, asks first)",
-      "  history <id>            A note's earlier versions",
-      "  pin <id> | unpin <id>   Pin a note so agents can read it but not change it",
-      "",
-      "Review",
-      "  review [held|duplicates|conflicts|code|facts]   What needs a person: held writes, duplicates, disagreements",
-      "  confirm <id>            Confirm a note from outside after checking it",
-      "  activity [--follow]     What changed, and who did it (--reads: who read memory)",
-      "  why <id>                The story of one note",
-      "  blame \"<claim>\"        Who wrote what matches it, when, and whether a person confirmed it",
-      "  ask \"<question>\"       A timeline of the notes that match (a search, not a generated answer)",
-      "  who | tail | leaves   Which chats wrote lately | the live feed of changes | prove what leaves your machine",
-      "  say \"text\" | send <chat|app> \"text\"   One line for every chat (a day) | one message for one chat or app",
-      "",
-      "Data and settings",
-      "  backup | backup restore <folder>   Copy the database, or put a copy back",
-      "  export | import         Move notes in and out (import --claude brings in what Claude Code remembers)",
-      "  sync                    Use Monomem on your other computers",
-      "  keys                    App keys: make, list or remove them",
-      "  trust                   Distrust a writer; decide which signing keys to believe",
-      "  settings                Settings kept in the store",
-      "  tidy <job>              Maintenance: merge duplicates, rebuild links, scrub deleted text",
-      "  service install         Keep Monomem running in the background",
-      "  uninstall               Take Monomem out of every app setup connected",
-      "",
-      "Docs: https://github.com/calasdan-sketch/monomem",
-      "",
-    ].join("\n")
-  );
+  console.log(START_HERE.join("\n"));
 }
 
 /** `first`: the first-run lines (cli/chats.ts firstRunLines), only for the short list. */
@@ -58,6 +76,9 @@ export function usage(all = false, first = ""): void {
   if (!all) return shortUsage(first);
   console.log(
     [
+      ...GROUPED,
+      "Every command and option",
+      "",
       "monomem <command>",
       "",
       "  check [--verbose] [--json] [--quick] [--card [file.svg]]",
@@ -126,7 +147,9 @@ export function usage(all = false, first = ""): void {
       "  uninstall [--dry-run] [--yes] [--purge] [--no-backup]",
       "            Take Monomem out of every app setup connected (same as setup --undo, for every setup run).",
       "            --purge also deletes the data folder, after a final backup it names (unless --no-backup).",
-      "  setup [--dry-run] [--yes] [--only <app>,...] [--project] [--hook|--no-hook] [--capture|--no-capture] [--path|--no-path] [--db <file>] [--no-embeddings] [--action-guard] [--verify|--verify-only] [--undo]",
+      "  setup [--dry-run] [--yes] [--only <app>,...] [--project] [--hook|--no-hook] [--capture|--no-capture] [--path|--no-path] [--db <file>] [--no-embeddings] [--action-guard] [--verify|--verify-only] [--pin|--no-pin] [--undo]",
+      "            --pin: keep every app on exactly this version, even after an upgrade (reproducible installs). Without it, an app",
+      "            that still starts an older copy after an upgrade hands its calls to the newer copy (one line on stderr says so).",
       "            --verify: after setup, start each app's own configured command, save/search/archive a probe note in a throwaway store, PASS or FAIL per app.",
       "            Connect monomem to Claude Code / Claude Desktop / Cursor for you. Shows the plan and the exact lines it will",
       "            change, saves a backup of each file first, writes only after you type y. An old \"claude-bridge\" entry is offered",
@@ -471,7 +494,7 @@ export function usage(all = false, first = ""): void {
 /** `shown` is the command as the person typed it (a 1.6 word), `cmd` the command it runs as. */
 export function printCommandHelp(cmd: string, shown = cmd): void {
   const h = helpFor(cmd);
-  console.log(h ? `monomem ${shown}\n\n${h}\n\nAll commands: monomem help --all` : `monomem ${shown}: no extra options. All commands: monomem help --all`);
+  console.log(h ? `monomem ${shown}\n\n${h}\n\nAll commands: monomem help all` : `monomem ${shown}: no extra options. All commands: monomem help all`);
 }
 
 /** The help lines for one command, taken from the full help (so there is one text to keep right). */
@@ -488,7 +511,9 @@ export function helpFor(given: string): string | null {
   }
   const out: string[] = [];
   let on = false;
-  for (const line of buf.split("\n")) {
+  // Only the option reference: the grouped one-line list above it would repeat each command's first line.
+  const ref = buf.indexOf("Every command and option");
+  for (const line of buf.slice(ref < 0 ? 0 : ref).split("\n")) {
     const head = /^ {2}(\S+)/.exec(line);
     // Every command word on a head line counts ("  show <id> | ls [--ns x] | edit <id> | forget <id>" is ls's line too).
     const words = head ? [...line.matchAll(/(?:^ {2}|\| )([a-z-]+)/g)].map((m) => m[1]) : [];

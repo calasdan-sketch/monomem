@@ -43,10 +43,11 @@ export interface BeginHooks {
 
 /**
  * BEGIN IMMEDIATE on `db`, waiting as long as its busy_timeout while no other writer commits (see above). A zero-wait caller
- * (bestEffortWrite) and short waits (hooks, 150-250 ms: they must not stall an agent) fail at once; a longer wait that still
- * ends busy while others are still committing is retried, with random growing pauses, until `budgetMs` is used up IN TOTAL
- * (attempts included, monotonic clock), so a crowd of writers stops colliding in step and the "database is busy, nothing saved"
- * refusal almost never reaches the agent. `budgetMs` is a test hook; the default is MONOMEM_BUSY_RETRY_MS.
+ * (bestEffortWrite) and short waits (hooks, 150-250 ms: they must not stall an agent) fail at once. While others keep committing
+ * one attempt keeps waiting, until `budgetMs` is used up IN TOTAL (monotonic clock), so the "database is busy, nothing saved"
+ * refusal almost never reaches the agent; a whole wait with no commit is refused at once (stuck: ONE busy_timeout, never two).
+ * Only an attempt that gave up just as someone committed is retried, after a short random pause. `budgetMs` is a test hook;
+ * the default is MONOMEM_BUSY_RETRY_MS.
  */
 const budgets = new WeakMap<DatabaseSync, number>();
 /** A server's total lock-wait budget for every write on `db` (see serverBusyBudgetMs in db-problem.ts); unset = MONOMEM_BUSY_RETRY_MS. */
@@ -59,15 +60,16 @@ export function beginImmediate(db: DatabaseSync, budgetMs: number = budgets.get(
   const waitMs = pragmaNum(db, "busy_timeout");
   const start = now();
   const deadline = start + Math.max(waitMs, budgetMs);
-  let seen = waitMs >= RETRY_MIN_WAIT_MS ? pragmaNum(db, "data_version") : 0;
+  const last = { version: 0 };
   for (let pause = RETRY_PAUSE_MIN_MS; ; pause = Math.min(pause * 2, RETRY_PAUSE_MAX_MS)) {
     try {
-      return beginImmediateOnce(db, Math.max(0, deadline - now()), now);
+      return beginImmediateOnce(db, Math.max(0, deadline - now()), now, last);
     } catch (e) {
       if (!isBusy(e) || waitMs < RETRY_MIN_WAIT_MS || now() + pause >= deadline) throw e;
-      const v = pragmaNum(db, "data_version");
-      if (v === seen) throw e; // nobody committed during a whole wait: the lock is stuck, not crowded. Refuse as before.
-      seen = v;
+      // An attempt gives up only after a whole wait with no commit by anyone, so a commit earlier in it says nothing: compared
+      // with the version at the START, a stall after some progress was retried for a second full wait (a stuck lock refused
+      // after 2x the busy timeout: 40 s for the CLI). Only a commit since the attempt's LAST look means the lock moved again.
+      if (pragmaNum(db, "data_version") === last.version) throw e;
       hooks.onRetry?.();
       sleepMs(Math.round(pause * (0.5 + Math.random())));
     }
@@ -75,8 +77,8 @@ export function beginImmediate(db: DatabaseSync, budgetMs: number = budgets.get(
 }
 const RETRY_MIN_WAIT_MS = 1000;
 
-/** One attempt: gives up after `waitMs` with no commit by anyone, or when `capMs` (what is left of the total budget) is used. */
-function beginImmediateOnce(db: DatabaseSync, capMs: number, clock: () => number): void {
+/** One attempt: gives up after `waitMs` with no commit by anyone, or when `capMs` (what is left of the total budget) is used. `last` gets the data_version it saw last. */
+function beginImmediateOnce(db: DatabaseSync, capMs: number, clock: () => number, last: { version: number } = { version: 0 }): void {
   const waitMs = pragmaNum(db, "busy_timeout");
   if (waitMs <= POLL_MS) {
     db.exec("BEGIN IMMEDIATE"); // a zero-wait caller (bestEffortWrite) keeps failing fast
@@ -96,6 +98,7 @@ function beginImmediateOnce(db: DatabaseSync, capMs: number, clock: () => number
         const now = clock();
         const v = pragmaNum(db, "data_version");
         if (v !== version) [version, lastProgress] = [v, now];
+        last.version = version;
         if (now - lastProgress >= waitMs || now - start >= capMs) throw e;
       }
     }

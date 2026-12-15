@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireOperator } from "../operator-gate.js";
 import { didYouMean } from "../suggest.js";
-import { parseFlags, str, terminalIO } from "./shared.js";
+import { errorLine, parseFlags, str, terminalIO } from "./shared.js";
 import { selfCommand, selfFacts } from "../self.js";
 import { EXTRA_CLIENT_IDS } from "../setup/targets.js";
 
@@ -221,9 +221,13 @@ export async function setupCmd(cliPath: string): Promise<void> {
   const { runSetup, realEnv, DEFAULT_OPTIONS } = await import("../setup.js");
   const { flags } = parseFlags(process.argv.slice(3), {
     values: ["only", "db", "command"],
-    bools: ["dry-run", "yes", "undo", "hook", "no-hook", "capture", "no-capture", "project", "no-test-note", "no-doctor", "verbose", "force-empty", "terse", "no-embeddings", "path", "no-path", "action-guard", "verify", "verify-only"],
+    bools: ["dry-run", "yes", "undo", "hook", "no-hook", "capture", "no-capture", "project", "no-test-note", "no-doctor", "verbose", "force-empty", "terse", "no-embeddings", "path", "no-path", "action-guard", "verify", "verify-only", "pin", "no-pin"],
   });
   const command = str(flags.command) ?? "auto";
+  if (flags.pin === true && flags["no-pin"] === true) {
+    console.error(errorLine("Choose one of --pin and --no-pin.", "--pin keeps every app on this exact version; --no-pin lets an app follow an upgrade."));
+    process.exit(2);
+  }
   if (!["auto", "node", "npx"].includes(command)) {
     console.error("--command must be auto, node or npx");
     process.exit(1);
@@ -291,7 +295,25 @@ export async function setupCmd(cliPath: string): Promise<void> {
       }
     }
   }
+  // --pin: an exact, reproducible install (no app's call is handed to a newer copy after an upgrade: newer-install.ts).
+  if ((flags.pin === true || flags["no-pin"] === true) && !process.exitCode && !flags["dry-run"] && !flags.undo) {
+    const { DATA_DIR } = await import("../config.js");
+    try {
+      (await import("../newer-install.js")).setPinned(DATA_DIR, flags.pin === true ? PACKAGE_VERSION : null);
+      console.log(
+        flags.pin === true
+          ? `Pinned: every app stays on monomem ${PACKAGE_VERSION}, even after an upgrade (a newer database is then refused, not handed to the newer copy). Undo: monomem setup --no-pin`
+          : "Not pinned: after an upgrade, an app that still starts an older copy hands its calls to the newer one until you run setup again."
+      );
+    } catch (err) {
+      console.error(errorLine(`Could not save the pin setting in ${DATA_DIR}: ${(err as Error).message}.`, "check that the folder can be written, then run the same command again."));
+      process.exitCode = 1;
+    }
+  }
   if (flags.verify === true && !process.exitCode && !flags["dry-run"] && !flags.undo) process.exitCode = await (await import("../setup/verify.js")).runVerify(e, terminalIO(), str(flags.only)?.split(",").map((x) => x.trim()).filter(Boolean));
+  // The very last lines: the exact sentence to say first (only after a run that connected something and went well).
+  const progress = await import("../setup/progress.js");
+  if (!process.exitCode && progress.setupFinished()) console.log("\n" + progress.TRY_LINE);
 }
 
 /** True when there is no store yet, or it holds no notes. */

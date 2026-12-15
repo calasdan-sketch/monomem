@@ -682,7 +682,7 @@ describe("no command", () => {
       env: { ...process.env, HOME: home, USERPROFILE: home, MONOMEM_HOME: join(home, "data"), NO_COLOR: "1" },
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /monomem <command>/);
+    assert.match(r.stdout, /^Start here$/m);
     assert.doesNotMatch(r.stdout + r.stderr, /Starting Monomem|Opened the dashboard/);
   });
 });

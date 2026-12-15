@@ -32,6 +32,7 @@ folder). `monomem check --setup` prints which one, and its size.
 | `server.log`, `server.log.1..5` | a server with no terminal (`monomem open`, `monomem service`, `start --log`): what it prints (paths, ports, errors; no note text, no key); rotated like `audit.log` | `uninstall --purge` |
 | `capture-spool.jsonl` (+ `.draining`) | a capture hook could not open the database; capped at 10 MB, drained by the next hook | `uninstall --purge` |
 | `capture.json`, `spaces.json` | by you | `uninstall --purge` |
+| `installs.json` | every command (not `help`, `demo`, `bench`, `snippet`) in an existing data folder, when this copy is not listed yet: how to start each of the 5 newest Monomem versions that ran here (program and script path), and the `setup --pin` setting. An older copy an app starts hands its call to the newest listed one when the database is newer than it reads; an entry is run only when it is an absolute path that no other user can change, and only when this file is yours and not writable by others (POSIX) | `uninstall --purge` |
 | `setup-history.json` | each `setup` that changed a file (what `--undo` / `uninstall` replay) | `uninstall --purge` |
 | `claude-import-held.json` | `import --claude` (files you chose to hold back) | `uninstall --purge` |
 | `claude-import-state.json` (beside the database) | `import --claude` and the optional Claude Code refresh (1.6.0): per imported file, the hash of its text and the ids of the notes it became, so the next run reads only changed files; no note text | `uninstall --purge` |

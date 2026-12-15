@@ -76,6 +76,13 @@ export interface HealthReport {
   exit_code: 0 | 1;
   /** A large store: one sentence about `check --quick` (shown before the grade). */
   hint?: string;
+  /**
+   * not-set-up: no database yet; empty: a database with no notes; ready: notes to check. A store with nothing in it is
+   * not shown a grade (an A for an empty store says nothing), only what to do next.
+   */
+  stage?: "not-set-up" | "empty" | "ready";
+  /** not-set-up and empty only: the one thing to do next. */
+  next_step?: string;
 }
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -264,6 +271,8 @@ function auditCheck(path: string | undefined, db: Db | undefined, notes: number,
 }
 
 export interface HealthOpts {
+  /** A running server asking about itself (memory_usage health): it is set up, so always grade, never "not set up yet". */
+  alwaysGrade?: boolean;
   dbPath?: string;
   dataDir?: string;
   bindHost?: string;
@@ -543,7 +552,26 @@ export async function runHealth(o: HealthOpts = {}): Promise<HealthReport> {
   for (let i = 0; i < checks.length; i++) if (checks[i].status === "warn" || checks[i].status === "fail") checks[i] = { ...checks[i], ask: askFor(checks[i]) };
   const grade = gradeOf(checks);
   const hint = !o.quick && !o.readOnly && notes >= LARGE_STORE_NOTES ? `With ${notes.toLocaleString("en-US")} notes this check takes a few seconds, mostly the attack replay and the note scan. For a faster one that skips both: monomem check --quick` : undefined;
-  return { grade, rule: GRADE_RULE, checks, not_covered: NOT_COVERED, date: (o.now ?? new Date()).toISOString().slice(0, 10), exit_code: grade <= "C" ? 0 : 1, ...(hint ? { hint } : {}) };
+  const stage = o.alwaysGrade ? "ready" : !existsSync(dbPath) ? "not-set-up" : dbOk && notes === 0 ? "empty" : "ready";
+  return {
+    grade, rule: GRADE_RULE, checks, not_covered: NOT_COVERED, date: (o.now ?? new Date()).toISOString().slice(0, 10), exit_code: grade <= "C" ? 0 : 1, ...(hint ? { hint } : {}),
+    stage, ...(stage === "ready" ? {} : { next_step: NEXT_STEP[stage] }),
+  };
+}
+
+/** What a store with nothing to grade should do next (check and check --json say it instead of a grade). */
+export const NEXT_STEP = {
+  "not-set-up": "monomem setup   (connects your AI apps; shows each change and asks first)",
+  empty: 'in a connected app say  Save to Monomem: <something worth remembering>   (or here: monomem add "text"; no app connected yet: monomem setup)',
+} as const;
+
+/** Not set up or nothing saved yet, and nothing wrong: two plain lines instead of a grade; else null. */
+export function freshLines(r: HealthReport): string[] | null {
+  if (!r.stage || r.stage === "ready" || r.checks.some((c) => c.status === "warn" || c.status === "fail")) return null;
+  return [
+    r.stage === "not-set-up" ? "Not set up yet: there is no Monomem database here, so there is nothing to check." : "Nothing is saved yet, so there is nothing to grade; everything that can be checked works.",
+    `Next step: ${NEXT_STEP[r.stage]}`,
+  ];
 }
 
 const TAG: Record<Status, string> = { ok: "[ok]  ", warn: "[warn]", fail: "[fail]", info: "[info]" };
@@ -559,18 +587,18 @@ export function gradeReason(r: HealthReport): string {
 
 /** Quiet by default: only the warn and fail lines, the grade and what is not covered; verbose adds every line and the rule. */
 export function renderHealth(r: HealthReport, verbose = true): string {
+  const fresh = freshLines(r);
+  if (fresh && !verbose) return ["monomem check\n", ...fresh.map((l) => `  ${l}`)].join("\n");
   const rows = verbose ? r.checks : r.checks.filter((c) => c.status === "warn" || c.status === "fail");
-  const quiet = verbose ? [] : [`  ${r.checks.length - rows.length} check(s) fine or for information only (--verbose lists them, with the grade rule).`];
+  const quiet = verbose ? [] : [`  ${r.checks.length - rows.length} check(s) fine or for information only (--verbose lists them, with the grade rule and what the check does not cover).`];
   return [
     "monomem check\n",
     ...rows.flatMap((c) => [`  ${TAG[c.status]} ${c.label}: ${c.text}`, ...(c.ask ? [`         Ask your agent: "${c.ask}"`] : [])]),
     ...quiet,
     ...(r.hint ? ["", r.hint] : []),
     "",
-    `Grade ${r.grade}`,
-    gradeReason(r),
-    ...(verbose ? [`Rule: ${r.rule}`] : []),
-    r.not_covered,
+    ...(fresh ?? [`Grade ${r.grade}`, gradeReason(r)]),
+    ...(verbose ? [`Rule: ${r.rule}`, r.not_covered] : []),
   ].join("\n");
 }
 
@@ -600,6 +628,7 @@ export const HEALTH_USAGE = `monomem check [--verbose] [--json] [--quick] [--car
 
   --quick skips the attack replay and the full note scan (the slow parts on a large store); every other line still runs, and the grade is worked out from those.
 
+  Not set up yet, or nothing saved yet (and nothing wrong): no grade, only the next step (--json: "stage" and "next_step").
   Without --verbose: only the lines that need a look, then the grade. --verbose: one line per check (setup, hook, each weakening security setting, drill, audit chain, held writes, distrusted writers,
   redacted notes, memory size), then a grade and the reason for it.
   Health opens your store to count things (an older database file is upgraded once, as with any monomem command), and

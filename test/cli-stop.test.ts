@@ -115,7 +115,7 @@ describe("monomem stop", () => {
     assert.match(describeDbFailure("/x/state.db", new Error("database is locked")).fix, /monomem stop/);
   });
 
-  test("stop is in the short help", () => {
-    assert.match(runCli({ ...process.env, NO_COLOR: "1" }, "help").stdout, /^ {2}stop {2,}/m);
+  test("stop is in help all's grouped list", () => {
+    assert.match(runCli({ ...process.env, NO_COLOR: "1" }, "help", "all").stdout, /^ {2}stop {2,}/m);
   });
 });

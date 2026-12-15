@@ -44,14 +44,18 @@ test("a lock nobody ever commits is refused after one wait, with no retry (stuck
   done();
 });
 
-/** A child that commits a few times fast, then holds the write lock for `holdMs`, then commits and ends. */
+/**
+ * A child that commits a few times fast, then holds the write lock for `holdMs`, then commits and ends. COMMIT and the next
+ * BEGIN IMMEDIATE go to SQLite as one exec, so the waiter cannot slip in between the fast commits (Windows and macOS did).
+ */
 function crowdThenStall(file: string, holdMs: number) {
   return spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite");
     const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     const d = new DatabaseSync(process.argv[1]); d.exec("PRAGMA busy_timeout=1000");
-    for (let i = 0; i < 3; i++) { d.exec("BEGIN IMMEDIATE; INSERT INTO x VALUES (1)"); if (i === 0) console.log("held"); nap(100); d.exec("COMMIT"); }
-    d.exec("BEGIN IMMEDIATE; INSERT INTO x VALUES (2)"); nap(${holdMs}); d.exec("COMMIT");`, file], { stdio: ["ignore", "pipe", "inherit"] });
+    d.exec("BEGIN IMMEDIATE; INSERT INTO x VALUES (1)"); console.log("held");
+    for (let i = 0; i < 3; i++) { nap(100); d.exec("COMMIT; BEGIN IMMEDIATE; INSERT INTO x VALUES (1)"); }
+    nap(${holdMs}); d.exec("COMMIT");`, file], { stdio: ["ignore", "pipe", "inherit"] });
 }
 function crowdDb(): { dir: string; file: string; b: DatabaseSync } {
   const dir = mkdtempSync(join(tmpdir(), "mm-retry2-"));
@@ -61,21 +65,21 @@ function crowdDb(): { dir: string; file: string; b: DatabaseSync } {
   return { dir, file, b };
 }
 
-test("31-M10: a write refused once is retried and succeeds, and the same crowd refuses it when retries are off", async () => {
+// 31-M10 used to say "a write refused once is retried and succeeds": its holder committed, then stalled 1.5 s, longer than the
+// 1 s wait, and the retry waited a second time. That second wait was the bug (a stuck lock waited twice: 40 s for the CLI's
+// 20 s). What it protects is that a crowd's commits followed by a SHORT stall do not refuse the write; that is kept here, and
+// a stall longer than a whole wait is now refused after that one wait.
+test("31-M10: a crowd that commits and then stalls for less than one wait lets the write in, and with retries off it is still refused", async () => {
   const { dir, file, b } = crowdDb();
-  // The hold must end inside the second 1 s wait: a lock nobody commits through for a whole wait is refused by design (stuck, not crowded),
-  // so a 2.5 s hold made this test fail on every machine (attempt 1 ends at ~1.4 s, attempt 2 hits the stuck rule at ~2.5 s).
-  const holder = crowdThenStall(file, 1500);
+  const holder = crowdThenStall(file, 600);
   await new Promise((r) => holder.stdout.once("data", r));
   let retries = 0;
-  beginImmediate(b, 6000, { onRetry: () => retries++ }); // attempt 1 ends busy (stall after progress); a retry lands once the holder commits
-  // Windows and macOS let the first attempt slip in between two of the holder's fast commits, so it never sees a refusal there (CI, 3 runs);
-  // the write landing (the transaction below) is the property on those; the retry itself is asserted where the timing is steady.
-  if (process.platform === "linux") assert.ok(retries >= 1, "a first refusal happened and was retried");
+  beginImmediate(b, 6000, { onRetry: () => retries++ }); // the commits and then a 600 ms stall: inside one progress-aware wait
   assert.equal(b.isTransaction, true);
+  assert.equal(retries, 0, "one wait rode it out; nothing to retry");
   b.exec("ROLLBACK");
   await new Promise((r) => holder.once("close", r));
-  // Same crowd, retries off: the refusal reaches the caller.
+  // A stall longer than the wait with retries off: the refusal reaches the caller.
   const again = crowdThenStall(file, 2500);
   await new Promise((r) => again.stdout.once("data", r));
   let none = 0;
@@ -84,6 +88,58 @@ test("31-M10: a write refused once is retried and succeeds, and the same crowd r
   await new Promise((r) => again.once("close", r));
   b.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a stall after earlier commits is stuck: refused after ONE wait, not retried for a second (the budget is not the limit)", async () => {
+  const { dir, file, b } = crowdDb();
+  const holder = crowdThenStall(file, 4000);
+  await new Promise((r) => holder.stdout.once("data", r));
+  let retries = 0;
+  const t0 = performance.now();
+  assert.throws(() => beginImmediate(b, 20_000, { onRetry: () => retries++ }), /locked|busy/i);
+  const took = performance.now() - t0;
+  holder.kill("SIGKILL");
+  await new Promise((r) => holder.once("close", r));
+  b.close();
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(retries, 0, "before the fix: the earlier commits counted as progress and a second whole wait followed");
+  // ~0.3 s of commits + one 1 s wait; before the fix ~2.3 s (two waits).
+  assert.ok(took < slow(2000), `refused after one wait (took ${Math.round(took)} ms)`);
+});
+
+/** A scripted clock: call i returns at[i] (the last value after), running before[i] first. Makes the retry rule deterministic. */
+function scriptedClock(at: number[], before: Record<number, () => void> = {}): () => number {
+  let i = 0;
+  return () => {
+    const k = i++;
+    before[k]?.();
+    return at[Math.min(k, at.length - 1)];
+  };
+}
+
+test("the retry rule: only a commit after the attempt's last look is retried; a commit earlier in the attempt is not", () => {
+  const { dir, b } = crowdDb();
+  const a = new DatabaseSync(join(dir, "t.db"));
+  a.exec("PRAGMA busy_timeout = 0");
+  const commitAndHold = (): void => a.exec("COMMIT; BEGIN IMMEDIATE; INSERT INTO x VALUES (1)");
+  try {
+    // Clock calls: 0 = beginImmediate's start, 1 = the attempt's cap, 2 = the attempt's start, then one per 250 ms slice, then
+    // the outer check. Budget 10 s, busy_timeout 1 s.
+    a.exec("BEGIN IMMEDIATE; INSERT INTO x VALUES (1)");
+    // (1) a commit during the attempt (slice 1), then a whole wait without one: stuck, refused, no retry.
+    let retries = 0;
+    assert.throws(() => beginImmediate(b, 10_000, { now: scriptedClock([0, 0, 0, 500, 1600, 1600, 1600, 1700, 9999], { 3: commitAndHold }), onRetry: () => retries++ }), /locked|busy/i);
+    assert.equal(retries, 0, "an earlier commit is not progress after the stall (before the fix: retried)");
+    // (2) a commit right after the attempt gave up (before the outer check): the lock moved again, so one retry.
+    retries = 0;
+    assert.throws(() => beginImmediate(b, 10_000, { now: scriptedClock([0, 0, 0, 1200, 1200, 1200, 1200, 1200, 2500, 2500, 99_999], { 4: commitAndHold }), onRetry: () => retries++ }), /locked|busy/i);
+    assert.equal(retries, 1);
+    a.exec("ROLLBACK");
+  } finally {
+    a.close();
+    b.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("31-H4: the budget covers the waits themselves: a crowd that never stops is refused within the budget, not 3 waits later", async () => {

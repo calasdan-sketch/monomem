@@ -43,7 +43,7 @@ describe("translateVerb", () => {
   test("old names get a one-line pointer to the new form; new names and unrenamed commands get none", () => {
     assert.match(oldNameNote("quarantine")!, /monomem review held/);
     assert.match(oldNameNote("stale", "--code")!, /review code/);
-    for (const c of ["check", "review", "add", "history", "archive"]) assert.equal(oldNameNote(c), null, c);
+    for (const c of ["check", "review", "add", "history", "archive", "doctor"]) assert.equal(oldNameNote(c), null, c);
   });
 
   test("the pointer prints once per old name per session (12 hours), not on every run", () => {
@@ -51,14 +51,14 @@ describe("translateVerb", () => {
     try {
       const f = join(dir, "old-names-seen.json");
       const t0 = Date.UTC(2026, 10, 16, 9);
-      assert.match(oldNameNoteOnce("doctor", undefined, f, t0)!, /monomem check --setup/);
-      assert.equal(oldNameNoteOnce("doctor", undefined, f, t0 + 60_000), null, "same session: quiet");
-      assert.match(oldNameNoteOnce("health", undefined, f, t0 + 60_000)!, /monomem check/, "another old name still gets its line");
-      assert.match(oldNameNoteOnce("doctor", undefined, f, t0 + 13 * 3600_000)!, /check --setup/, "a later session: once more");
+      assert.match(oldNameNoteOnce("health", undefined, f, t0)!, /monomem check\b/);
+      assert.equal(oldNameNoteOnce("health", undefined, f, t0 + 60_000), null, "same session: quiet");
+      assert.match(oldNameNoteOnce("quarantine", undefined, f, t0 + 60_000)!, /monomem review held/, "another old name still gets its line");
+      assert.match(oldNameNoteOnce("health", undefined, f, t0 + 13 * 3600_000)!, /monomem check\b/, "a later session: once more");
       assert.equal(oldNameNoteOnce("add", undefined, f, t0), null, "not renamed: nothing, nothing stored");
       writeFileSync(f, "not json");
-      assert.match(oldNameNoteOnce("doctor", undefined, f, t0)!, /check --setup/, "a broken marker file never hides the line for good");
-      assert.match(oldNameNoteOnce("doctor", undefined, join(dir, "no", "such", "dir.json"), t0)!, /check --setup/, "unwritable: still prints");
+      assert.match(oldNameNoteOnce("health", undefined, f, t0)!, /monomem check\b/, "a broken marker file never hides the line for good");
+      assert.match(oldNameNoteOnce("health", undefined, join(dir, "no", "such", "dir.json"), t0)!, /monomem check\b/, "unwritable: still prints");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -66,8 +66,9 @@ describe("translateVerb", () => {
 });
 
 describe("the command line", () => {
-  test("help is the short list of new words, about 30 commands; help --all still has every old name", () => {
-    const short = run(["help"]).stdout;
+  test("help all's grouped list has the new words, about 30 commands; the full reference still has every old name", () => {
+    const all0 = run(["help", "all"]).stdout;
+    const short = all0.slice(0, all0.indexOf("Every command and option"));
     const verbs = new Set([...short.matchAll(/^ {2}([a-z][a-z-]*)/gm)].map((m) => m[1]));
     assert.ok(verbs.size <= 32, `${verbs.size} commands in the short help: ${[...verbs].join(" ")}`);
     for (const v of ["check", "review", "activity", "tidy", "keys", "settings", "replace", "archive"]) assert.ok(verbs.has(v), v);

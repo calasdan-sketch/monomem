@@ -99,7 +99,6 @@ import {
   peekSigningKey,
   attestKeyPath,
   signRecord,
-  verifyRecord,
   type Attestation,
   type SigningKey,
   type TrustedAttester,
@@ -126,6 +125,7 @@ import * as surfaceOps from "./store/surfaces.js";
 import * as clientKeyOps from "./store/client-keys.js";
 import * as flagOps from "./store/flags.js";
 import * as codeAnchorOps from "./store/code-anchors.js";
+import * as attestImportOps from "./store/attest-import.js";
 import * as claimOps from "./claims.js";
 import * as probationOps from "./store/probation.js";
 import * as conflictLinkOps from "./store/conflict-links.js";
@@ -459,6 +459,8 @@ export interface AttestationReport {
   reasons: Record<string, number>;
   /** Attester keys seen but not trusted: a person decides whether to add one (`monomem trust attester-add`). */
   untrusted_keys: Array<{ key_id: string; server_id: string; notes: number }>;
+  /** Verified notes whose attestation is older than v3 (store/attest-import.ts: label, link and history are claims). */
+  older_version?: number;
 }
 
 /**
@@ -4704,6 +4706,7 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw new SchemaNewerError(uv);
     }
+    gateOps.flushAttempts(this); // the flood guard's count of this write goes in under this same lock (store/flood-count.ts)
   }
 
   /** One write through beginWrite (S-04: refused under a newer schema); inside a caller's transaction it just runs. */
@@ -5064,7 +5067,7 @@ export class Store {
       skipUnreadable?: boolean;
       /** Add each note's detached attestation (signed by this server's key; see attest.ts). */
       attest?: boolean;
-      /** Add each note's kept earlier versions as `history` (a full backup wants them; not signed). */
+      /** Add each note's kept earlier versions as `history` (a full backup wants them; signed with the note since v3). */
       history?: boolean;
     } = {}
   ): Array<NoteRecord & { attestation?: Attestation; history?: HistoryEntry[] }> {
@@ -5081,11 +5084,11 @@ export class Store {
     // v16: a captured row carries its linked files (not signed, like history).
     const files = this.noteFiles(rows.filter((r) => r.kind && r.kind !== "note").map((r) => r.id));
     const sealed = (n: NoteRecord): NoteRecord & { attestation?: Attestation; history?: HistoryEntry[] } => {
-      const attested = key ? { ...n, attestation: signRecord(key, sid, n, exportedAt) } : n;
-      const signed = files.has(n.id) ? { ...attested, files: files.get(n.id) } : attested;
-      if (!opts.history) return signed;
-      const h = this.historyOf(n.id);
-      return h.length ? { ...signed, history: h } : signed;
+      const h = opts.history ? this.historyOf(n.id) : [];
+      const full = h.length ? { ...n, history: h } : n; // v3 signs the history exactly as it is written here
+      const attested = key ? { ...full, attestation: signRecord(key, sid, full, exportedAt) } : full;
+      const linked = files.has(n.id) ? { ...attested, files: files.get(n.id) } : attested;
+      return linked;
     };
     return rows.map((r) => {
       if (!opts.skipUnreadable) return sealed(this.rec(r));
@@ -5241,7 +5244,7 @@ export class Store {
           try {
             // A verified attestation lets the original writer be kept as
             // `attested_writer`; anything else is imported exactly as before.
-            const verdict = this.verifyImported(note, trusted, ownKey, verifyCtx);
+            const verdict = attestImportOps.verifyImported(note, trusted, ownKey, verifyCtx);
             if (requireAttestation && !verdict.ok) {
               att.unverified++;
               att.reasons[verdict.reason] = (att.reasons[verdict.reason] ?? 0) + 1;
@@ -5257,7 +5260,8 @@ export class Store {
               continue;
             }
             const carried = verdict.ok ? this.attestedProvenance(note, verdict.attester.server_id) : null;
-            const safe = verdict.ok ? note : stripImportTrust(note, opts.report); // no verified signature: no reviewed/confirmed/pinned/rev marks
+            // no verified signature: no reviewed/confirmed/pinned/rev marks. Signed before v3: the label and link are claims.
+            const safe = verdict.ok ? attestImportOps.clampUncovered(note, verdict) : stripImportTrust(note, opts.report);
             const madeNote = this.create(
                 {
                   namespace: note.namespace,
@@ -5267,7 +5271,7 @@ export class Store {
                   source: note.source, // preserve provenance across export -> import
                   created_at: note.created_at,
                   // The label travels with the note; none (an older export) means the default. Checked against the ceiling.
-                  ...(note.sensitivity !== undefined ? { sensitivity: note.sensitivity } : {}),
+                  ...(safe.sensitivity !== undefined ? { sensitivity: safe.sensitivity } : {}),
                   // A confidence value is a claim; an unusable one is dropped, it never fails the note.
                   ...(typeof note.confidence === "number" && note.confidence >= 0 && note.confidence <= 1 ? { confidence: note.confidence } : {}),
                 },
@@ -5298,12 +5302,14 @@ export class Store {
             this.restoreCaptureLinks(madeNote, note.files);
             created.push(madeNote);
             if (typeof note.id === "number") idMap.set(note.id, madeNote.id);
-            if (typeof note.superseded_by === "number" && note.archived_at) {
-              retired.push({ exportId: note.id as number, target: note.superseded_by, ...(typeof note.superseded_at === "string" ? { at: note.superseded_at } : {}) });
+            if (typeof safe.superseded_by === "number" && note.archived_at) {
+              retired.push({ exportId: note.id as number, target: safe.superseded_by, ...(typeof safe.superseded_at === "string" ? { at: safe.superseded_at } : {}) });
             }
             this.importHistory(madeNote.id, note.history, importer);
-            if (verdict.ok) att.verified++;
-            else {
+            if (verdict.ok) {
+              att.verified++;
+              if (attestImportOps.partlyCovered(verdict)) att.older_version = (att.older_version ?? 0) + 1;
+            } else {
               att.unverified++;
               att.reasons[verdict.reason] = (att.reasons[verdict.reason] ?? 0) + 1;
               if (verdict.reason === "attester key not trusted" && verdict.key_id) {
@@ -5358,42 +5364,6 @@ export class Store {
     if (!opts.deferEdges) await this.linkNotes(created);
     att.untrusted_keys = [...untrustedSeen.values()];
     return created;
-  }
-
-  /** Check one imported note's attestation (against the payload as received). */
-  private verifyImported(
-    note: ImportNote,
-    trusted: ReadonlyMap<string, TrustedAttester>,
-    own: () => { keyId: string; publicKey: string; serverId: string } | null,
-    ctx: VerifyContext
-  ): ReturnType<typeof verifyRecord> {
-    const tags = Array.isArray(note.tags) ? note.tags : [];
-    if (note.attestation === undefined || note.attestation === null) return { ok: false, reason: "no attestation" };
-    if (typeof note.id !== "number" || typeof note.title !== "string") return { ok: false, reason: "malformed attestation" };
-    return verifyRecord(
-      note.attestation,
-      {
-        id: note.id,
-        namespace: typeof note.namespace === "string" ? note.namespace : "",
-        title: note.title,
-        body: typeof note.body === "string" ? note.body : "",
-        tags,
-        written_by: typeof note.written_by === "string" ? note.written_by : "",
-        created_by: typeof note.created_by === "string" ? note.created_by : "",
-        updated_at: typeof note.updated_at === "string" ? note.updated_at : "",
-        attested_writer: typeof note.attested_writer === "string" ? note.attested_writer : "",
-        attested_by: typeof note.attested_by === "string" ? note.attested_by : "",
-        merged_from_writers: Array.isArray(note.merged_from_writers) ? note.merged_from_writers.filter((x) => typeof x === "string") : [],
-        created_at: typeof note.created_at === "string" ? note.created_at : "",
-        source: typeof note.source === "string" ? note.source : "",
-        expires_at: typeof note.expires_at === "string" ? note.expires_at : null,
-        archived_at: typeof note.archived_at === "string" ? note.archived_at : null,
-        rev: typeof note.rev === "number" ? note.rev : 0,
-      },
-      trusted,
-      own,
-      ctx
-    );
   }
 
   /**
@@ -7648,9 +7618,7 @@ export class Store {
    * consolidation (isOperatorWrite), the server's own jobs (`server`), callers with no writer identity (library use),
    * and importNotes (a restore).
    */
-  /** @internal */ floodGate(mode: LintMode, count = true): void {
-    return gateOps.floodGate(this, mode, count);
-  }
+  /** @internal */ floodGate(mode: LintMode, count = true): void { return gateOps.floodGate(this, mode, count); }
 
   /** Audit lines written inside a transaction wait here until it commits; a rollback drops them. */
   private pendingAudit: Array<[Parameters<typeof audit>[0], receiptOps.ReceiptContent | undefined]> = [];
@@ -7761,7 +7729,7 @@ export class Store {
   /** ROLLBACK (or ROLLBACK TO a savepoint); when the whole transaction is gone, so are the audit lines it held. */
   /** @internal */ rollbackTx(sql = "ROLLBACK"): void {
     try {
-      this.db.exec(sql);
+      if (!gateOps.rollbackKeepingCount(this, sql)) this.db.exec(sql); // a refused write still counts for the flood guard
     } finally {
       if (!this.db.isTransaction) this.pendingAudit = [];
     }

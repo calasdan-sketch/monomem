@@ -121,16 +121,27 @@ describe("runtime words", () => {
 
 describe("README first screen and the docs it points at", () => {
   const readme = read("README.md");
-  test("download first, one command, honest limits and tool cost before the first 'more' link, in about one screen", () => {
-    const more = readme.search(/\]\(\.\/docs\/[^)]+\)/);
-    assert.ok(more > 0, "the README links into docs/");
-    const head = readme.slice(0, more);
+  test("what it is, then a 3-step try-out that works as written, then plain benefits; limits linked from the first screen", () => {
+    const tryAt = readme.indexOf("## Try it in 2 minutes");
+    const doesAt = readme.indexOf("## What it does for you");
+    assert.ok(tryAt > 0 && doesAt > tryAt, "Try it comes before What it does for you");
+    assert.ok(readme.indexOf("## For experts") > doesAt, "For experts comes after the plain benefits");
+    assert.ok(readme.indexOf("## Known limits") > readme.indexOf("## For experts"), "the limits section follows For experts");
+    const head = readme.slice(0, doesAt);
     assert.ok(head.split("\n").length <= 45, `the first screen is ${head.split("\n").length} lines`);
+    for (const step of ["**1. Get it.**", "**2. Set it up.**", "**3. Say one sentence.**"]) assert.ok(head.includes(step), step);
     const dl = head.indexOf("github.com/calasdan-sketch/monomem/releases");
-    assert.ok(dl > 0 && dl < head.indexOf("npx monomem setup"), "download link comes before the npm command");
+    assert.ok(dl > 0 && dl < head.indexOf("npx monomem setup"), "the no-Node download is offered before the npm command");
     assert.match(head, /no Node/i);
-    assert.match(head, /What it does not do/);
-    assert.match(head, /tokens/);
+    assert.match(head, /about 94 packages/, "the silent first npx download is announced");
+    assert.match(head, /Save to Monomem: my staging server is on port 8443/);
+    // Honesty is not pushed off the first screen: beta status and the limits link are there, and the limits are spelled out below.
+    assert.match(head, /beta/i);
+    assert.ok(head.includes("(#known-limits)"), "the first screen links Known limits");
+    assert.match(readme, /What it does not do/);
+    assert.match(readme, /Not a wall/);
+    assert.match(readme, /53% vs 53%/);
+    assert.match(readme.slice(0, readme.indexOf("## For experts")), /tokens/);
   });
 
   test("never 'single binary', and Docker is not the first route", () => {

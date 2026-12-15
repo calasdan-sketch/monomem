@@ -357,10 +357,10 @@ describe("A4: errors and CLI polish", () => {
     const s = sandbox();
     try {
       const short = String(s.run("help").stdout);
-      assert.ok(short.split("\n").length < 70, "short help is one grouped page");
-      assert.match(short, /Get started[\s\S]*Notes[\s\S]*Review[\s\S]*Data and settings/);
-      assert.match(short, /connect <app>[\s\S]*open /);
-      assert.match(short, /monomem help --all/);
+      assert.ok(short.split("\n").length < 25, "short help is a few start-here lines");
+      assert.match(short, /monomem setup[\s\S]*monomem open /);
+      assert.match(short, /monomem help all/);
+      assert.match(String(s.run("help", "all").stdout), /Get started[\s\S]*Notes[\s\S]*Review[\s\S]*Data and settings/);
       assert.match(String(s.run("help", "--all").stdout), /rebuild-edges \[--threshold/);
       assert.match(String(s.run("help", "all").stdout), /rebuild-edges \[--threshold/, "the older spelling still works");
       const bad = s.run("doctr");

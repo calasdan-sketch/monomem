@@ -102,6 +102,8 @@ export function translateVerb(args: readonly string[]): string[] | null {
 export function oldNameNote(cmd: string, sub?: string): string | null {
   // `review keep <id>` and `review` itself are 1.6 words too; `history`, `archive`, `restore` were never renamed.
   if (!Object.hasOwn(OLD_COMMANDS, cmd)) return null;
+  // doctor stays a first-class name (the default help lists it): it runs check --setup with no pointer line.
+  if (cmd === "doctor") return null;
   if (cmd === "stale" && sub !== "--code") return null;
   return `(monomem ${cmd} is now: monomem ${OLD_COMMANDS[cmd]}. The old name still works.)`;
 }

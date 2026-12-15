@@ -15,5 +15,17 @@ export const GUESSED_WORD_HINTS: Record<string, string> = {
 
 /** The two lines `monomem` starts with before any data exists (a first-time visitor), else "". Creates nothing. */
 export function firstRunLines(dbPath: string): string {
-  return existsSync(dbPath) ? "" : "New here?  monomem demo --open   shows what it does in 60 seconds.\n           monomem setup       connects your agents (shows the change, asks first).\n";
+  return existsSync(dbPath) ? "" : "New here? Run  monomem setup  to connect your AI apps, or  monomem demo --open  for a 60-second tour.\n";
+}
+
+/** Old Node, said in plain words before anything loads node:sqlite (which would crash with a stack trace). */
+export function oldNodeText(min: string, have: string): string {
+  return (
+    `Monomem needs Node.js ${min} or newer, and this computer has Node ${have}.\n` +
+    "  Fix: install Node 22.16+ or 24 LTS (https://nodejs.org), open a NEW terminal, check with:  node -v\n" +
+    "  Just want to set it up now? This runs setup with a temporary Node 24 (nothing to install):\n" +
+    "      npx -y -p node@24 -p monomem monomem setup\n" +
+    "  Your apps will still start Monomem with the Node on this computer, so upgrade Node before relying on it.\n" +
+    "  Nothing was changed. (Can't upgrade Node? Docker works too: see INSTALL.md.)"
+  );
 }

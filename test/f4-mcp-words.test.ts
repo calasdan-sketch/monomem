@@ -234,7 +234,8 @@ describe("ease and honesty LOWs on the command line", () => {
       const all = (await cliRun(dir, ["help", "--all"])).stdout;
       const apps = all.slice(all.indexOf("--only apps:"), all.indexOf("--only apps:") + 400).replace(/\s+/g, " ");
       for (const id of CLIENT_IDS) assert.ok(apps.split(/[ ,.:]+/).includes(id), `${id} missing from: ${apps}`);
-      const check = all.slice(all.indexOf("  check [--verbose] [--json]"), all.indexOf("  review [held"));
+      const ref = all.slice(all.indexOf("Every command and option")); // the option reference, after the grouped one-line list
+      const check = ref.slice(ref.indexOf("  check [--verbose] [--json]"), ref.indexOf("  review [held"));
       assert.match(check, /--attacks --set <name>\|list/);
       assert.match(check, /--half a\|b/);
       for (const k of ["passage-pooling", "probation-notes", "facts-need-evidence"]) assert.match(all, new RegExp(`set ${k}|${k}`), k);

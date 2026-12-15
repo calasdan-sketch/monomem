@@ -42,21 +42,24 @@ export const CHECKS: ReadonlyArray<(d: Doctor) => Promise<void>> = [
   rescanCheck,
 ];
 
-/** No data folder, no database and no 1.0.x data to move in: say "not set up" (exit 1) instead of creating a fresh store. */
-export async function notSetUp(): Promise<boolean> {
+/**
+ * No data folder, no database and no 1.0.x data to move in: say "not set up yet" and the next step (exit 1) instead of
+ * creating a fresh store. `header`: the command as typed (monomem doctor, or monomem check --setup).
+ */
+export async function notSetUp(header = "monomem doctor"): Promise<boolean> {
   const { DATA_DIR, DB_PATH, LEGACY_DATA_DIR } = await import("../config.js");
   const { existsSync } = await import("node:fs");
   const { join } = await import("node:path");
   if (existsSync(DATA_DIR) || existsSync(DB_PATH) || existsSync(join(LEGACY_DATA_DIR, "state.db"))) return false;
-  console.log("monomem check --setup\n");
-  console.log(`Monomem is not set up here: there is no data folder at ${DATA_DIR}. Set it up with: monomem setup`);
-  console.log("(doctor created nothing.)");
+  console.log(`${header}\n`);
+  console.log(`Monomem is not set up yet (no data folder at ${DATA_DIR}). Next step: monomem setup   (connects your AI apps; shows each change and asks first)`);
+  console.log("(Nothing was created.)");
   process.exitCode = 1;
   return true;
 }
 
-/** `cliPath`: the path of cli.js (app entries and hooks are checked against it). */
-export async function doctor(cliPath: string): Promise<void> {
+/** `cliPath`: the path of cli.js (app entries and hooks are checked against it). `header`: the command as typed. */
+export async function doctor(cliPath: string, header = "monomem doctor"): Promise<void> {
   if (process.argv.includes("--fix") || process.argv.includes("--undo-fix")) return void (process.exitCode = await (await import("./fix.js")).fixMain(process.argv.slice(3)));
   const { BIND_HOST, API_PORT, MCP_HTTP_PORT, resolveToken, takeNewKeyNotice, TOKEN_FILE } = await import("../config.js");
   const { existsSync } = await import("node:fs");
@@ -72,7 +75,7 @@ export async function doctor(cliPath: string): Promise<void> {
     /* reported below */
   }
   d.keyJustCreated = takeNewKeyNotice();
-  console.log("monomem check --setup\n");
+  console.log(`${header}\n`);
 
   // Quiet for a person at a terminal: only the [warn] and [FAIL] lines (with their Fix lines). --verbose, or output that
   // goes to a file, a pipe or a script, prints every check as before.
@@ -99,9 +102,15 @@ export async function doctor(cliPath: string): Promise<void> {
   const { warnings, failures } = d;
   if (verbose) console.log(`\n  bind ${BIND_HOST}   api :${API_PORT}   mcp :${MCP_HTTP_PORT}`);
   else console.log(`  ${fine} check(s) passed or are for information only (monomem check --setup --verbose lists them).`);
+  // A data folder with no database yet (a key or a setting made by another command): every check passes on nothing, so
+  // say what is missing and the next step instead of "All good".
+  const { DB_PATH } = await import("../config.js");
+  const fresh = !existsSync(DB_PATH) && failures === 0 && warnings === 0;
   console.log(
     "\n" +
-      (failures > 0
+      (fresh
+        ? "Verdict: Not set up yet: there is no database, so nothing is saved yet.\nNext step: monomem setup   (connects your AI apps; shows each change and asks first)"
+        : failures > 0
         ? `Verdict: PROBLEM - ${failures} thing(s) must be fixed${warnings ? `, ${warnings} more worth a look` : ""}. Read the [fail] and [warn] lines above.`
         : warnings > 0
           ? `Verdict: works, but ${warnings} thing(s) are worth a look (see the [warn] lines above).`

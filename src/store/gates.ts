@@ -7,6 +7,8 @@ import { actorStore, cleanWriter, currentWriter } from "../actor.js";
 import { ValidationError, WriterPausedError } from "../errors.js";
 import { CONFIRM_MODES } from "../taint.js";
 import { floodWritesPerHour, isOperatorWrite, isPlainObject, isStringArray } from "./rows.js";
+import { recordAttempt, waitingCount } from "./flood-count.js";
+export { flushAttempts, rollbackKeepingCount } from "./flood-count.js";
 
 export function pausedWriters(s: Store): string[] {
   return [...(s.metaJson("flood_paused", isStringArray).v ?? [])].sort();
@@ -65,9 +67,8 @@ export function floodGate(s: Store, mode: LintMode, count = true): void {
   if (limit === 0 || !count) return;
   const now = Date.now();
   // ponytail: count-then-insert is not atomic across processes; concurrent writers can overshoot by a few.
-  const n = Number(
-    (s.db.prepare("SELECT COUNT(*) AS n FROM write_rate WHERE writer = ? AND at >= ?").get(w, new Date(now - 3_600_000).toISOString()) as { n: number }).n
-  );
+  const since = new Date(now - 3_600_000).toISOString();
+  const n = Number((s.db.prepare("SELECT COUNT(*) AS n FROM write_rate WHERE writer = ? AND at >= ?").get(w, since) as { n: number }).n) + waitingCount(s, w, since);
   if (n >= limit) {
     // One statement, no transaction: a write can run inside a caller's transaction (which this throw rolls back, pause
     // included; the count stays, so the next write pauses it again).
@@ -76,11 +77,9 @@ export function floodGate(s: Store, mode: LintMode, count = true): void {
     console.error(`[monomem] flood guard: paused writer "${w}" after ${n} writes in an hour. Resume with: monomem resume ${w}`);
     throw s.pausedError(w);
   }
-  // Through writeTx, not autocommit: an autocommit INSERT waits with SQLite's plain busy handler, which gives up after one
-  // busy_timeout although other writers keep committing (the unfair wait write-lock.ts exists for). Every agent write
-  // passed this first, so a crowd of agents was refused "database is locked" here before the note's own progress-aware wait.
-  s.writeTx(() => s.db.prepare("INSERT INTO write_rate (writer, at) VALUES (?, ?)").run(w, new Date(now).toISOString()));
-  s.bookkeepingChanges += 1;
+  // Not a transaction of its own: the row goes in with the write's own transaction, under the lock it takes anyway (one wait,
+  // not two; see flood-count.ts, also for what a refused write counts).
+  recordAttempt(s, w, new Date(now).toISOString());
 }
 
 export function approveFirstNamespaces(s: Store): string[] {

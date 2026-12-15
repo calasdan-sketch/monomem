@@ -487,7 +487,9 @@ describe("G: attestation keys, pinning, rotation, versions", () => {
     (a as any).db.prepare("UPDATE notes SET expires_at = ? WHERE id = 1").run(new Date(Date.now() + 86_400_000).toISOString());
     const base = exported(a);
     assert.ok(base[0].expires_at, "the note carries an expiry");
-    assert.equal(base[0].attestation!.v, 2);
+    // Exports sign v3 now (it also covers label, confidence, replaced-by link and history: test/attest-v3.test.ts); v3
+    // keeps every v2 field, so each tweak below must still break it.
+    assert.equal(base[0].attestation!.v, 3);
     assert.ok(base[0].attestation!.exported_at);
     const tweaks: Array<[string, (n: any) => void]> = [
       ["created_at", (n) => (n.created_at = "2001-01-01T00:00:00.000Z")],

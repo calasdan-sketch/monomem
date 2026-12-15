@@ -14,6 +14,7 @@
 // ~/.claude.json while it runs; a change made in between is kept, not overwritten.
 
 import { closingCheckLines } from "./setup/check-lines.js";
+import { markFinished, stepper } from "./setup/progress.js";
 import { copyFileSync, existsSync, rmSync, writeFileSync, fsyncSync, closeSync, openSync, mkdirSync, readFileSync, lstatSync, realpathSync, renameSync, statSync, unlinkSync, writeSync, chmodSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -2133,11 +2134,13 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     if (anyCapture && capture === "ask") wantCapture = false; // ... or --capture
   }
 
+  const step = stepper(io, 2 + (placement ? 1 : 0) + (opts.noDoctor ? 0 : 1));
   const dbsBefore = dbs.map((d) => ({ path: d, before: Store.peekSchemaVersion(d) }));
   const migratedLegacy = plan.changes.some((c) => c.inverse.some((o) => o.op === "rename"));
   // 1. The database first: if it cannot be opened, no config is touched.
   const storeErr: string[] = [];
   {
+    step(`Checking the database${dbs.length === 1 ? "" : "s"}: a test note is written, read back and deleted`);
     for (const d of dbs) {
       try {
         const s = new Store(d);
@@ -2161,11 +2164,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
               });
               const back = t.read(note.id); // gate-ok: setup reads back the test note it wrote a moment ago
               if (!back || back.title !== note.title || back.body !== note.body) throw new Error("the test note was written but did not read back the same");
-              // Then remove it, so a brand-new store starts empty. Leaving it
-              // behind made the installer's own note a permanent memory (1 of
-              // the 13 notes in the maintainer's own store), and it was the
-              // first thing a user ever searched for. Deleting it also proves
-              // one more operation works than the old check did.
+              // Then remove it, so a brand-new store starts empty (a kept installer note became a permanent memory); it also proves delete works.
               if (!t.delete(note.id)) throw new Error("the test note was written and read back, but could not be deleted");
               io.out(`Database ${d}: test note written, read back and cleaned up${fresh ? " (in a scratch copy beside it, so your first note is #1)" : ""}.`);
             } finally {
@@ -2192,6 +2191,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
   // 1b. The standalone download moves into its home before any setting names that home.
   if (placement) {
     try {
+      step(`Copying Monomem to ${placement.to}`);
       (await import("./install.js")).copyToInstall(placement.from, placement.to);
       io.out(`Copied Monomem to ${placement.to}.`);
     } catch (err) {
@@ -2212,6 +2212,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     return c ? [c] : [];
   });
   const toWrite = [...plan.changes, ...hookChanges];
+  step("Writing your apps' settings (a backup copy of each file is saved first)");
   try {
     for (const c of toWrite) {
       const w = writeChange(e, c);
@@ -2287,7 +2288,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
 
   // 3. Doctor.
   if (!opts.noDoctor) {
-    io.out("\nmonomem check --setup:");
+    step("Checking the install: monomem check --setup");
     const env = { ...e.env };
     if (primaryDb !== DB_PATH) env.MONOMEM_DB_PATH = primaryDb;
     const self = selfCommand(["doctor"], selfOf(e));
@@ -2310,18 +2311,14 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
     io.err(`\nWarning: ${missing.join(", ")} was changed by another program just after I wrote it, and the Monomem entry is gone. Close the assistant that owns that file completely, then run setup again.`);
     return 1;
   }
-  // The last thing setup says is the only thing most people will act on, so
-  // spend it proving the ONE claim this product makes: a fact told to one
-  // assistant is known by another. It used to end by asking the user to search
-  // for the note the installer had just written about the installer -- proof
-  // that Monomem could talk to itself, in the slot where attention peaks.
+  // The last thing setup says is what most people act on: prove the one claim (a fact told to one assistant is known by another).
   if (opts.terse) {
     // `monomem connect` prints its own closing lines.
     io.out(`\nWritten. Restart ${written.length === 1 ? "that app" : "those apps"} so ${written.length === 1 ? "it picks" : "they pick"} up the change. To go back: monomem setup --undo`);
     return 0;
   }
   const proof = proofPair(written);
-  io.out("\nDone. Restart any assistant that was open, so it picks up the new entry.");
+  io.out("\nConnected. Restart any assistant that was open, so it picks up the new entry.");
   io.out("  Check it loaded: type  /mcp  (or your tool's equivalent) and look for  monomem  connected.");
   if (proof) {
     io.out(`\nOne memory, ${proof.sameVendor ? "two assistants" : "two companies' assistants"}. Thirty seconds to see it:`);
@@ -2352,6 +2349,7 @@ export async function runSetup(e: SetupEnv, io: SetupIO, opts: SetupOptions): Pr
   await (await import("./cli/commit-trail.js")).offerCommitTrail(e, io, opts); // PLAN I: per repository, asks first
   io.out("\nIf monomem is missing or red: docs/live-claude-code.md has the fixes. To go back: monomem setup --undo");
   hookLines();
+  markFinished();
   return 0;
 }
 

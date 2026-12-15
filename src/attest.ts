@@ -10,7 +10,10 @@
 //         updated_at, attested_writer, attested_by, merged_from_writers }
 //   v2: v1 plus created_at, source, expires_at, archived_at, rev and the
 //       export time (`exported_at`, which `not_after` rotation compares against).
-// Exports sign v2; the verifier accepts both versions.
+//   v3: v2 plus sensitivity, confidence, superseded_by, superseded_at and a
+//       hash of the exported history (see v3Fields for the canonical form).
+// Exports sign v3; the verifier accepts all three. A v1 or v2 attestation does
+// not vouch for the v3 fields: the import treats those as claims (store/attest-import.ts).
 //
 // An import checks each attestation against a list of public keys the
 // importing admin chose to trust. This proves ONE thing: a key the importer
@@ -22,13 +25,18 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import { chmodSync, constants as fsConstants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { restrictFile } from "./private-dir.js";
+import { DEFAULT_SENSITIVITY } from "./sensitivity.js";
 
 /** The version a new export signs. The verifier accepts every version in SUPPORTED_VERSIONS. */
-export const ATTEST_VERSION = 2;
-export const SUPPORTED_VERSIONS: readonly number[] = [1, 2];
+export const ATTEST_VERSION = 3;
+export const SUPPORTED_VERSIONS: readonly number[] = [1, 2, 3];
+/** The first version that signs the whole exported record (label, confidence, replaced-by link, history). */
+export const ATTEST_FULL_VERSION = 3;
 export const ATTEST_KEY_FILENAME = ".attest-key";
 const DOMAIN_V1 = "monomem-attest-v1";
 const DOMAIN_V2 = "monomem-attest-v2";
+const DOMAIN_V3 = "monomem-attest-v3";
+const HISTORY_DOMAIN = "monomem-history-v1";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONTENT_DOMAIN = "monomem-content-v1";
 
@@ -66,6 +74,43 @@ export interface AttestedRecord {
   expires_at?: string | null;
   archived_at?: string | null;
   rev?: number;
+  /** v3 only (signed there; ignored for v1 and v2). Raw values from the note as exported; v3Fields makes them canonical. */
+  sensitivity?: unknown;
+  confidence?: unknown;
+  superseded_by?: unknown;
+  superseded_at?: unknown;
+  history?: unknown;
+}
+
+/**
+ * JSON with every object's keys sorted (recursively), so the same value always gives the same text whatever order a file
+ * or a parser put the keys in. Arrays keep their order: in a history the order decides which versions an import keeps.
+ */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? "null" : canonicalJson(x))).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o).filter((k) => o[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+/**
+ * The v3 fields in canonical form. An export leaves a field out when it has its default, so absent and the default sign the
+ * same: no `sensitivity` is "internal" (the label an import then gives), no confidence / superseded_by / superseded_at is
+ * null, and no history (or an empty list) is []. Any other value is signed exactly as it is (a null label is not "internal").
+ * The history is signed in the order the export lists it (newest first), each entry with all its fields.
+ */
+export function v3Fields(r: AttestedRecord): [unknown, unknown, unknown, unknown, string] {
+  const history = r.history === undefined || r.history === null ? [] : r.history;
+  return [
+    r.sensitivity === undefined ? DEFAULT_SENSITIVITY : r.sensitivity,
+    r.confidence === undefined ? null : r.confidence,
+    r.superseded_by === undefined ? null : r.superseded_by,
+    r.superseded_at === undefined ? null : r.superseded_at,
+    createHash("sha256").update(canonicalJson([HISTORY_DOMAIN, history])).digest("hex"),
+  ];
 }
 
 /** sha256 of the canonical form of a note's content: title, body and the sorted, de-duplicated tags. */
@@ -112,6 +157,29 @@ const SIGNED_BYTES: Record<number, (serverId: string, r: AttestedRecord, hash: s
         r.archived_at ?? "",
         Number.isFinite(r.rev) ? r.rev : 0,
         exportedAt,
+      ])
+    ),
+  3: (serverId, r, hash, exportedAt) =>
+    Buffer.from(
+      canonicalJson([
+        DOMAIN_V3,
+        serverId,
+        r.id,
+        r.namespace,
+        hash,
+        r.written_by ?? "",
+        r.created_by ?? "",
+        r.updated_at,
+        r.attested_writer ?? "",
+        r.attested_by ?? "",
+        [...(r.merged_from_writers ?? [])].sort(),
+        r.created_at ?? "",
+        r.source ?? "",
+        r.expires_at ?? "",
+        r.archived_at ?? "",
+        Number.isFinite(r.rev) ? r.rev : 0,
+        exportedAt,
+        ...v3Fields(r),
       ])
     ),
 };

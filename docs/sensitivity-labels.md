@@ -107,8 +107,9 @@ import.
 - Replacing a note makes the new note at least as sensitive as the notes it replaces, and a note
   named as the replacement must already be. Deleting a replacement does not bring back replaced
   notes the deleting token cannot see.
-- Export signatures (`--attest`) do not cover the label, so labels in an export or vault file are
-  trusted as written. A label in a vault file only applies to a new note; it never changes an
+- Export signatures (`--attest`) cover the label since attestation version 3. A note verified under an
+  older signature (version 1 or 2) gets the stricter of its claimed label and `internal`; an unsigned or
+  unverified note's label, and a label in a vault file, are trusted as written. A label in a vault file only applies to a new note; it never changes an
   existing note's label. Do not import files from a source you do not trust.
 - Importing under a ceiling can create a duplicate beside a hidden note with the same content.
   That is by design: matching it would reveal that it exists.
