@@ -127,15 +127,15 @@ export function launchableEntry(i: Install, safe: (p: string) => boolean = owned
   if (i.args.length > 1) return false;
   if (i.args.length === 1 && !/\.[cm]?js$/i.test(i.args[0])) return false;
   // The program is a Node runtime (with the script) or Monomem's own executable (alone), by name: never a shell.
-  if (!isAbsolute(i.command) || !(i.args.length === 1 ? NODE_NAME : MONOMEM_EXE_NAME).test(basename(i.command))) return false;
+  if (!isAbsolute(i.command) || !(i.args.length === 1 ? NODE_RUNTIME_NAME : OWN_EXE_NAME).test(basename(i.command))) return false;
   // Monomem's own files must be this user's alone. The Node runtime is the one this user already runs everything with:
   // a preinstalled Node (CI images, system packages) is often owned or writable by others, and refusing it would refuse
   // every upgrade there while protecting nothing node does not already expose. It must still be a real file.
   const runtimeOk = (p: string): boolean => (safe === ownedByMe ? isRegularFile(p) : safe(p));
   return i.args.length === 1 ? runtimeOk(i.command) && isAbsolute(i.args[0]) && safe(i.args[0]) : safe(i.command);
 }
-const NODE_NAME = /^(node|nodejs)(\.exe)?$/i;
-const MONOMEM_EXE_NAME = /^monomem[\w.-]*?(\.exe)?$/i;
+const NODE_RUNTIME_NAME = /^(node|nodejs)(\.exe)?$/i;
+const OWN_EXE_NAME = /^monomem[\w.-]*?(\.exe)?$/i;
 function isRegularFile(p: string): boolean {
   try {
     return statSync(realpathSync(p)).isFile();
