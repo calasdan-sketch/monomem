@@ -60,7 +60,13 @@ export const IMPORT_BODY_BYTES = (() => {
  * (memory stays bounded); it does NOT destroy the socket, so the handler can
  * still deliver a 413 response rather than resetting the connection.
  */
-export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES, idleMs = 0, totalMs = 0): Promise<string> {
+/**
+ * A signed-in caller's body: 30 s with no byte ends the read. Before, only callers not yet signed in had a timer, so any key
+ * (read or OAuth included) could hold a socket for the 300 s requestTimeout by stalling mid-body (security review 2026-12-15).
+ */
+export const AUTHED_BODY_IDLE_MS = 30_000;
+
+export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES, idleMs = AUTHED_BODY_IDLE_MS, totalMs = 0): Promise<string> {
   return new Promise((resolve, reject) => {
     const decoder = new StringDecoder("utf8");
     let data = "";

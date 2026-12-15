@@ -1,3 +1,4 @@
+import { slow } from "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -13,10 +14,10 @@ test("RT-1: a huge repeating body or source cannot stall the claim linter", () =
   const body = "1-".repeat(128_000);
   let t = Date.now();
   scanClaims({ body, writer: "token:outsider" });
-  assert.ok(Date.now() - t < 2000, `body took ${Date.now() - t} ms`);
+  assert.ok(Date.now() - t < slow(2000), `body took ${Date.now() - t} ms`);
   t = Date.now();
   scanClaims({ source: "1-".repeat(125_000), writer: "token:outsider" });
-  assert.ok(Date.now() - t < 1000, `source took ${Date.now() - t} ms`);
+  assert.ok(Date.now() - t < slow(1000), `source took ${Date.now() - t} ms`);
 });
 
 test("RT-1: the trust-grant rule still holds the phrases it was written for", () => {

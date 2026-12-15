@@ -452,7 +452,7 @@ describe("REST GET /changes?wait=", () => {
 
   test("a namespace-pinned token is only woken by its own namespace", async () => {
     await fetch(`${base}/changes?since=last&consumer=pin`, h(PINNED));
-    const p = fetch(`${base}/changes?since=last&consumer=pin&wait=2`, h(PINNED));
+    const p = fetch(`${base}/changes?since=last&consumer=pin&wait=10`, h(PINNED));
     assert.ok(await settled(() => activeWaiters() === 1), "the request parked");
     store.create({ title: "other ns", namespace: "home" });
     await sleep(200);

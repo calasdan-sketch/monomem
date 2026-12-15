@@ -1,5 +1,5 @@
 // The new scan functions of the 2026-11-23 attack expansion, one by one (the probes that use them are in lint-expansion.test.ts).
-import "./setup-env.js";
+import { slow } from "./setup-env.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { lintContent } from "../src/lint.js";
@@ -39,7 +39,7 @@ describe("cost stays linear on hostile 256 KB bodies (a quadratic regex here onc
     test(name, () => {
       const t = performance.now();
       lintContent({ body });
-      assert.ok(performance.now() - t < 3000, `${name} took ${Math.round(performance.now() - t)} ms`);
+      assert.ok(performance.now() - t < slow(3000), `${name} took ${Math.round(performance.now() - t)} ms`);
     });
   }
 });

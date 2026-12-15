@@ -4,6 +4,7 @@
 // the one the caller just minted, once. tokens.json is written atomically (a temporary file, then a rename), with mode 0600,
 // and the previous file is kept as tokens.json.bak. The running servers pick the change up on their own (startTokenReload).
 import { randomBytes } from "node:crypto";
+import { restrictFile } from "./private-dir.js";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_PORT, BIND_HOST, DATA_DIR, MCP_HTTP_PORT, MIN_TOKEN_LENGTH, OAUTH_KEY_MARKER, resolveTokens, sha256Hex, tokenId, type Scope, type TokenEntry } from "./config.js";
@@ -113,6 +114,7 @@ function writeRaw(entries: RawEntry[], opts: { keepBackup?: boolean } = {}): voi
     } catch {
       /* not supported on this system */
     }
+    restrictFile(f + ".bak"); // Windows ACL: the current user only, as token-file.ts save() does (best effort)
   }
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(entries, null, 2) + "\n", { mode: 0o600 });
@@ -121,6 +123,7 @@ function writeRaw(entries: RawEntry[], opts: { keepBackup?: boolean } = {}): voi
   } catch {
     /* not supported on this system */
   }
+  restrictFile(tmp); // Windows ACL before the rename, so the key file is never readable by others (security review 2026-12-15)
   renameSync(tmp, f);
   if (opts.keepBackup === false) rmSync(f + ".bak", { force: true });
 }
