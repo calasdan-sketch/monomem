@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-15
+
 ### Security
 - `files` and `claims` on a new note are refused from remote connections (REST keys, MCP over HTTP, OAuth) with one fixed message. Before, a remote key could make the server run git on its own folder and tell folders, tracked files and symlinks apart from the error text.
 - Attestations are v3: they also sign sensitivity, confidence, the replaced-by link and a hash of the note's history. v1/v2 backups still restore and stay verified, but what v2 did not sign is not trusted (a `public` label is raised to `internal`, the replaced-by link is not restored). `MONOMEM_ATTEST_MIN_VERSION=3` refuses older ones.
