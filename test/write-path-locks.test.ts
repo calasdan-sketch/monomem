@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { Store } from "../src/store.js";
 import { setProcessWriter } from "../src/actor.js";
 import { serverBusyBudgetMs, SERVER_BUSY_TIMEOUT_MS } from "../src/db-problem.js";
+import { setBusyBudget } from "../src/store/write-lock.js";
 
 /** A child that commits every ~60 ms for `ms` and never leaves the lock free in between (COMMIT + BEGIN in one exec). */
 function crowd(file: string, ms: number): ChildProcess {
@@ -52,7 +53,8 @@ test("an agent's create rides out a crowd that keeps committing (the flood count
 });
 
 test("a server store (busyBudgetMs = its wait) refuses within ONE wait even while others keep committing", async () => {
-  const { dir, file, store } = freshStore(1000, { busyBudgetMs: 0 });
+  const { dir, file, store } = freshStore(1000);
+  setBusyBudget(store.db, 0);
   const holder = crowd(file, 5000);
   try {
     await new Promise((r) => holder.stdout!.once("data", r));

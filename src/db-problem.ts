@@ -1,6 +1,6 @@
 import { Store } from "./store.js";
 import { missingKeyFile } from "./errors.js";
-import { busyBudgetMs } from "./store/write-lock.js";
+import { busyBudgetMs, setBusyBudget } from "./store/write-lock.js";
 // A database that will not open: say which file, what likely happened, and what to do, in plain words.
 export function describeDbFailure(path: string, err: unknown): { problem: string; fix: string } {
   const msg = err instanceof Error ? err.message : String(err);
@@ -48,7 +48,10 @@ export function serverBusyBudgetMs(env: NodeJS.ProcessEnv = process.env): number
 /** Open the database for a server; if it cannot be opened, say why and what to do, and stop (instead of a stack trace). */
 export function openStoreOrExit(path: string, opts: { busyTimeoutMs?: number; busyBudgetMs?: number } = {}): Store {
   try {
-    return new Store(path, opts);
+    const store = new Store(path, opts);
+    // The budget is kept beside the connection, not in Store (src/store.ts is at its size limit; see file-size-ratchet).
+    if (opts.busyBudgetMs !== undefined) setBusyBudget(store.db, opts.busyBudgetMs);
+    return store;
   } catch (e) {
     const d = describeDbFailure(path, e);
     console.error(`[monomem] ${d.problem}`);
