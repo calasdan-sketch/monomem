@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-17
+
 ### Added
 - `monomem rollback --rehearse`: a practice run of the undo on a copy of your store. A throwaway note, an overwrite by a second app, a rollback, then a check that the first text and its author came back. Your real notes are only read. Exit 0 only when every check held.
 - A writer rollback preview ends with "Read by": other apps recorded reading the notes it archives or puts back since the start time, with note ids and session ids, so you know whose work to check. `read_by` in the JSON (CLI, REST, `memory_rollback`). Only recorded reads; with the access log off the preview says the readers are unknown.

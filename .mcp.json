@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "monomem@1.11.0",
+        "monomem@1.12.0",
         "mcp"
       ],
       "env": {
