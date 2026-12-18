@@ -164,6 +164,30 @@ under the write lock and refuses if anything differs from the preview; it applie
 CLI shows the preview and asks you to type yes (`--yes` skips the question; without a terminal and without `--yes` it only
 previews). Each rollback writes an audit entry.
 
+### Who read the notes before the rollback
+
+A rollback takes the writer's notes away. It does not undo what another app did after reading them. So the preview ends with a
+**Read by** list: every other app recorded reading a note the plan archives or puts back, since the start time, with the note ids,
+the last read and, for a session start that showed a note, the session id. Those are the apps and sessions to go and check;
+`monomem why <id> --touched` shows what each saved afterwards. The JSON preview carries the same list as `read_by`.
+
+Limits: only recorded reads are listed (reads are kept for `MONOMEM_ACCESS_LOG_DAYS`; with `0` nothing is recorded and the preview
+says so), your own reads from the terminal and the dashboard are not recorded, and a note the writer *changed* may have been read
+between the start time and the change, when it still held the earlier text. It is the set to check, not proof the app used the note.
+
+### Try the undo first
+
+```
+monomem rollback --rehearse
+```
+
+A practice run on a **copy** of your store (your real notes are only read; the copy is deleted afterwards). A first app saves a
+throwaway note, a second app overwrites it and the run checks the bad text really is current, a third app is recorded reading it,
+then the second app is rolled back through the same preview-and-confirm path as the real command. The run then checks that the
+first text and its author are back, that the second app's own note is archived, and that the plan named the reader. Each check
+prints what it found; exit 0 only when all held. It shows the undo works on this computer with your settings. It does not test
+whether your own notes still have the history a real rollback needs: the real preview tells you that, per note.
+
 Also over REST (admin): `POST /rollback/preview { writer, since, include_conflicts? }` and `POST /rollback/confirm { token }`; and
 the MCP tool `memory_rollback` (admin, operator-only: not available over stdio unless `MONOMEM_STDIO_ADMIN_TOOLS=1`, and only
 under `MONOMEM_TOOLS=all` or when named). Pinned notes and notes in approve-first namespaces are rolled back from the CLI only

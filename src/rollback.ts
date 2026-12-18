@@ -30,6 +30,7 @@ import { safe } from "./supersede-text.js";
 import { maybeEmbed } from "./search-service.js";
 import { nameIs, nameIsSql, nearWriter, stdioFamily, suggestWriter } from "./trust.js";
 import { stateOf, TASK_TAG, TAG_CLAIM, TAG_LEASE } from "./task-core.js";
+import { readersText, rollbackReaders, type RollbackReader } from "./rollback-readers.js";
 
 const TOKEN_DOMAIN = "rollback-v1";
 /** How many lines of each list the plain-text preview prints (the JSON always has all of them). */
@@ -81,6 +82,8 @@ export interface RollbackPreview extends RollbackPlan {
   token: string;
   expires_at: string;
   expires_in_seconds: number;
+  /** Other apps recorded reading the notes this plan archives or puts back, since the start time: whose work to check (rollback-readers.ts). */
+  read_by: RollbackReader[];
   /** Set when the name matched nothing but its stamped form did (`cursor` -> `stdio:cursor`). Never applied on its own. */
   did_you_mean?: { writer: string; notes: number };
 }
@@ -264,7 +267,7 @@ export function gate(caller: Caller): string[] | undefined {
   return caller.ownNamespace !== undefined ? [caller.ownNamespace] : undefined;
 }
 
-function previewText(p: RollbackPlan, ttl: number, how: string, hint?: { writer: string; notes: number }): string {
+function previewText(p: RollbackPlan, ttl: number, how: string, hint?: { writer: string; notes: number }, readers: RollbackReader[] = []): string {
   const line = (x: { id: number; namespace: string; title: string; pinned?: true }): string =>
     `note ${x.id} [${safe(x.namespace, 40)}] "${safe(x.title, 80)}"${x.pinned ? " (PINNED)" : ""}`;
   const list = <T,>(rows: T[], f: (r: T) => string): string[] => [
@@ -292,6 +295,7 @@ function previewText(p: RollbackPlan, ttl: number, how: string, hint?: { writer:
   if (p.skipped.length) out.push(`Skipped ${p.skipped.length} note(s):`, ...list(p.skipped, (s) => `${line(s)}: ${s.reason.replace(/_/g, " ")}, ${s.detail}`));
   // An empty plan has nothing to confirm: no code, no --yes line (round-2 ease of use: "add --yes to go ahead" with nothing to do misled).
   if (p.actions.length === 0) return out.join("\n");
+  out.push(...readersText(p, readers));
   out.push(
     "Nothing is deleted: archived notes come back with `monomem restore <id>`, and each restored note keeps the text it replaces in its history " +
       "(`monomem history restore <id> <version>` undoes it).",
@@ -314,6 +318,7 @@ export function rollbackPreview(
   // Counted within the caller's namespaces only, so the hint reveals nothing a preview of that name would not.
   const count = (w: string): number => store.rollbackCandidates(w, false, since, namespaces).length;
   const hint = plan.actions.length === 0 && plan.skipped.length === 0 ? suggestWriter(writer, count) ?? nearWriter(writer, store.writerNames(), count) : undefined;
+  const readers = rollbackReaders(store, plan, namespaces);
   const ttl = supersedeTtlSeconds();
   const expMs = Date.now() + ttl * 1000;
   const token = store.mintToken(TOKEN_DOMAIN, {
@@ -328,7 +333,8 @@ export function rollbackPreview(
   return {
     ok: true,
     ...plan,
-    warning: previewText(plan, ttl, howToConfirm.replace("{token}", token), hint),
+    read_by: readers,
+    warning: previewText(plan, ttl, howToConfirm.replace("{token}", token), hint, readers),
     ...(hint ? { did_you_mean: hint } : {}),
     token,
     expires_at: new Date(expMs).toISOString(),

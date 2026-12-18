@@ -298,8 +298,18 @@ export async function rollbackCli(store: Store, args: string[], io: CliIO, calle
   try {
     // --dry-run = the preview only (what rollback does without --yes anyway); taken out here so no other command accepts it silently.
     const dryRun = args.includes("--dry-run");
-    const { flags } = parseArgs(args.filter((a) => a !== "--dry-run"));
+    // --rehearse is taken out the same way: only rollback knows it.
+    const rehearse = args.includes("--rehearse");
+    const { flags } = parseArgs(args.filter((a) => a !== "--dry-run" && a !== "--rehearse"));
     if (dryRun) flags["dry-run"] = true;
+    if (rehearse) {
+      // A practice run on a copy: nothing here touches the store this command was opened on.
+      const { runRehearsal, renderRehearsal } = await import("./rollback-rehearsal.js");
+      const { DB_PATH } = await import("./config.js");
+      const r = await runRehearsal(process.env.MONOMEM_DB_PATH || DB_PATH);
+      io.out(flags.json === true ? JSON.stringify(r, null, 2) : renderRehearsal(r));
+      return r.ok ? 0 : 1;
+    }
     if (flags.note !== undefined) return (await import("./cli/forensics.js")).noteRollbackCli(store, flags, io, caller);
     const json = flags.json === true;
     if (!s(flags.writer)?.trim() && !json) {
