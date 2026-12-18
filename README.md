@@ -45,7 +45,7 @@ Want to look before you set anything up? `npx monomem demo` runs a short tour in
 - **You can see who wrote what.** Every note records which app saved it and when, and keeps its earlier versions. `monomem open` shows your notes in the browser.
 - **Suspicious notes wait for you.** If an agent tries to save something that looks like a planted instruction (for example, text copied from a web page that says "ignore your previous instructions"), the note is held until you approve or reject it. Text that looks like a password or API key is refused. `monomem review` lists what is waiting.
 - **Agents cannot quietly overwrite.** An agent can suggest replacing an old note, but a person confirms it.
-- **Undo one agent.** If one app wrote rubbish, `monomem rollback --writer <name> --since 2h` takes back what it wrote in the last two hours. It shows the plan first.
+- **Undo one agent.** If one app wrote rubbish, `monomem rollback --writer <name> --since 2h` takes back what it wrote in the last two hours. It shows the plan first. The plan also lists which other apps read those notes, so you know whose work to check, and `monomem rollback --rehearse` tries the whole undo on a copy first.
 - **A health grade.** `monomem check` gives one grade, A to F, and says why.
 - **It stays on your computer.** No cloud account, no API keys, no AI model deciding what gets saved. By default Monomem makes no outbound connection; the only ones are those you start or set up yourself: `monomem update`, and an embeddings, summarizer or lint-model address you set.
 

@@ -127,6 +127,12 @@ const EXPECTED_SITES: Record<string, string[]> = {
     "operator rollback compares the text it is about to restore",
     "operator rollback, only the writer name is used",
   ],
+  // `rollback --rehearse`: reads back the two throwaway notes it just wrote, on a COPY of the store that is then deleted.
+  "rollback-rehearsal.ts": [
+    "the rehearsal reads its own throwaway note on the copy",
+    "as above",
+    "as above",
+  ],
   "tasks.ts": [
     "requireTaskRef: a distrusted task reads as absent",
     "cycle check walks parent ids only",

@@ -94,7 +94,7 @@ function visibleTo(store: Store, opts: TouchedOpts): (id: number) => NoteRecord 
 }
 
 /** Every recorded read of the note: the access log's note ids and the session-start receipts. */
-function readsFor(store: Store, id: number, namespaces?: string[]): TouchedRead[] {
+export function readsFor(store: Store, id: number, namespaces?: string[]): TouchedRead[] {
   const db = store.captureDb();
   const out: TouchedRead[] = readsOf(db, id).map((r) => ({ at: r.at, reader: r.writer, via: r.tool, proof: "access log" as const }));
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_receipts'").get()) {
