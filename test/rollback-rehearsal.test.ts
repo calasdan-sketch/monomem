@@ -34,10 +34,36 @@ test("a rollback plan lists other apps that read the notes since then, not the w
 
     setProcessWriter("cli");
     const plan = rollbackPreview(store, ADMIN, { writer: "codex", since });
-    assert.deepEqual(plan.read_by, [{ reader: "cursor", notes: [note.id, made.id].sort((a, b) => a - b), last_at: at, sessions: [] }]);
+    assert.deepEqual(plan.read_by, [{ reader: "cursor", notes: [note.id, made.id].sort((a, b) => a - b), last_at: at, sessions: [], saved_after: [] }]);
     assert.match(plan.warning, /Read by 1 other app\(s\) since then/);
     assert.match(plan.warning, /cursor: notes /);
     assert.doesNotMatch(plan.warning, /early-reader/);
+  } finally {
+    store.close();
+  }
+});
+
+test("readers are sorted by what they saved after reading: the one that wrote notes comes first", async () => {
+  const store = new Store(":memory:");
+  try {
+    const since = new Date().toISOString();
+    await tick();
+    const bad = as("codex", () => store.create({ title: "deploy target", body: "render.com" }));
+    const at = new Date().toISOString();
+    // "aaa-idle" sorts first by name and read the note too, but saved nothing; "cursor" built on it.
+    recordNoteReads(store.captureDb(), at, "aaa-idle", "memory_read", [bad.id]);
+    recordNoteReads(store.captureDb(), at, "cursor", "memory_read", [bad.id]);
+    await tick();
+    const built = as("cursor", () => store.create({ title: "ci config", body: "deploy to render.com" }));
+    const old = as("claude-code", () => store.create({ title: "runbook", body: "v1" }));
+    await tick();
+    as("cursor", () => store.update(old.id, { body: "v2, deploys to render.com" }));
+
+    setProcessWriter("cli");
+    const plan = rollbackPreview(store, ADMIN, { writer: "codex", since });
+    assert.deepEqual(plan.read_by.map((r) => [r.reader, r.saved_after]), [["cursor", [built.id, old.id]], ["aaa-idle", []]]);
+    assert.match(plan.warning, /cursor: note [0-9]+, last read [^;]+; then saved 2 notes/);
+    assert.match(plan.warning, /aaa-idle: note [0-9]+, last read [^;]+; saved nothing afterwards/);
   } finally {
     store.close();
   }

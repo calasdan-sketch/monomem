@@ -169,11 +169,15 @@ previews). Each rollback writes an audit entry.
 A rollback takes the writer's notes away. It does not undo what another app did after reading them. So the preview ends with a
 **Read by** list: every other app recorded reading a note the plan archives or puts back, since the start time, with the note ids,
 the last read and, for a session start that showed a note, the session id. Those are the apps and sessions to go and check;
-`monomem why <id> --touched` shows what each saved afterwards. The JSON preview carries the same list as `read_by`.
+The list is sorted by what each reader saved afterwards: an app that created or changed notes within 12 hours of reading
+(`MONOMEM_TAINT_WINDOW_HOURS`) comes first, with those note ids, and one that "saved nothing afterwards" comes last. The notes
+the plan itself undoes are not counted. `monomem why <id> --touched` shows the detail per note. The JSON preview carries the same
+list as `read_by`, with `saved_after` per reader.
 
 Limits: only recorded reads are listed (reads are kept for `MONOMEM_ACCESS_LOG_DAYS`; with `0` nothing is recorded and the preview
 says so), your own reads from the terminal and the dashboard are not recorded, and a note the writer *changed* may have been read
-between the start time and the change, when it still held the earlier text. It is the set to check, not proof the app used the note.
+between the start time and the change, when it still held the earlier text. It is the set to check, not proof the app used the note: "saved afterwards" means it wrote after reading, and work an app did
+outside Monomem (code, files) is not seen.
 
 ### Try the undo first
 
