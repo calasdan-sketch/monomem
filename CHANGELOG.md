@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-18
+
 ### Changed
 - The "Read by" list on a rollback plan is sorted by what each reader saved afterwards: an app that created or changed notes within 12 hours of reading (the `MONOMEM_TAINT_WINDOW_HOURS` window) comes first, with the note ids; one that saved nothing is marked so and comes last. `saved_after` in the JSON. It means the app wrote after reading, not that it used the note, and work done outside Monomem is not seen.
 
