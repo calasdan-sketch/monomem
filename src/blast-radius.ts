@@ -159,6 +159,26 @@ function writesIn(store: Store, w: Window): Array<{ id: number; at: string; chan
   return [...created.map((r) => ({ ...r, change: "created" as const, by: w.reader })), ...changed.map((r) => ({ ...r, change: "changed" as const, by: w.reader }))];
 }
 
+/** The hours after a read in which the reader's writes count as "saved after reading" (the taint window, 12 when it is off). */
+export function savedAfterHours(): number {
+  return taintWindowHours() > 0 ? taintWindowHours() : 12;
+}
+
+/**
+ * Ids of the notes the readers behind `reads` created or changed after reading, each within savedAfterHours() of its last read
+ * (a session: notes written in it after its start). Confined to `namespaces` when given. Ids only; "likely", not proof.
+ */
+export function savedAfterReads(store: Store, reads: TouchedRead[], namespaces?: string[]): number[] {
+  const sorted = [...reads].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const ids = new Set<number>();
+  for (const w of windowsOf(sorted, savedAfterHours())) for (const r of writesIn(store, w)) ids.add(Number(r.id));
+  if (!ids.size || !namespaces) return [...ids].sort((a, b) => a - b);
+  const rows = store.db
+    .prepare("SELECT id FROM notes WHERE id IN (SELECT value FROM json_each(?)) AND namespace IN (SELECT value FROM json_each(?)) ORDER BY id")
+    .all(JSON.stringify([...ids]), JSON.stringify(namespaces)) as Array<{ id: number }>;
+  return rows.map((r) => Number(r.id));
+}
+
 /** Tasks a reader claimed in its window (the claim tag records who and when). */
 function claimsIn(store: Store, windows: Window[], namespaces?: string[]): Array<{ task: NoteRecord; by: string; at: string }> {
   const readers = windows.filter((w) => !w.session_id);
@@ -181,7 +201,7 @@ function claimsIn(store: Store, windows: Window[], namespaces?: string[]): Array
 /** The whole answer for one note the caller may already see. */
 export function noteTouched(store: Store, root: NoteRecord, opts: TouchedOpts): Touched {
   const see = visibleTo(store, opts);
-  const hours = taintWindowHours() > 0 ? taintWindowHours() : 12;
+  const hours = savedAfterHours();
   const reads = readsFor(store, root.id, opts.namespaces);
   let hidden = 0;
   const built: TouchedNote[] = [];
