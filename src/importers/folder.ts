@@ -25,7 +25,7 @@ import { addWriterClaims, capClaim, forgetHeld, heldOutcome, holdIsFrom, mergeHe
 import { contentHash } from "../sync-hash.js";
 import { folderMapKey, readFolderMap, type FolderMapEntry as Entry } from "../sync/folder-map.js";
 import { claimOf, hasField, headerClaim, headerDate, type WriterClaim } from "../sync/writers.js";
-import { CONFLICT_COPY, fileContent, isOurFile, parseNoteFile } from "../sync.js";
+import { CONFLICT_COPY, fileContent, isOurFile, isPlainCopyFile, parseNoteFile, PLAIN_COPY_FILE } from "../sync.js";
 import { ORIGIN_DECLARED, ORIGIN_PREFIX } from "../taint.js";
 import { gitPathKey, gitWriters } from "./git-writers.js";
 
@@ -239,6 +239,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     }
     const parsed = parseNoteFile(read.text);
     const { fm } = parsed;
+    if (isPlainCopyFile(parsed) && fm.origin === store.storeId()) return push("skipped", { detail: PLAIN_COPY_FILE });
     if (isOurFile(parsed)) return push("skipped", { detail: "it already has a Monomem header (from an export or a plain `import --dir`); plain `monomem import --dir` reads it" });
 
     const folders = rel.split("/").slice(0, -1);

@@ -460,6 +460,17 @@ export function isOurFile(p: ParsedFile): boolean {
 }
 
 /**
+ * A file of the daily readable copy (plain-copy.ts writes a `copy_hash` line into each). For the store that wrote it the
+ * copy goes one way, out: both imports leave such a file alone and say so, where "this store never exported it" and
+ * "plain import reads it" each pointed at the other. Another store, or this one after it lost the note, still takes the
+ * file in: that is the way back without the database.
+ */
+export function isPlainCopyFile(p: ParsedFile): boolean {
+  return isOurFile(p) && typeof p.fm.copy_hash === "string";
+}
+export const PLAIN_COPY_FILE = "a file of the daily readable copy (monomem backup --plain); that copy is one way, so nothing in it is brought in. To edit notes as files: monomem export --format md --dir <folder>";
+
+/**
  * The note content a file stands for. Title: front-matter, else a leading
  * "# Heading", else the filename. Namespace: front-matter, else the folder.
  */
@@ -804,7 +815,9 @@ export async function importMarkdown(
     // A file may only claim a note of this store that this store exported or
     // merged; otherwise any dropped-in file could overwrite any local note.
     if (local && origin === self && store.syncBase(local.id) === null) {
-      push("rejected", { detail: `claims note #${local.id} of this store, which this store never exported` });
+      // This store's own daily readable copy: still not brought in, and "one way" says more than "never exported".
+      if (isPlainCopyFile(parsed)) push("skipped", { id: local.id, detail: PLAIN_COPY_FILE });
+      else push("rejected", { detail: `claims note #${local.id} of this store, which this store never exported` });
       continue;
     }
     // Merge base: what THIS store last synced for the note; the file's own

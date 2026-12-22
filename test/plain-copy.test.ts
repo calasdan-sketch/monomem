@@ -15,6 +15,7 @@ import { createApiServer } from "../src/api.js";
 import { mintLoginCode } from "../src/login-code.js";
 import { PROJECT_ROOT } from "../src/config.js";
 import { exportMarkdown, importMarkdown } from "../src/sync.js";
+import { importFolder } from "../src/importers/folder.js";
 import { deletePlainCopy, plainCopyDir, plainFileCount, runPlainCopy } from "../src/plain-copy.js";
 import { readPlainCopyStatus, readUiSettings, updateUiSettings } from "../src/ui/settings.js";
 import { needsYou } from "../src/ui/needs-you.js";
@@ -134,6 +135,64 @@ describe("daily plain copy", () => {
       const bad = await w.run(DAY2, { MONOMEM_EXPORT_MAX_SENSITIVITY: "publik" }, true);
       assert.match(bad.error ?? "", /MONOMEM_EXPORT_MAX_SENSITIVITY must be/);
       assert.ok(priv.id);
+    } finally {
+      w.done();
+    }
+  });
+
+  test("notes brought in with import --dir: the claimed writers are in the copy, a distrusted one keeps the note out, a second look writes nothing", async () => {
+    const w = scratch();
+    const src = mkdtempSync(join(tmpdir(), "mm-plain-src-"));
+    try {
+      mkdirSync(join(src, "codex"));
+      mkdirSync(join(src, "mallory"));
+      writeFileSync(join(src, "codex", "plan.md"), "The plan, written by codex.");
+      writeFileSync(join(src, "codex", "shared.md"), "---\nauthor: codex\ncontributors:\n  - dana\n---\nWritten by two.");
+      writeFileSync(join(src, "mallory", "trap.md"), "MALLORYTEXT");
+      const r = await importFolder(w.store, src, { writerFrom: "folder" });
+      assert.equal(r.counts.created, 3);
+      w.store.distrustAdd("*", "mallory");
+
+      const first = await w.run();
+      assert.deepEqual([first.notes, first.written, first.left_out], [2, 2, { hidden_writer: 1 }]);
+      assert.doesNotMatch(w.files().map((f) => readFileSync(join(w.root, f), "utf8")).join("\n"), /MALLORYTEXT/);
+      assert.match(w.read("plan"), /codex/, "the writer the import claimed is named in the readable file");
+      assert.match(w.read("shared"), /\ncopy_hash: "[0-9a-f]{16}"\n---\n/, "the hash line is still the last line of the header");
+
+      // The same notes again, and the files as written: nothing is rewritten, nothing is taken for a hand edit.
+      const second = await w.run(DAY2);
+      assert.deepEqual([second.notes, second.written, second.removed, second.moved ?? 0], [2, 0, 0, 0]);
+      assert.equal(existsSync(join(w.root, ".kept")), false);
+
+      // Distrusting a writer afterwards takes that writer's file out at the next refresh.
+      w.store.distrustAdd("*", "codex");
+      const third = await w.run(DAY3);
+      assert.deepEqual([third.notes, w.files().length], [0, 0]);
+    } finally {
+      rmSync(src, { recursive: true, force: true });
+      w.done();
+    }
+  });
+
+  test("pointing an import at the copy folder brings nothing in, changes no file, and says the copy is one way", async () => {
+    const w = scratch();
+    try {
+      w.store.create({ title: "Release cadence", body: "Ship weekly on Thursdays.", namespace: "work" });
+      w.store.create({ title: "Package manager", body: "pnpm" });
+      await w.run();
+      const before = w.files().map((f) => readFileSync(join(w.root, f), "utf8"));
+      const plain = await importMarkdown(w.store, w.root);
+      assert.deepEqual([plain.counts.skipped, plain.counts.rejected, plain.counts.created, plain.counts.updated], [2, 0, 0, 0]);
+      assert.match(plain.entries[0].detail ?? "", /daily readable copy/);
+      for (const opts of [{ writer: "codex" }, { keepFiles: true }, { writerFrom: "folder" as const }]) {
+        const r = await importFolder(w.store, w.root, opts);
+        assert.deepEqual([r.counts.skipped, r.counts.created], [2, 0], JSON.stringify(opts));
+        assert.match(r.entries.find((e) => e.action === "skipped")?.detail ?? "", /daily readable copy/);
+      }
+      assert.equal(w.store.list().notes.length, 2);
+      assert.deepEqual(w.files().map((f) => readFileSync(join(w.root, f), "utf8")), before);
+      const again = await w.run(DAY2);
+      assert.deepEqual([again.notes, again.written, again.removed], [2, 0, 0]);
     } finally {
       w.done();
     }
