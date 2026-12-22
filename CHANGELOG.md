@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-22
+
 ### Added
 - A daily readable copy: `monomem backup --plain on` keeps your notes as plain Markdown files in `<data>/backups/plain-notes`, next to the database backups, refreshed once a day by the server or a connected app, so you can read them without Monomem. Also a switch in the dashboard's Settings, and `MONOMEM_PLAIN_COPY=on` (Docker too). `--plain now`, `--plain status`, `--plain off [--delete]`.
   - Off by default: the files are not encrypted. An encrypted store, and including private notes, need a typed yes in a terminal.
@@ -26,6 +28,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Approving the held side of a sync conflict turned a `private` note into an `internal` one. It keeps its label.
 - `monomem review held` printed the held text with any terminal control codes in it, so a hostile text could repaint the screen you decide on. They are shown as `?`.
 - `import --dir`: a writer named in `writer:`, `author:` and similar fields was dropped without a word; so were header lines a note has no field for (now kept under its text) and capitalised ones such as `Title:`; a file starting with a byte-order mark (some Windows tools) lost its whole header into the note's text; a file of yours with its own `origin:` and `id:` lines was taken for one of Monomem's; `--namespace` was accepted and ignored; `.md` files more than one folder down were skipped without a word.
+- `import --dir --writer-from git` in a folder that is not a git repository: the refusal came back while one git process was still running in that folder, so on Windows the folder could not be renamed or removed for a moment.
 
 ## [1.12.1] - 2026-12-18
 
