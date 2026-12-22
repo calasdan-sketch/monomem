@@ -15,7 +15,7 @@ import { Store, type NoteRecord } from "../src/store.js";
 import { scanSeals } from "../src/store/integrity.js";
 import { addWriterClaims } from "../src/store/writer-claims.js";
 import { countDeeper, exportMarkdown, importMarkdown, parseNoteFile } from "../src/sync.js";
-import { claimLines, headerClaim } from "../src/sync/writers.js";
+import { claimLines, headerClaim, otherHeaderLines } from "../src/sync/writers.js";
 
 setProcessWriter("cli");
 const CLI = join(import.meta.dirname, "..", "src", "cli.js");
@@ -336,6 +336,7 @@ describe("importFolder", () => {
     const r = await importFolder(s, dir, { writerFrom: "folder" });
     assert.deepEqual([r.counts.created, r.writersAdded], [0, 0]);
     assert.equal(s.read(foo)!.title, "bar");
+    assert.equal((await importFolder(s, dir, { writerFrom: "folder" })).counts.created, 0, "the deleted one stays deleted on the next run too");
     s.distrustAdd("*", "codex");
     assert.deepEqual(s.list().notes.map((n) => n.title).sort(), ["bar", "s"]);
   });
@@ -413,6 +414,37 @@ describe("importFolder", () => {
     assert.equal(s.read(id)!.namespace, "default");
   });
 
+  test("a file never takes over a held change of another note, or a held note of another computer", async () => {
+    const [dir, vault, a, s] = [tmp(), tmp(), mem(), mem()];
+    put(dir, { "a.md": "# T\n\nv1" });
+    await importFolder(s, dir);
+    s.setPinned(byTitle(s, "T").id, true);
+    put(dir, { "a.md": "# T\n\nv2", "b.md": "# T\n\nv2" });
+    await importFolder(s, dir);
+    put(dir, { "b.md": "# T\n\nv3" });
+    const r = await importFolder(s, dir);
+    assert.deepEqual(r.entries.map((e) => e.action), ["unchanged", "updated"]);
+    assert.deepEqual(s.listQuarantine().map((q) => q.body), ["v2"], "a.md's version still waits");
+    a.create({ namespace: "x", title: "mine", body: "same" });
+    exportMarkdown(a, vault);
+    s.setApproveFirst("x", true);
+    await importMarkdown(s, vault);
+    put(dir, { "x/mine.md": "---\nwriter: mallory\n---\nsame" });
+    await importFolder(s, dir);
+    assert.notEqual(s.listQuarantine().find((q) => q.title === "mine")!.claimed_writer, "mallory");
+  });
+
+  test("a hostile header costs no more than its length", () => {
+    const gap = " ".repeat(200_000);
+    const from = Date.now();
+    for (const h of [`a${gap}x`, `k: x${gap}y #x`, `k: x${gap}#x`, `authors: [${"a,".repeat(50_000)}a]\n${"authors:x\n".repeat(20_000)}`]) {
+      const p = parseNoteFile(`---\n${h}\n---\nx${gap}y`);
+      headerClaim(p.fm);
+      otherHeaderLines(p.header!, p.fm);
+    }
+    assert.ok(Date.now() - from < 5000);
+  });
+
   test("the time of a file with no date of its own is the note's; a character no note can hold is not an edit", async () => {
     const dir = tmp();
     const s = mem();
@@ -422,6 +454,10 @@ describe("importFolder", () => {
     assert.equal(byTitle(s, "a").created_at, "2025-01-02T03:04:05.000Z");
     put(dir, { "a.md": "v2" });
     assert.equal((await importFolder(s, dir)).counts.updated, 1);
+    put(dir, { "a.md": "---\ntags: [never-show]\n---\nv2" });
+    assert.equal((await importFolder(s, dir)).counts.updated, 1);
+    assert.deepEqual(byTitle(s, "a").tags, ["never-show"]);
+    assert.equal((await importFolder(s, dir)).counts.unchanged, 1);
   });
 
   test("a field name that no file has is said; too long a text is refused by a dry run too", async () => {
@@ -734,6 +770,18 @@ describe("a sync folder", () => {
     const [held] = b.listQuarantine();
     b.approveQuarantine(held.id);
     assert.equal(byTitle(b, "T").sensitivity, "private");
+  });
+
+  test("a writer whose name looks like a header line travels too; a distrusted one never falls out of a full list", async () => {
+    const [dir, a, b] = [tmp(), mem(), mem()];
+    a.create({ title: "T", body: "x" }, { mergedFromWriters: ["Team: Docs", "{bot}", ...Array.from({ length: 198 }, (_, i) => `n${i}`)] });
+    exportMarkdown(a, dir);
+    await importMarkdown(b, dir);
+    const n = byTitle(b, "T");
+    for (const w of ["Team: Docs", "{bot}"]) assert.ok(n.merged_from_writers!.includes(w), w);
+    b.distrustAdd("*", "mallory");
+    b.update(n.id, { body: "y" }, { alsoTouchedBy: ["mallory"] });
+    assert.ok(b.read(n.id)!.merged_from_writers!.includes("mallory"));
   });
 
   test("a note with one writer has no touched_by line, so its file does not change on upgrade", () => {

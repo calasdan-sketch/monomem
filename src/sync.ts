@@ -298,6 +298,18 @@ export function renderNoteFile(
   return `---\n${lines.join("\n")}\n---\n${lf(note.body)}\n`;
 }
 
+/** Where a comment starts after a value (` # ...`), outside quotes; -1: there is none. */
+function commentAt(v: string): number {
+  const quote = v[0] === '"' || v[0] === "'" ? v[0] : "";
+  let i = 1;
+  if (quote) {
+    while (i < v.length && v[i] !== quote) i += quote === '"' && v[i] === "\\" ? 2 : 1;
+    if (i >= v.length) return -1;
+  }
+  for (i = v.indexOf("#", i); i > 0; i = v.indexOf("#", i + 1)) if (/\s/.test(v[i - 1]) && (i + 1 === v.length || /\s/.test(v[i + 1]))) return i;
+  return -1;
+}
+
 /** Parse one YAML-ish scalar / flow sequence written by us or by a human. */
 function parseValue(raw: string): unknown {
   const v = raw.trim();
@@ -317,8 +329,8 @@ function parseValue(raw: string): unknown {
       .filter(Boolean);
   }
   // `codex # the builder`: a comment after a value. "Issue #12" is not one, although strict YAML would cut it there.
-  const comment = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|\[[^\]]*\]|[^"'[{].*?)\s+#(?:\s.*)?$/.exec(v);
-  if (comment) return parseValue(comment[1]);
+  const cut = commentAt(v);
+  if (cut > 0) return parseValue(v.slice(0, cut));
   if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
   return v;
 }
@@ -447,7 +459,7 @@ export function fileContent(parsed: ParsedFile, file: string, dir: string): Note
   if (isOurFile(parsed)) return { namespace, title, body, tags: normTags(fm.tags) };
   // Someone else's file: header lines a note has no field for (`auditor: claude`, `reason: no tests`) go under the text, not away.
   const more = otherHeaderLines(parsed.header ?? "", fm);
-  if (more) body = [body.replace(/\s+$/, ""), `From the file's header:\n${more}`].filter(Boolean).join("\n\n");
+  if (more) body = [body.trimEnd(), `From the file's header:\n${more}`].filter(Boolean).join("\n\n");
   return { namespace, title, body, tags: normTags(typeof fm.tags === "string" ? fm.tags.split(",") : fm.tags) };
 }
 

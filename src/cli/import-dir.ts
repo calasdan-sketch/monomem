@@ -1,6 +1,6 @@
 // `monomem import --dir <folder>`. Plain: merge a sync folder back (sync.ts; files get a Monomem header). With --keep-files or a
 // --writer option: bring in a folder that belongs to you and your other tools, without writing to it (importers/folder.ts).
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { errorLine, str } from "./shared.js";
 import { HEADER_LINE } from "../sync/writers.js";
@@ -59,13 +59,33 @@ export async function importDirCmd(dbPath: string, flags: Flags): Promise<void> 
   }
 }
 
+/** Is the process that wrote this lock still there? */
+function running(lock: string): boolean {
+  try {
+    const pid = Number(readFileSync(lock, "utf8"));
+    if (!(pid > 0)) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM"; // someone else's process
+  }
+}
+
 /** Two folder imports at the same time would each bring in the same new files. */
 async function oneAtATime(dbPath: string): Promise<() => void> {
-  const { acquireLock, releaseLock } = await import("../runner.js");
   const { ValidationError } = await import("../store.js");
   const lock = join(dirname(dbPath), "import-folder.lock");
-  if (!acquireLock(lock)) throw new ValidationError(`another folder import is running; try again when it is done (if none is, delete ${lock})`);
-  return () => releaseLock(lock);
+  mkdirSync(dirname(lock), { recursive: true });
+  for (let again = true; ; again = false) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      return () => rmSync(lock, { force: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      if (!again || running(lock)) throw new ValidationError(`another folder import is running; try again when it is done (if none is, delete ${lock})`);
+      rmSync(lock, { force: true }); // left behind by an import that was stopped
+    }
+  }
 }
 
 async function vault(store: import("../store.js").Store, dir: string, flags: Flags): Promise<void> {

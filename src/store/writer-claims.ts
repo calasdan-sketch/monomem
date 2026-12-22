@@ -77,8 +77,12 @@ export function forgetHeld(s: Store, id: number): void {
   deleteMeta(s, heldKey(id));
 }
 
-/** Was this held write made by an import (and not by a person's or an app's own save)? */
-export const isImportHold = (s: Store, id: number): boolean => Number((s.db.prepare("SELECT imported_unverified AS u FROM quarantine WHERE id = ?").get(id) as { u: number } | undefined)?.u ?? 0) === 1;
+/** Whose held write is this: a new note from the file with this source, a change of some note, or something else (an app's save, a synced note)? */
+export function holdIsFrom(s: Store, id: number, source: string): "this file" | "an edit" | "other" {
+  const q = s.db.prepare("SELECT op, source, imported_unverified AS u, sync_origin AS o FROM quarantine WHERE id = ?").get(id) as { op: string; source: string | null; u: number; o: string | null } | undefined;
+  if (q?.op === "update") return "an edit";
+  return q && Number(q.u) === 1 && q.o === null && q.source === source ? "this file" : "other";
+}
 
 /**
  * Add claimed names to a note that is already here (its text did not change): the writer set grows, and the claimed writer is

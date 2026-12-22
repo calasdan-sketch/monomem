@@ -26,14 +26,14 @@ export function claimNames(raw: string): string[] {
 }
 
 /** One name in a header value: a text, or (as YAML has it) the `name:` of an entry. Other entries (`email: ...`) are not names. */
-function oneName(x: unknown): string {
-  if (x && typeof x === "object" && !Array.isArray(x)) return oneName((x as { name?: unknown }).name);
+function oneName(x: unknown, inList: boolean): string {
+  if (x && typeof x === "object" && !Array.isArray(x)) return oneName((x as { name?: unknown }).name, false);
   if (typeof x !== "string") return "";
   const s = x.slice(0, 300).trim();
   const flow = /^\{(?:.*[,\s])?name\s*:\s*["']?([^,"'}]+)/i.exec(s);
   if (flow) return cleanWriter(flow[1].trim());
   if (s.startsWith("{")) return "";
-  const entry = /^([a-z_-]+)\s*:\s+(.*)$/i.exec(s);
+  const entry = inList && /^([a-z_-]+)\s*:\s+(.*)$/i.exec(s);
   return cleanWriter(entry ? (/^name$/i.test(entry[1]) ? entry[2].trim().replace(/^(["'])(.*)\1$/, "$2") : "") : s);
 }
 
@@ -42,7 +42,8 @@ const MAX_HEADER_NAMES = 20;
 
 /** A header value as names: one text, or a list of texts. Anything else names nobody, and so does a key pasted as a name. */
 function namesIn(v: unknown, max: number): string[] {
-  return [...new Set((Array.isArray(v) ? v : [v]).map(oneName).filter((n) => n && !nameHoldsSecret(n)))].slice(0, max);
+  const list = Array.isArray(v) ? v.slice(0, 200) : [v];
+  return [...new Set(list.map((x) => oneName(x, Array.isArray(v))).filter((n) => n && !nameHoldsSecret(n)))].slice(0, max);
 }
 
 /** "Dan <dan@example.com>" -> "Dan": a mail address is not kept. */
@@ -99,12 +100,14 @@ function fieldIsUsed(key: string, v: unknown): boolean {
 /** The header lines (with their indented or listed continuation) that no field of a note takes, as written. */
 export function otherHeaderLines(header: string, fm: Record<string, unknown>): string {
   const out: string[] = [];
+  const known = new Map<string, boolean>();
+  const used = (key: string): boolean => known.get(key) ?? known.set(key, fieldIsUsed(key, fm[key])).get(key)!;
   let keep = false;
   let empty = ""; // a field with nothing after it: kept only when lines below it are
   for (const line of header.split("\n")) {
     const m = HEADER_LINE.exec(line);
     if (m) {
-      keep = !fieldIsUsed(fieldKey(m[1]), fm[fieldKey(m[1])]);
+      keep = !used(fieldKey(m[1]));
       empty = keep && /^(?:\[\s*\]|""|'')?$/.test(m[2].trim()) ? line : "";
       if (empty) continue;
     } else if (/^\S/.test(line) && !line.startsWith("-")) keep = !line.startsWith("#");
@@ -117,7 +120,7 @@ export function otherHeaderLines(header: string, fm: Record<string, unknown>): s
 }
 
 /** One `field: value` line of a header. */
-export const HEADER_LINE = /^([\p{L}_][\p{L}\p{N}_ -]*?)\s*:\s?(.*)$/u;
+export const HEADER_LINE = /^([\p{L}_][\p{L}\p{N}_ \t-]*):\s?(.*)$/u;
 
 /** Tag the importers of other memory tools put the writer in that the other tool named. */
 export const CLAIMED_WRITER_TAG = "claimed-writer:";
@@ -126,7 +129,8 @@ export const CLAIMED_WRITER_TAG = "claimed-writer:";
 export const tagClaim = (tags: readonly string[]): WriterClaim | null => claimOf(tags.filter((t) => t.startsWith(CLAIMED_WRITER_TAG)).map((t) => t.slice(CLAIMED_WRITER_TAG.length)));
 
 /** The `touched_by` list of a file Monomem wrote. */
-export const touchedBy = (fm: Record<string, unknown>): string[] => namesIn(fm.touched_by, MAX_TAINT_NAMES);
+export const touchedBy = (fm: Record<string, unknown>): string[] =>
+  [...new Set((Array.isArray(fm.touched_by) ? fm.touched_by.slice(0, 2 * MAX_TAINT_NAMES) : []).map((x) => (typeof x === "string" ? cleanWriter(x) : "")).filter(Boolean))];
 
 /** `monomem show`: who the imported file said wrote the note, and who else touched it. No line for a note written here by one writer. */
 export function claimLines(n: NoteRecord): string[] {

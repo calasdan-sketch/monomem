@@ -20,7 +20,8 @@ import { checkNames, checkSizes } from "../security.js";
 import { DEFAULT_SENSITIVITY, parseSensitivity, sensitivityRank } from "../sensitivity.js";
 import { heldCount } from "../store/chat-feed.js";
 import { quarantineWrite } from "../store/quarantine.js";
-import { addWriterClaims, capClaim, forgetHeld, heldOutcome, isImportHold, mergeHeldClaims, noteIdsByTitle, titleKey } from "../store/writer-claims.js";
+import { cleanNoteText } from "../store/write-receipt.js";
+import { addWriterClaims, capClaim, forgetHeld, heldOutcome, holdIsFrom, mergeHeldClaims, noteIdsByTitle, titleKey } from "../store/writer-claims.js";
 import { contentHash } from "../sync-hash.js";
 import { folderMapKey, readFolderMap, type FolderMapEntry as Entry } from "../sync/folder-map.js";
 import { claimOf, hasField, headerClaim, headerDate, type WriterClaim } from "../sync/writers.js";
@@ -131,7 +132,7 @@ function readNote(root: string, file: string): { text: string; mtime: string } {
     const real = realpathSync(file);
     const way = relative(root, real);
     const now = statSync(real);
-    if (!st.isFile() || way.startsWith("..") || isAbsolute(way) || now.ino !== st.ino || now.dev !== st.dev) throw new Error("it changed place while the folder was read; import again");
+    if (!st.isFile() || way.startsWith("..") || isAbsolute(way) || now.ino !== st.ino) throw new Error("it changed place while the folder was read; import again");
     if (st.size > MAX_BYTES) throw new Error(`larger than ${MAX_BYTES / 1024 / 1024} MiB; split it`);
     return { text: readFileSync(fd, "utf8"), mtime: new Date(Math.min(st.mtimeMs, Date.now())).toISOString() };
   } finally {
@@ -251,7 +252,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     const namespace = named ? raw.namespace : opts.namespace || folders[0] || "default";
     // Marks only a person or Monomem itself may set (reviewed, task, obs.*) do not come in from someone else's file.
     const tags = raw.tags.filter((t) => t === NEVER_SHOW_TAG || !isLocalMark(t));
-    const { title, body } = raw;
+    const [title, body] = [raw.title, raw.body].map((x) => cleanNoteText(x).text); // as a note stores it, so both compare equal
     /** The file's tags, and the marks the note has here. */
     const withMarks = (n: NoteRecord): string[] => [...new Set([...tags, ...n.tags.filter((t) => isLocalMark(t) && !t.startsWith(ORIGIN_PREFIX))])];
     const outside = opts.outside === true || raw.tags.some((t) => t.startsWith(ORIGIN_PREFIX));
@@ -270,15 +271,19 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
       if (cut) writersLeftOut++;
     }
 
-    const unchanged = (n: NoteRecord, detail?: string): void => {
+    const unchanged = async (n: NoteRecord, detail?: string): Promise<void> => {
       const added = claim && !n.pinned && addWriterClaims(store, n.id, claim, { dry, correct: true });
       if (added) writersAdded++;
       const close = n.pinned || n.archived_at ? undefined : stricter(n);
-      if (close && !dry) store.update(n.id, { sensitivity: close }, { ifRev: n.rev, keepWriter: true });
+      const hide = !n.pinned && !n.archived_at && tags.includes(NEVER_SHOW_TAG) && !n.tags.includes(NEVER_SHOW_TAG);
+      if ((close || hide) && !dry) {
+        const now = store.update(n.id, { ...(close ? { sensitivity: close } : {}), ...(hide ? { tags: [...n.tags, NEVER_SHOW_TAG] } : {}) }, { ifRev: n.rev, keepWriter: true });
+        if (now) await maybeEmbed(store, now);
+      }
       if ((opts.namespace || named) && namespace !== n.namespace) otherNamespace++;
       const would = dry ? "would be " : "";
-      const what = [detail, added ? (n.imported_written_by ? `writer ${would}corrected` : `writer's name ${would}added`) : "", close ? `now ${would}labelled ${close}, as the file says` : ""].filter(Boolean).join("; ");
-      push(close ? "updated" : "unchanged", { id: n.id, detail: what });
+      const what = [detail, added ? (n.imported_written_by ? `writer ${would}corrected` : `writer's name ${would}added`) : "", close ? `${would}labelled ${close}, as the file says` : "", hide ? `${would}marked never-show, as the file says` : ""].filter(Boolean).join("; ");
+      push(close || hide ? "updated" : "unchanged", { id: n.id, detail: what });
     };
 
     // What this file became earlier. A file that was moved or renamed since is known by its text.
@@ -308,7 +313,10 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
         forget();
       } else {
         const became = heldOutcome(store, q);
-        if (became === "rejected" && (before[1] === hash || renamed)) return push("skipped", { detail: "it was held earlier and you did not approve it" });
+        if (became === "rejected" && (before[1] === hash || renamed)) {
+          if (renamed) remember(rel, [before[0], hash, hash]);
+          return push("skipped", { detail: "it was held earlier and you did not approve it" });
+        }
         if (typeof became === "number") remember(rel, (before = [became, before[1], before[1]]));
         else forget(); // an older Monomem decided it: the note it became, if any, is found by its text below
         if (!dry) {
@@ -319,22 +327,25 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     }
     const local = before ? store.read(before[0]) : null; // gate-ok: local operator import: compares text, returns nothing to a caller
     note = local;
-    if (before && !local && (before[1] === hash || renamed)) return push("skipped", { detail: "you deleted this note here; the file has not changed since" });
+    if (before && !local && (before[1] === hash || renamed)) {
+      if (renamed) remember(rel, [before[0], hash, hash]);
+      return push("skipped", { detail: "you deleted this note here; the file has not changed since" });
+    }
     if (local && before) {
-      if (before[1] === hash) return unchanged(local);
+      if (before[1] === hash) return await unchanged(local);
       if (local.archived_at) return push("skipped", { id: local.id, detail: `the file changed, but its note is archived here; bring it back with: monomem restore ${local.id}` });
       if (before[3]) dropHold(before, local.id); // whatever the file says now, its earlier version no longer waits
       const now = textHash(local);
       if (now === hash) {
         remember(rel, [local.id, hash, hash]);
-        return unchanged(local);
+        return await unchanged(local);
       }
       // The note differs from what the file had both when they last agreed and when the file was last looked at: it was edited here.
       const editedHere = now !== before[2] && now !== before[1];
       if (editedHere && hash === before[2]) {
         // The file is back at the text both had: only the note was edited.
         remember(rel, [local.id, hash, hash]);
-        return unchanged(local);
+        return await unchanged(local);
       }
       if (editedHere || local.pinned) {
         // The note stays, and the file's text waits for a person. Nothing is overwritten unseen.
@@ -360,12 +371,14 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
       const waiting = queue ? store.pendingQuarantineId(namespace, title, body, outside ? [...tags, ORIGIN_DECLARED] : tags) : null;
       // The same text already waits: as this file from a run that was stopped, or as someone's own save. Another file's hold is that file's.
       if (waiting !== null && !heldFor.has(waiting)) {
-        if (!dry && isImportHold(store, waiting)) {
+        const whose = holdIsFrom(store, waiting, source);
+        if (!dry && whose === "this file") {
           mergeHeldClaims(store, waiting, { ...claim, track: true });
           heldFor.add(waiting);
           remember(rel, [-waiting, hash, hash]);
         }
-        return push("quarantined", { detail: `already held (held write #${waiting})` });
+        // A held CHANGE of some other note does not stand for this file: it goes in on its own.
+        if (whose !== "an edit") return push("quarantined", { detail: `already held (held write #${waiting})` });
       }
       const twin = twinOf(namespace, title, hash, source);
       if (twin) {
@@ -374,7 +387,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
         note = twin;
         remember(rel, [twin.id, hash, hash]);
         if (twin.archived_at) return push("skipped", { id: twin.id, detail: `the same note is archived here; bring it back with: monomem restore ${twin.id}` });
-        return unchanged(twin, "the same note is already here");
+        return await unchanged(twin, "the same note is already here");
       }
     }
     const action = local ? "updated" : "created";
@@ -403,7 +416,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
       if (!n) return push("skipped", { detail: "the note was deleted during the import" });
       if (local && claim) addWriterClaims(store, n.id, claim, { correct: true });
       await maybeEmbed(store, n);
-      remember(rel, [n.id, hash, textHash(n)]); // what was stored: a character no note can hold is not an edit made here
+      remember(rel, [n.id, hash, textHash(n)]);
       push(action, { id: n.id });
     } catch (e) {
       if (e instanceof QuarantinedError) {

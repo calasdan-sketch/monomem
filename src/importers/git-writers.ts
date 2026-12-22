@@ -21,7 +21,7 @@ export interface GitWriters {
   shallow: boolean;
 }
 
-const SAFE = ["core.fsmonitor=false", "core.hooksPath=", "core.attributesFile=/dev/null", "log.showSignature=false", "log.mailmap=false", "log.showRoot=true", "safe.bareRepository=explicit"].flatMap((c) => ["-c", c]);
+const SAFE = ["core.fsmonitor=false", "core.hooksPath=", "core.attributesFile=/dev/null", "log.showSignature=false", "log.mailmap=false", "log.showRoot=true", "diff.relative=false", "safe.bareRepository=explicit"].flatMap((c) => ["-c", c]);
 const SAFE_ENV = { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
 const LOG_MAX_BYTES = 256 * 1024 * 1024;
 const LOG_TIMEOUT_MS = 120_000;
