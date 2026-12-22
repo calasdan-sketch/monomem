@@ -22,6 +22,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { DATA_DIR, DB_PATH, PACKAGE_VERSION } from "../config.js";
 import { selfCommand } from "../self.js";
 import { needsYou } from "../ui/needs-you.js";
+import { notesSealed, runPlainCopy } from "../plain-copy.js";
 import { readUiSettings, updateUiSettings, readBackupStatus, writeBackupStatus } from "../ui/settings.js";
 import { MANIFEST, ICON_SVG, ICON_192_PNG, ICON_512_PNG } from "../ui/assets.js";
 
@@ -179,8 +180,16 @@ export async function uiRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
     if (needLocal()) return true;
     const b = await jsonBody(req);
     if (!b) { sendJson(res, 400, { error: "invalid JSON body" }); return true; }
+    // The plain copy's limits are set at a terminal (monomem backup --plain on), not from the page: it can only be switched here.
+    if ("plain_copy_encrypted" in b || "plain_copy_max" in b) { sendJson(res, 400, { error: "Set this with  monomem backup --plain on  in a terminal." }); return true; }
+    if (b.plain_copy === "on" && notesSealed(store, DB_PATH) && !readUiSettings().plain_copy_encrypted) {
+      sendJson(res, 400, { error: "Your notes are encrypted, and plain files would hold them readable. To do it anyway, run  monomem backup --plain on  in a terminal." });
+      return true;
+    }
     try {
-      sendJson(res, 200, { settings: updateUiSettings(b) });
+      const settings = updateUiSettings(b);
+      if (b.plain_copy === "on") void runPlainCopy(store, DB_PATH, { dataDir: DATA_DIR, force: true, by: "dashboard" }); // the first copy now; a failure shows in Needs you
+      sendJson(res, 200, { settings });
     } catch (e) {
       sendJson(res, 400, { error: (e as Error).message });
     }

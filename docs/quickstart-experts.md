@@ -43,6 +43,7 @@ All optional. The complete list (a test fails if one is missing): [configuration
 | `MONOMEM_EMBEDDINGS` | off | `on`, `auto` (use Ollama when it answers) or `local`; keyword search otherwise |
 | `MONOMEM_CAPTURE` / `MONOMEM_CAPTURE_RETENTION_DAYS` | on once hooks are installed / `7` | Record prompts and tool output (redacted) / days raw events are kept |
 | `MONOMEM_AUTO_BACKUP` | on | `off` stops the daily backup |
+| `MONOMEM_PLAIN_COPY` | off | `on` also keeps the notes as plain Markdown files, refreshed daily |
 
 ## MCP over HTTP
 

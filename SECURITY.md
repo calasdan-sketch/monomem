@@ -314,6 +314,9 @@ limits, stated plainly:
   folders stay plaintext. Imported Claude Code chats (`import --from claude-code-chats`)
   get the fixed title `Chat message (sealed)` the same way; their session-id tag stays plaintext.
 - `GET /export` returns decrypted bodies, so treat exports as sensitive.
+- `monomem backup --plain on` (off by default) keeps decrypted notes as plain files in
+  `backups/plain-notes`, for anything that can read your data folder. Private notes stay out, and an
+  encrypted store is refused, until a person types yes in a terminal.
 - Details: [docs/encryption-retention.md](./docs/encryption-retention.md).
 
 ## Namespaces and tokens

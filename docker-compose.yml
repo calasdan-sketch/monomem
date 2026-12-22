@@ -21,6 +21,8 @@ services:
       MONOMEM_DB_PATH: "/data/state.db"
       # The name a tunnel reaches the server under (e.g. mybox.tail1234.ts.net); without it such requests get 403 "host not allowed".
       MONOMEM_ALLOWED_HOSTS: "${MONOMEM_ALLOWED_HOSTS:-}"
+      # "on" keeps your notes as plain, unencrypted Markdown files in /data/backups/plain-notes, refreshed once a day.
+      MONOMEM_PLAIN_COPY: "${MONOMEM_PLAIN_COPY:-}"
     volumes:
       - monomem-data:/data
     restart: unless-stopped

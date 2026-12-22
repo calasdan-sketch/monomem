@@ -61,6 +61,9 @@ the other computers learn about the forget: sealed with `sync setup`, readable i
 history if the folder is a git repository. A git repository is reached over the network at each sync (`git fetch`/`git push`
 to the address you gave); a shared folder is only read and written locally. Do not run two syncs at once on one computer.
 
+Only want a readable copy next to your backups, made by itself every day? That is `monomem backup --plain on`
+([backups.md](./backups.md#a-readable-copy-every-day-plain-files)): one way, no sync.
+
 The rest of this page is the manual way and the details.
 
 ## Plain files by hand

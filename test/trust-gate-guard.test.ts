@@ -109,6 +109,9 @@ const EXPECTED_SITES: Record<string, string[]> = {
   "health.ts": ["operator CLI, counts redaction markers only; no note content is returned or printed"],
   "llm.ts": ["the capture writer re-reads its own summary note"],
   "phase-b-cli.ts": ["local command, full local trust"],
+  // The daily plain copy (off by default): label ceiling, distrust list, archived, replaced and captured rows are all filtered in the
+  // same loop before a file is written; encrypted stores need a person's typed yes (test/plain-copy.test.ts).
+  "plain-copy.ts": ["the owner's own copy; labels, trust and kind are applied below"],
   "progressive.ts": ["access probe: readVisible decides before anything is returned"],
   // C23: what a note touched. The CLI (operator) reads every note; REST/MCP callers get readVisible plus their namespaces.
   "blast-radius.ts": ["operator path is the CLI; others go through the trust gate"],

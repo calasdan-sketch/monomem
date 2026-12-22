@@ -78,6 +78,7 @@ working at once, and a new ceiling applies to that token's next request.
 | `MONOMEM_DEFAULT_MAX_SENSITIVITY` | opt-in: a ceiling applied to every secondary token that sets none. A bad value stops the server. At start-up Monomem also warns once if any note is labelled and a secondary token has no ceiling |
 | `MONOMEM_ALLOW_PRIVATE_REMOTE` | `1` lets private notes be sent to an embeddings endpoint. Unset, private notes are not embedded (keyword search still finds them) |
 | `MONOMEM_EXPORT_MAX_SENSITIVITY` | Markdown vault export writes nothing above it and removes earlier files for such notes. `monomem export --max-sensitivity <level>` does the same for one run, for both `--format md` and `--format json`. `monomem sync --git` applies the variable too, and warns when private notes will be pushed with it unset. A bad value stops the export |
+| `monomem backup --plain on --max-sensitivity <level>` | the ceiling of the daily plain copy ([backups.md](./backups.md#a-readable-copy-every-day-plain-files)). Default `internal`: private notes stay out unless you ask for them. `MONOMEM_EXPORT_MAX_SENSITIVITY` applies too when it is stricter |
 
 Labels travel in Markdown front matter (`sensitivity:`) and in JSON exports, and are restored on
 import.

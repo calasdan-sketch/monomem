@@ -52,6 +52,7 @@ name below is one line of that report:
 | **Server log** (`server.log`, `start --log`) | No note text | Paths, ports and error messages; Monomem writes no note text there, but the file itself is plain |
 | **Backups** | Not checked by the report | A backup is a copy of the database as it was: whatever was sealed then is sealed in it, and the key is only included with `--include-key`. Pre-upgrade copies made before encryption hold plain bodies; the report counts them |
 | **Exports** | No | `monomem export` (JSON or a Markdown folder) and `GET /export` write **decrypted** bodies (see Export below) |
+| **Plain copy** (`backups/plain-notes/`, off by default) | No | `monomem backup --plain on` keeps **decrypted** notes as Markdown files, refreshed once a day. With a key it is refused until a person runs that command in a terminal and types yes. `--plain off --delete` removes the files; `.kept/` in that folder (files you changed) is yours to delete |
 | **Sync conflicts** (`sync-conflicts/` in the data folder) | No | When `sync --git` meets an edit conflict, the losing side is kept here as plain Markdown, decrypted. Delete a folder once you have checked it |
 | **Project rules files** (`AGENTS.md` / `CLAUDE.md`) | No | `monomem project-rules` copies the **decrypted** bodies of confirmed notes into the repository's rules file, which is usually committed. It prints the namespaces it drew from; without a namespace setting for the folder it draws from every namespace, so pass `--ns <namespace>` to keep it to one |
 | **Sync files** | Not checked by the report | `monomem sync --git --encrypt` seals every file ([file-sync.md](./file-sync.md)); without `--encrypt` the repository holds plain Markdown |
@@ -85,7 +86,8 @@ Since 1.5.0, body search still works on an encrypted store, from a second index 
   (admin) and `monomem check --setup` show the count and the last reason.
 - **Automatic backups keep it longer.** A deleted or purged note stays in the daily backups (`<data folder>/backups/`, 7 daily
   plus 4 weekly copies) until they rotate out, up to about 5 weeks. To remove it now, delete the `backups/` folder (or the dated
-  folders made since the note was written).
+  folders made since the note was written). The plain copy, if you turned it on, drops the note at its next daily refresh, or at
+  once with `monomem backup --plain now`.
 - **After a purge.** A purged note leaves the index at once, so search cannot return it. Its words can still sit in the
   server's in-memory index (search no longer finds them, but its stored data is not rewritten at once) until that server restarts; restart the servers after a purge you care
   about. A store that was over the 100,000 cap and is purged back under it gets its index again after the server restarts.

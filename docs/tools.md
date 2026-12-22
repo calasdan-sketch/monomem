@@ -74,6 +74,7 @@ monomem trust [list | distrust <w> | undistrust <w> | identity | attester-add <k
 monomem trust [export-key --out <file> | rotate]         # EXPERIMENTAL: signed attestations (docs/trust.md)
 monomem activity --follow --consumer pc [--exec program args...]     # react to changes as they land
 monomem backup [--out dir] [--include-key] [--include-approval-key] [--include-attest-key]   # a copy of the database (keys only on request)
+monomem backup --plain on [--max-sensitivity public|internal|private] | off [--delete] | now | status   # a readable copy: plain text files, refreshed daily
 monomem backup restore <folder> [--yes]          # go back to a backup (a dry run without --yes)
 monomem export --format md --dir ~/memory     monomem import --dir ~/memory
 monomem export --format json [--attest] --out a.json     monomem import --file a.json [--require-attestation]

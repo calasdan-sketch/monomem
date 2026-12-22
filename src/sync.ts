@@ -62,7 +62,7 @@ import {
   lstatSync,
   openSync,
   realpathSync,
-  writeSync,
+  writeFileSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -70,6 +70,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { basename, dirname, join, relative, sep } from "node:path";
 import {
   Store,
@@ -130,8 +131,12 @@ const KEYS = [
 
 export { contentHash, type NoteContent };
 
+/** Most bytes of a slug: a file name is at most 255 bytes, and 60 letters of four bytes each would pass it with the id behind them. */
+const SLUG_BYTES = 216;
+
 /** Readable slug: keeps Unicode letters/digits (Greek, CJK), drops accents. */
 function slugify(title: string, max = 60): string {
+  let bytes = 0;
   const s = Array.from(
     title
       .normalize("NFKD")
@@ -141,6 +146,7 @@ function slugify(title: string, max = 60): string {
       .replace(/^-+/, "")
   )
     .slice(0, Math.max(1, max))
+    .filter((c) => (bytes += Buffer.byteLength(c)) <= SLUG_BYTES)
     .join("")
     .replace(/-+$/g, "");
   return s || "note";
@@ -168,7 +174,7 @@ export function noteFileName(title: string, origin: string, id: number, maxSlug 
 }
 
 /** Note file path under `dir`, shortening the slug to fit PATH_BUDGET. */
-function notePath(dir: string, namespace: string, title: string, origin: string, id: number): string {
+export function notePath(dir: string, namespace: string, title: string, origin: string, id: number): string {
   const folder = namespaceFolder(namespace);
   const fixed = join(dir, folder, `--${origin.replace(/-/g, "").slice(0, 8)}-${id}.md`).length;
   return join(dir, folder, noteFileName(title, origin, id, Math.min(60, Math.max(1, PATH_BUDGET - fixed))));
@@ -179,7 +185,7 @@ function notePath(dir: string, namespace: string, title: string, origin: string,
 // (dir/work -> ~/.ssh) must never redirect a write or delete outside it.
 
 /** Throw if any existing segment of `p` below `root` is a symlink. */
-function refuseSymlinks(root: string, p: string): void {
+export function refuseSymlinks(root: string, p: string): void {
   let cur = root;
   for (const seg of relative(root, p).split(sep).filter(Boolean)) {
     cur = join(cur, seg);
@@ -198,7 +204,7 @@ function refuseSymlinks(root: string, p: string): void {
  * inside the real sync root (closes the gap between refuseSymlinks and the
  * write/rename/rm: a directory swapped for a symlink in between).
  */
-function assertInsideRoot(root: string, p: string): void {
+export function assertInsideRoot(root: string, p: string): void {
   const r = realpathSync(root);
   const d = realpathSync(dirname(p));
   if (d !== r && !d.startsWith(r.endsWith(sep) ? r : r + sep)) {
@@ -207,36 +213,54 @@ function assertInsideRoot(root: string, p: string): void {
 }
 
 /** Write `text` to `p` (under `root`) via temp file + rename, no symlinks. */
-function safeWrite(root: string, p: string, text: string): void {
+export function safeWrite(root: string, p: string, text: string): void {
   refuseSymlinks(root, p);
   mkdirSync(dirname(p), { recursive: true });
   refuseSymlinks(root, p);
   assertInsideRoot(root, p);
-  const tmp = join(dirname(p), `.${basename(p)}.${process.pid}.${Date.now()}.tmp`);
-  // O_EXCL (+ O_NOFOLLOW where the platform has it): never follow or reuse
-  // an existing path; owner-only like the rest of the data.
-  const fd = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o600);
+  // Its own short name: the note's name plus a suffix could pass the 255-byte limit of a file name.
+  const tmp = join(dirname(p), `.mm-${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}.tmp`);
   try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-  try {
+    // O_EXCL (+ O_NOFOLLOW where the platform has it): never follow or reuse
+    // an existing path; owner-only like the rest of the data.
+    const fd = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      writeFileSync(fd, text); // writes everything or throws (writeSync can stop short on a full disk)
+    } finally {
+      closeSync(fd);
+    }
     assertInsideRoot(root, p);
-    renameSync(tmp, p);
+    renameRetry(tmp, p);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    rmSync(tmp, { force: true }); // a full disk or a refused rename never leaves half a file or note text behind
     throw e;
   }
 }
 
+/** A temp file safeWrite left behind when its process was killed. */
+export const SAFE_WRITE_TEMP = /^\.mm-\d+-\d+-[0-9a-f]{6}\.tmp$/;
+
+/** Windows refuses a rename for a moment while antivirus, OneDrive or an editor has the file open: three short tries. */
+function renameRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(from, to);
+    } catch (e) {
+      if (process.platform !== "win32" || i >= 3 || !/^(?:EPERM|EBUSY|EACCES)$/.test((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (i + 1));
+    }
+  }
+}
+
 /** Read an existing file under `root` (null if missing), refusing symlinks. */
-function safeRead(root: string, p: string): string | null {
+export function safeRead(root: string, p: string): string | null {
   refuseSymlinks(root, p);
   try {
     return readFileSync(p, "utf8");
-  } catch {
-    return null;
+  } catch (e) {
+    // Only "not there" is null. A file that exists but cannot be read (permissions, open elsewhere) must not look missing: the caller would write over it.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
   }
 }
 
@@ -250,7 +274,7 @@ function claimNames(raw: string): string[] {
 export function renderNoteFile(
   note: NoteRecord,
   identity: { origin: string; id: number },
-  extra: { distrusted?: boolean; foreign?: boolean; files?: Array<{ path: string; action: string }>; marker?: Marker | null } = {}
+  extra: { distrusted?: boolean; unconfirmed?: boolean; foreign?: boolean; files?: Array<{ path: string; action: string }>; marker?: Marker | null } = {}
 ): string {
   const fm: Record<(typeof KEYS)[number], unknown> = {
     id: identity.id,
@@ -270,6 +294,8 @@ export function renderNoteFile(
   const lines = KEYS.map((k) => `${k}: ${JSON.stringify(fm[k])}`);
   // Written only for a note the trust policy hides from agents (export --include-distrusted).
   if (extra.distrusted) lines.push("distrusted: true");
+  // Written only by the daily plain copy (plain-copy.ts): a note from outside content that no person confirmed.
+  if (extra.unconfirmed) lines.push("unconfirmed: true");
   // v17: only a labelled note (anything but the default "internal") carries a label, so other files are byte-identical to before.
   if (note.sensitivity) lines.push(`sensitivity: ${JSON.stringify(note.sensitivity)}`);
   // 1.5.0 (U-11): an operator pin travels, so the other machine's agents cannot edit the note either. Only a pinned note's file has it.
@@ -330,7 +356,7 @@ export function parseNoteFile(text: string): ParsedFile {
       (fm[listKey] as unknown[]).push(parseValue(item[1]));
       continue;
     }
-    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s?(.*)$/.exec(line);
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s?([^\n]*)$/.exec(line); // [^\n], not ".": a title may hold U+2028
     if (!m) continue;
     if (m[2].trim() === "") {
       fm[m[1]] = [];
@@ -345,7 +371,7 @@ export function parseNoteFile(text: string): ParsedFile {
 }
 
 /** All .md files one or two levels deep, skipping dot-directories. */
-function listNoteFiles(dir: string): string[] {
+export function listNoteFiles(dir: string): string[] {
   const out: string[] = [];
   const walk = (d: string, depth: number): void => {
     let entries: import("node:fs").Dirent[];
@@ -365,7 +391,7 @@ function listNoteFiles(dir: string): string[] {
   return out.sort();
 }
 
-function isOurFile(p: ParsedFile): boolean {
+export function isOurFile(p: ParsedFile): boolean {
   return p.hasFrontMatter && typeof p.fm.origin === "string" && typeof p.fm.id === "number";
 }
 
@@ -643,8 +669,12 @@ export async function importMarkdown(
     for (const nm of names) {
       const origin = nm.replace(/\.txt$/, "");
       if (!nm.endsWith(".txt") || !STORE_ID.test(origin) || origin === self) continue;
-      const text = safeRead(dir, join(dir, MACHINES_DIR, nm));
-      if (text !== null) rememberMachine(store, origin, text.slice(0, 200));
+      try {
+        const text = safeRead(dir, join(dir, MACHINES_DIR, nm));
+        if (text !== null) rememberMachine(store, origin, text.slice(0, 200));
+      } catch {
+        /* only a label: a file that cannot be read never stops the import */
+      }
     }
   }
   let disputes = 0;
