@@ -13,7 +13,7 @@ import { retryWhileLocked } from "../retry-locked.js";
 import { Store } from "../store.js";
 import { stdioSweep } from "../mcp-server-core.js";
 import { DATA_DIR, DB_PATH, prepareDataDir } from "../config.js";
-import { startStdioDailyBackup } from "../backup-schedule.js";
+import { startStdioDailyBackup, startPlainCopyTimer } from "../backup-schedule.js";
 import { resolveStartupNamespace } from "../namespace.js";
 import { stdioWriter } from "../actor.js";
 import { connectStdio } from "../mcp/stdio-conn.js";
@@ -47,6 +47,7 @@ const store = retryWhileLocked(() => new Store(DB_PATH));
 stdioSweep(store);
 setInterval(() => stdioSweep(store), 3_600_000).unref();
 startStdioDailyBackup(DB_PATH, DATA_DIR);
+startPlainCopyTimer(store, DB_PATH, DATA_DIR);
 setImmediate(() => store.warmBodyIndex());
 
 const token = randomBytes(32).toString("hex");

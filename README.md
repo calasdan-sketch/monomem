@@ -190,7 +190,7 @@ Monomem is beta software. MIT licence, no warranty. The security checks and benc
 | [docs/mamb.md](./docs/mamb.md) | MultiAgentMemBench: 30 multi-agent tasks, with its failures and limits |
 | [docs/lossless.md](./docs/lossless.md) | what is checked about acknowledged writes (six invariants, L1 to L6) and what is not |
 | [docs/tools.md](./docs/tools.md) | every MCP tool and its token cost, every command |
-| [docs/backups.md](./docs/backups.md) | where your data lives, daily backups, backup and restore, Docker |
+| [docs/backups.md](./docs/backups.md) | where your data lives, daily backups, a daily plain-text copy, backup and restore, Docker |
 | [docs/live-claude-code.md](./docs/live-claude-code.md) | `monomem setup` step by step, checking it in live Claude Code, troubleshooting |
 | [docs/configuration.md](./docs/configuration.md) | all environment variables, server-side namespace resolution |
 | [docs/upgrading.md](./docs/upgrading.md) | what changes per release, and how to go back |

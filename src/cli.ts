@@ -1850,6 +1850,7 @@ async function encryptCmd(): Promise<void> {
     // its next write (it checks per write, under the write lock), so notes
     // written meanwhile are sealed too -- and encryptAll picks up any that
     // slipped in as plaintext before the key existed.
+    const newKey = !existsSync(crypto.keyPath(keyDir));
     const key = crypto.ensureKey(keyDir);
     const store = new Store(DB_PATH);
     try {
@@ -1870,6 +1871,7 @@ async function encryptCmd(): Promise<void> {
             "\n         Remove them once you are happy with the upgrade: monomem backup --prune-premigration"
         );
       }
+      await (await import("./cli/plain-copy-cmd.js")).afterEncryptEnable(newKey);
     } finally {
       store.close();
     }
@@ -2138,6 +2140,7 @@ async function main(): Promise<void> {
       break;
     case "backup":
       if (process.argv[3] === "restore") await restoreBackupCmd(process.argv.slice(4));
+      else if (process.argv.slice(3).some((a) => /^--plain(=|$)/.test(a))) await (await import("./cli/plain-copy-cmd.js")).plainCopyMain(process.argv.slice(3));
       else await backupCmd();
       break;
     case "runner-status":

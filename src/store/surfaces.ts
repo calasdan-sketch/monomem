@@ -4,7 +4,7 @@
 // Free function over the Store; Store keeps a one-line delegate. Imports `type { Store }` only.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Store } from "../store.js";
 import { SPOOL_FILE } from "../capture.js";
 import { passageCount } from "./passages.js";
@@ -48,6 +48,15 @@ function spoolCounts(dataDir: string): [number, number] {
 function conflicts(dataDir: string): number {
   try {
     return readdirSync(join(dataDir, "sync-conflicts")).length;
+  } catch {
+    return 0;
+  }
+}
+
+/** Markdown files of the daily plain copy (plain-copy.ts; counted here so the store does not load that module). */
+function plainFiles(dbPath: string): number {
+  try {
+    return readdirSync(join(dirname(dbPath), "backups", "plain-notes"), { recursive: true }).filter((f) => String(f).endsWith(".md") && !String(f).startsWith(".git")).length;
   } catch {
     return 0;
   }
@@ -105,6 +114,7 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     { surface: "audit log", encrypted: "no note text", detail: "audit.log holds operations, ids, namespaces and byte counts, never note text" },
     { surface: "server log", encrypted: "no note text", detail: "server.log (start --log) holds paths, ports and errors; Monomem writes no note text there" },
     { surface: "backups", encrypted: "not checked", ...(copies ? { plain: copies } : {}), detail: `a backup is the database as it was then, sealed or not${copies ? `; ${copies} pre-upgrade cop${copies === 1 ? "y" : "ies"} may hold bodies from before the key` : ""}; the key is only in it with --include-key` },
+    never("plain copy", plainFiles(o.dbPath), "backups/plain-notes/ (monomem backup --plain on, off by default): decrypted Markdown files, refreshed once a day; with a key it needs a typed yes; --plain off --delete removes them (not .kept/, files set aside for you)"),
     never("sync conflicts", conflicts(o.dataDir), "sync-conflicts/<time>/ in the data folder: the losing side of a sync --git edit conflict, written decrypted"),
     { surface: "project rules files", encrypted: "no", detail: "monomem project-rules copies the decrypted bodies of confirmed notes into the repository's AGENTS.md / CLAUDE.md, which is usually committed" },
     { surface: "exports", encrypted: "no", detail: "monomem export (JSON or a Markdown folder) and GET /export write decrypted bodies: store them accordingly" },

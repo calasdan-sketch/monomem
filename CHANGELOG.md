@@ -6,6 +6,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- A daily readable copy: `monomem backup --plain on` keeps your notes as plain Markdown files in `<data>/backups/plain-notes`, next to the database backups, refreshed once a day by the server or a connected app, so you can read them without Monomem. Also a switch in the dashboard's Settings, and `MONOMEM_PLAIN_COPY=on` (Docker too). `--plain now`, `--plain status`, `--plain off [--delete]`.
+  - Off by default: the files are not encrypted. An encrypted store, and including private notes, need a typed yes in a terminal.
+  - Private notes, distrusted writers' notes, replaced notes, captured session records and forgotten notes stay out. Held writes are never in it. Unconfirmed notes are marked.
+  - One newest copy: a note you forget or delete leaves at the next refresh. A file you changed by hand, and the file of a note the database does not know (after a reset or a restore), is moved to `.kept/`, never overwritten or deleted. It does not touch the sync state.
+  - `monomem check`, Needs you and `encrypt status --surfaces` report it; `encrypt enable` warns about readable files already there.
+
+### Fixed
+- `monomem export --format md` and `sync`: a full disk no longer leaves a cut-off note file or temp files behind; on Windows a file briefly held by another program is tried again; a file that exists but cannot be read is reported instead of overwritten; a title with a line-separator character survives an import; titles in four-byte letters no longer pass the file-name limit.
+
 ## [1.12.1] - 2026-12-18
 
 ### Changed
