@@ -78,8 +78,12 @@ async function readLog(dir: string): Promise<{ changes: Change[]; merges: boolea
 
 /** `wanted`: the folder's files (gitPathKey); names are collected for these only. */
 export async function gitWriters(dir: string, wanted: ReadonlySet<string>): Promise<GitWriters> {
-  const [shallow, prefix] = await Promise.all([git(dir, ["rev-parse", "--is-shallow-repository"], 10_000), git(dir, ["rev-parse", "--show-prefix"], 10_000)]);
-  const inFolder = gitPathKey(prefix.replace(/\r?\n$/, ""));
+  // One git process for both answers. Two at once left one still running in the folder when the other refused ("not a git
+  // repository"), and on Windows a folder a program is still running in cannot be removed or renamed.
+  const head = await git(dir, ["rev-parse", "--is-shallow-repository", "--show-prefix"], 10_000);
+  const cut = head.indexOf("\n");
+  const shallow = head.slice(0, cut);
+  const inFolder = gitPathKey(head.slice(cut + 1).replace(/\r?\n$/, ""));
   const { changes, merges } = await readLog(dir);
   const files = new Map<string, GitFile>();
   for (const [path, own] of (merges ? byName : byTime)(changes, new Set([...wanted].map((w) => inFolder + w)))) {

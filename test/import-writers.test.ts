@@ -674,6 +674,9 @@ describe("--writer-from git", { skip: hasGit ? false : "git is not installed" },
     put(dir, { "a.md": "x" });
     await assert.rejects(importFolder(s, dir, { writerFrom: "git" }), /not a git repository/);
     assert.equal(s.list().notes.length, 0);
+    // No git process is left running in the folder: on Windows that would keep it from being renamed or removed.
+    renameSync(dir, `${dir}-moved`);
+    renameSync(`${dir}-moved`, dir);
   });
 });
 
