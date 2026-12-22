@@ -119,8 +119,8 @@ export function otherHeaderLines(header: string, fm: Record<string, unknown>): s
   return out.join("\n");
 }
 
-/** One `field: value` line of a header. */
-export const HEADER_LINE = /^([\p{L}_][\p{L}\p{N}_ \t-]*):\s?(.*)$/u;
+/** One `field: value` line of a header. [^\n], not ".": a title may hold U+2028. */
+export const HEADER_LINE = /^([\p{L}_][\p{L}\p{N}_ \t-]*):\s?([^\n]*)$/u;
 
 /** Tag the importers of other memory tools put the writer in that the other tool named. */
 export const CLAIMED_WRITER_TAG = "claimed-writer:";
