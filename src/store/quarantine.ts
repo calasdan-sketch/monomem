@@ -217,7 +217,7 @@ export function applyHeld(s: Store, id: number, q: QuarantineEntry): NoteRecord 
   const note = q.op === "create" ? s.applyHeldCreate(q, held) : s.applyHeldUpdate(id, q, held);
   s.db.prepare("UPDATE notes SET approved_at = ?, approved_by = ? WHERE id = ?").run(new Date().toISOString(), currentWriter(), note.id);
   s.db.prepare("DELETE FROM quarantine WHERE id = ?").run(id);
-  dropHeldClaims(s, id);
+  dropHeldClaims(s, id, note.id);
   return s.read(note.id)!;
 }
 

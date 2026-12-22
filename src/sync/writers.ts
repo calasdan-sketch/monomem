@@ -31,22 +31,59 @@ function namesIn(v: unknown): string[] {
   return [...new Set(list.filter((x): x is string => typeof x === "string").map((x) => cleanWriter(x.slice(0, 300))).filter(Boolean))].slice(0, MAX_TAINT_NAMES);
 }
 
+/** "Dan <dan@example.com>" -> "Dan": a mail address is not kept. */
+export function nameOnly(s: string): string {
+  const at = s.lastIndexOf("<");
+  return (at > 0 && s.trimEnd().endsWith(">") ? s.slice(0, at) : s).trim();
+}
+
 /** A claim made of these names, the first being the writer. Null when there is none. */
 export function claimOf(names: readonly string[], creator?: string): WriterClaim | null {
-  const clean = namesIn([...names]);
+  const clean = namesIn(names.map(nameOnly));
   if (!clean.length) return null;
-  const first = creator ? cleanWriter(creator) : "";
-  const all = [...new Set([...clean, ...(first ? [first] : [])].flatMap(claimNames))].slice(0, MAX_TAINT_NAMES);
+  const first = creator ? cleanWriter(nameOnly(creator)) : "";
+  const all = [...new Set([...(first ? [first] : []), ...clean].flatMap(claimNames))];
   return { writer: clean[0], ...(first && first !== clean[0] ? { creator: first } : {}), names: all };
 }
 
-const fieldKey = (k: string): string => k.trim().toLowerCase().replace(/-/g, "_");
+const fieldKey = (k: string): string => k.trim().toLowerCase().replace(/[- ]/g, "_");
+export const hasField = (fm: Record<string, unknown>, field: string): boolean => Object.keys(fm).some((k) => fieldKey(k) === fieldKey(field));
 
 /** What a plain file's own header says, or null. `field` names one more field to look in, before the usual ones. */
 export function headerClaim(fm: Record<string, unknown>, field?: string): WriterClaim | null {
   const byKey = new Map(Object.entries(fm).map(([k, v]) => [fieldKey(k), v]));
   const found = [...(field ? [fieldKey(field)] : []), ...WRITER_FIELDS].map((k) => namesIn(byKey.get(k))).filter((n) => n.length);
   return claimOf(found.flat(), namesIn(byKey.get("created_by"))[0]);
+}
+
+const DATE_FIELDS = { created: ["created_at", "created", "date"], updated: ["updated_at", "updated", "modified"] } as const;
+
+/** A date a plain file's header gives, as ISO; undefined when there is none, it is not a date, or it lies in the future. */
+export function headerDate(fm: Record<string, unknown>, which: keyof typeof DATE_FIELDS): string | undefined {
+  for (const f of DATE_FIELDS[which]) {
+    const t = typeof fm[f] === "string" ? Date.parse(fm[f] as string) : NaN;
+    if (!Number.isNaN(t) && t > 0 && t <= Date.now()) return new Date(t).toISOString();
+  }
+  return undefined;
+}
+
+/** Header fields an import turns into something of the note's own (or that only Monomem writes). */
+const USED_FIELDS = new Set<string>([
+  "title", "namespace", "tags", "source", "sensitivity", ...DATE_FIELDS.created, ...DATE_FIELDS.updated, ...WRITER_FIELDS,
+  "id", "origin", "rev", "hash", "touched_by", "kind", "session_id", "obs_type", "files", "pinned", "distrusted", "unconfirmed", "archived_at", "archived_by",
+]);
+
+/** The header lines (with their indented or listed continuation) that no field above takes, as written. */
+export function otherHeaderLines(header: string): string {
+  const out: string[] = [];
+  let keep = false;
+  for (const line of header.split("\n")) {
+    const m = /^([^\s:#-][^:]*):(.*)$/.exec(line);
+    if (m) keep = !USED_FIELDS.has(fieldKey(m[1])) && !/^\s*(?:\[\s*\]|""|'')\s*$/.test(m[2]);
+    else if (/^\S/.test(line) && !line.startsWith("-")) keep = !line.startsWith("#");
+    if (keep && line.trim()) out.push(line.trimEnd());
+  }
+  return out.join("\n");
 }
 
 /** Tag the importers of other memory tools put the writer in that the other tool named. */
@@ -85,5 +122,8 @@ export function touchedNames(note: NoteRecord, originWriter: string, foreign: bo
   // On a note of another computer, created_by is only who ran the import here; whoever edited it here since is a name of its own.
   const importer = foreign ? note.created_by : "";
   const said = new Set([...claimNames(originWriter), importer]);
-  return [...new Set([...(note.merged_from_writers ?? []), note.written_by, ...onDisk])].filter((n) => !said.has(n) && !LOCAL_ONLY.has(n)).sort().slice(0, MAX_TAINT_NAMES);
+  const attested = note.attested_writer ? [note.attested_writer, `${note.attested_by}/${note.attested_writer}`] : [];
+  // The note's own names come first, so a file stuffed with other names cannot push one of them out.
+  const own = [...(note.merged_from_writers ?? []), note.written_by, ...attested];
+  return [...new Set([...own, ...onDisk])].filter((n) => !said.has(n) && !LOCAL_ONLY.has(n)).slice(0, Math.max(MAX_TAINT_NAMES, own.length)).sort();
 }

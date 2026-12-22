@@ -79,7 +79,7 @@ import {
   needsHumanConfirm,
   type NoteRecord,
 } from "./store.js";
-import { claimNames, headerClaim, touchedBy, touchedNames } from "./sync/writers.js";
+import { claimNames, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
 import { printable } from "./security.js";
 import { addWriterClaims } from "./store/writer-claims.js";
 import { maybeEmbed } from "./search-service.js";
@@ -106,9 +106,9 @@ const DISPUTE: LintFinding = { category: "approval", label: "edited on two compu
  * Both computers edited a note: the newer text is live, and the other one waits as a held edit of the note (pinned to its
  * current version), so a person picks; nothing is overwritten unseen. Returns 1 when a held edit was added.
  */
-function holdOtherVersion(store: Store, live: NoteRecord, other: { namespace: string; title: string; body: string; tags: string[] }, fromFile: boolean): number {
+function holdOtherVersion(store: Store, live: NoteRecord, other: { namespace: string; title: string; body: string; tags: string[] }, fromFile: boolean, names?: string[]): number {
   if (store.pendingQuarantineId(other.namespace, other.title, other.body, other.tags) !== null) return 0;
-  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, findings: [DISPUTE], importedUnverified: fromFile });
+  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, findings: [DISPUTE], importedUnverified: fromFile, claims: { names } });
   return 1;
 }
 
@@ -263,12 +263,16 @@ export function renderNoteFile(
     origin_writer: extra.foreign ? note.imported_written_by || "" : note.writer_id || note.written_by || "",
     hash: contentHash(note),
   };
-  // The file already holds this very edit (`onDisk`: its header; same text, same time): its writer and rev stay. After an edit on
-  // another computer each store has its own rev and stamp for it, and both used to rewrite the file at every sync, for ever.
+  // The file already holds this very text (`onDisk`: its header), saved at the same time or later: how it describes the edit stays.
+  // After an edit on another computer (or an approval, or a clock that is behind) each store has its own time, rev and stamp for
+  // it, and both used to rewrite the file at every sync, for ever. The later description wins on both. A time in the future does not.
   const d = extra.onDisk;
-  if (d && d.updated_at === note.updated_at && d.hash === fm.hash && typeof d.origin_writer === "string" && d.origin_writer && typeof d.rev === "number") {
+  const at = d && typeof d.updated_at === "string" ? Date.parse(d.updated_at) : NaN;
+  if (d && at >= Date.parse(note.updated_at) && at < Date.now() + 86_400_000 && d.hash === fm.hash && typeof d.origin_writer === "string" && d.origin_writer && typeof d.rev === "number") {
+    fm.updated_at = d.updated_at;
     fm.origin_writer = d.origin_writer;
     fm.rev = d.rev;
+    if (typeof d.source === "string") fm.source = d.source;
   }
   const lines = KEYS.map((k) => `${k}: ${JSON.stringify(fm[k])}`);
   // Everyone else in the note's writer set, so a distrusted writer's text is still known as theirs on the next computer. Only a
@@ -318,6 +322,8 @@ export interface ParsedFile {
   fm: Record<string, unknown>;
   body: string;
   hasFrontMatter: boolean;
+  /** The header as written, between its two `---` lines. */
+  header?: string;
 }
 
 /** Parse a note file: front-matter (if any) + body. CRLF is normalized. */
@@ -348,7 +354,7 @@ export function parseNoteFile(text: string): ParsedFile {
     }
   }
   const body = end >= 0 ? t.slice(end + 5) : "";
-  return { fm, body: stripOne(body), hasFrontMatter: true };
+  return { fm, body: stripOne(body), hasFrontMatter: true, header: t.slice(4, close) };
 }
 
 /** All .md files one or two levels deep, skipping dot-directories. */
@@ -392,6 +398,9 @@ function countDeeper(dir: string): number {
   return n;
 }
 
+/** A sync tool's conflict copy of a note file: merged by a person, never read. */
+export const CONFLICT_COPY = /\.sync-conflict-|\(conflicted copy/i;
+
 export function isOurFile(p: ParsedFile): boolean {
   return p.hasFrontMatter && typeof p.fm.origin === "string" && typeof p.fm.id === "number";
 }
@@ -403,7 +412,7 @@ export function isOurFile(p: ParsedFile): boolean {
 export function fileContent(parsed: ParsedFile, file: string, dir: string): NoteContent {
   const { fm } = parsed;
   let body = parsed.body;
-  let title = typeof fm.title === "string" ? fm.title : "";
+  let title = typeof fm.title === "string" ? fm.title : typeof fm.title === "number" ? String(fm.title) : "";
   if (!title.trim()) {
     const h = /^#[ \t]+(.+)\n?/.exec(body);
     if (h) {
@@ -419,7 +428,11 @@ export function fileContent(parsed: ParsedFile, file: string, dir: string): Note
       : dirname(file) !== dir
         ? basename(dirname(file))
         : "default";
-  return { namespace, title, body, tags: normTags(fm.tags) };
+  if (isOurFile(parsed)) return { namespace, title, body, tags: normTags(fm.tags) };
+  // Someone else's file: header lines a note has no field for (`auditor: claude`, `reason: no tests`) go under the text, not away.
+  const more = otherHeaderLines(parsed.header ?? "");
+  if (more) body = [body.replace(/\s+$/, ""), `From the file's header:\n${more}`].filter(Boolean).join("\n\n");
+  return { namespace, title, body, tags: normTags(typeof fm.tags === "string" ? fm.tags.split(",") : fm.tags) };
 }
 
 export interface ExportResult {
@@ -633,7 +646,9 @@ export interface ImportResult {
   /** A8 tombstones: notes archived here because another computer forgot them, notes kept live here (with why), and archived
    * notes brought back because the other computer restored or edited them. */
   archive: { archived: number; kept: number; restored: number; lines: string[] };
-  /** Notes brought in from files with no Monomem header that name no writer (stamped with the importer, nothing else known). */
+  /** Files that had no Monomem header: they were brought in as new notes and now have one (not in a dry run). */
+  headerAdded: number;
+  /** Those among them that name no writer (stamped with the importer, nothing else known). */
   noWriter: number;
   /** .md files more than one folder down: not read (this folder layout has one level). */
   deeper: number;
@@ -656,6 +671,7 @@ export async function importMarkdown(
   const dry = opts.dryRun === true;
   const entries: ImportEntry[] = [];
   let foreignHeld = 0;
+  let headerAdded = 0;
   let noWriter = 0;
   const conflictsDir = join(dir, ".conflicts");
   const saveConflict = (name: string, text: string): string => {
@@ -691,7 +707,7 @@ export async function importMarkdown(
     };
     // Sync tools' conflict copies carry the same identity as the original;
     // importing both would let whichever sorts last win. Leave them to a human.
-    if (/\.sync-conflict-|\(conflicted copy/i.test(basename(file))) {
+    if (CONFLICT_COPY.test(basename(file))) {
       push("skipped", { detail: "sync-tool conflict copy; merge it by hand" });
       continue;
     }
@@ -813,12 +829,12 @@ export async function importMarkdown(
           body,
           tags: importTags(content.tags),
           source: typeof fm.source === "string" ? fm.source : undefined,
-          created_at: typeof fm.created_at === "string" ? fm.created_at : undefined,
+          created_at: !hasIdentity ? headerDate(fm, "created") : typeof fm.created_at === "string" ? fm.created_at : undefined,
           // A labelled note keeps its label when a file brings it back; no label in the file = the default.
           ...(fm.sensitivity !== undefined ? { sensitivity: String(fm.sensitivity) } : {}),
         },
         {
-          updatedAt: typeof fm.updated_at === "string" ? fm.updated_at : undefined,
+          updatedAt: !hasIdentity ? headerDate(fm, "updated") : typeof fm.updated_at === "string" ? fm.updated_at : undefined,
           // The file's writer claim is displayed, never trusted: the note is stamped with who imported it.
           // A claim can only ADD taint: the names it gives also go into merged_from_writers, so a
           // distrusted writer's note does not become a trusted one by passing through a vault.
@@ -858,7 +874,10 @@ export async function importMarkdown(
         push("skipped", { detail: "archived on another computer; not brought in" });
       } else {
         await attempt(createFrom, "created", !hasIdentity && claim ? `writer: ${printable(claim.writer, 80)} (claimed by the file)` : undefined);
-        if (!hasIdentity && !claim && entries.at(-1)?.action === "created") noWriter++;
+        if (!hasIdentity && entries.at(-1)?.action === "created") {
+          headerAdded++;
+          if (!claim) noWriter++;
+        }
       }
       continue;
     }
@@ -914,7 +933,7 @@ export async function importMarkdown(
           // The file's version is now preserved and "seen": until the store
           // exports again (or the file is edited again) the store keeps winning.
           remember(local.id, fileHash);
-          if (!dry) disputes += holdOtherVersion(store, local, { namespace: local.namespace, title, body, tags: importTags(content.tags, local.tags) }, foreign);
+          if (!dry) disputes += holdOtherVersion(store, local, { namespace: local.namespace, title, body, tags: importTags(content.tags, local.tags) }, foreign, claim?.names);
           push("conflict", { id: local.id, detail: `store was newer and won; file version saved to ${saved}` });
         }
       } catch (e) {
@@ -945,5 +964,5 @@ export async function importMarkdown(
   } as Record<ImportAction, number>;
   for (const e of entries) counts[e.action]++;
   if (!dry && JSON.stringify([...handled]) !== handledBefore) writeHandled(store, handled);
-  return { dir, entries, counts, foreignHeld, archive, disputes, noWriter, deeper: countDeeper(dir) };
+  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter, deeper: countDeeper(dir) };
 }

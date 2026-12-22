@@ -3,6 +3,10 @@
 import { existsSync } from "node:fs";
 import { errorLine, str } from "./shared.js";
 
+const FOLDER_FLAGS = ["keep-files", "writer", "writer-from", "writer-field", "outside"] as const;
+/** The options of a folder import, given with another kind of import: refused, never ignored. */
+export const strayFolderFlag = (flags: Flags): string | undefined => FOLDER_FLAGS.find((f) => flags[f] !== undefined);
+
 type Flags = Record<string, string | true>;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const REJECTED = (n: number): string =>
@@ -12,7 +16,7 @@ const HOW_TO_NAME = "--writer <name>, or --writer-from folder|git";
 
 export async function importDirCmd(dbPath: string, flags: Flags): Promise<void> {
   const dir = str(flags.dir);
-  const folderFlags = ["keep-files", "writer", "writer-from", "writer-field", "outside"].filter((f) => flags[f] !== undefined);
+  const folderFlags = FOLDER_FLAGS.filter((f) => flags[f] !== undefined);
   if (!dir) {
     if (folderFlags.length) console.error(errorLine(`--${folderFlags[0]} goes with --dir <folder>`));
     console.error("Usage: monomem import --dir <path> [--dry-run] [--namespace ns] [--allow-move]");
@@ -46,25 +50,29 @@ export async function importDirCmd(dbPath: string, flags: Flags): Promise<void> 
 
 async function vault(store: import("../store.js").Store, dir: string, flags: Flags): Promise<void> {
   const { importMarkdown } = await import("../sync.js");
+  const { printable } = await import("../security.js");
   const r = await importMarkdown(store, dir, { dryRun: flags["dry-run"] === true, allowMove: flags["allow-move"] === true, namespace: str(flags.namespace) });
   if (r.counts.rejected > 0) process.exitCode = 1;
   if (flags.json) return void console.log(JSON.stringify(r, null, 2));
   for (const e of r.entries) {
     if (e.action === "unchanged") continue;
-    console.log(`${e.action.padEnd(11)} ${e.file}${e.id ? ` (#${e.id})` : ""}${e.detail ? ` — ${e.detail}` : ""}`);
+    console.log(`${e.action.padEnd(11)} ${printable(e.file, 300)}${e.id ? ` (#${e.id})` : ""}${e.detail ? ` — ${printable(e.detail, 400)}` : ""}`);
   }
   const c = r.counts;
   console.log(
-    `${flags["dry-run"] ? "[dry run] " : ""}Imported from ${r.dir}: ${c.created} created, ${c.updated} updated, ` +
+    `${flags["dry-run"] ? "[dry run] " : ""}Imported from ${printable(r.dir, 300)}: ${c.created} created, ${c.updated} updated, ` +
       `${c.restored} restored, ${c.unchanged} unchanged, ${c.skipped} skipped, ${c.conflict} conflict(s), ` +
       `${c.quarantined} held, ${c.rejected} rejected.`
   );
   if (r.noWriter > 0) {
     console.log(
       flags["dry-run"]
-        ? `${plural(r.noWriter, "file names", "files name")} no writer, so Monomem would not know who wrote ${r.noWriter === 1 ? "it" : "them"}. To say who: add ${HOW_TO_NAME} (this also leaves your files as they are).`
-        : `${plural(r.noWriter, "file names", "files name")} no writer: Monomem only knows that you imported ${r.noWriter === 1 ? "it" : "them"}.`
+        ? `${plural(r.noWriter, "file does", "files do")} not say who wrote ${r.noWriter === 1 ? "it" : "them"}. To say who: add ${HOW_TO_NAME} (this also leaves your files as they are).`
+        : `${plural(r.noWriter, "file does", "files do")} not say who wrote ${r.noWriter === 1 ? "it" : "them"}: Monomem only knows that you imported ${r.noWriter === 1 ? "it" : "them"}.`
     );
+  }
+  if (r.headerAdded > 0) {
+    console.log(`${plural(r.headerAdded, "file")} ${flags["dry-run"] ? "would get" : "got"} a Monomem header, so later edits on both sides can be merged. To bring notes in and leave the files as they are, use --keep-files.`);
   }
   if (r.deeper > 0) console.log(`${plural(r.deeper, ".md file")} in deeper folders ${r.deeper === 1 ? "was" : "were"} not read: this command reads the folder and one level below it. --keep-files reads every level.`);
   if (r.foreignHeld > 0) console.log(`${r.foreignHeld} note(s) from other machines held for review (monomem review held list).`);
@@ -91,24 +99,29 @@ async function folder(store: import("../store.js").Store, dir: string, flags: Fl
   for (const e of r.entries) {
     if (e.action === "unchanged" && !e.detail) continue;
     // File names, folder names and writer names are other people's text: printed without control characters.
-    const more = [e.claimed_writer !== undefined ? `writer: ${printable(e.claimed_writer, 80)}` : "", e.detail ? printable(e.detail, 300) : ""].filter(Boolean).join("; ");
-    console.log(`${e.action.padEnd(11)} ${printable(e.file, 300)}${e.id ? ` (#${e.id})` : ""}${more ? ` — ${more}` : ""}`);
+    const more = [e.claimedWriter !== undefined ? `writer: ${printable(e.claimedWriter, 80)}` : "", e.detail ? printable(e.detail, 300) : ""].filter(Boolean).join("; ");
+    const label = e.action === "quarantined" ? "held" : e.action === "conflict" ? "note kept" : e.action;
+    console.log(`${label.padEnd(11)} ${printable(e.file, 300)}${e.id ? ` (#${e.id})` : ""}${more ? ` — ${more}` : ""}`);
   }
   const c = r.counts;
   console.log(
     `${dry ? "[dry run] " : ""}Read ${printable(r.dir, 300)}: ${c.created} created, ${c.updated} updated, ${c.unchanged} unchanged, ${c.skipped} skipped, ` +
-      `${c.conflict} edited on both sides, ${c.quarantined} held, ${c.rejected} rejected.`
+      `${c.conflict} edited on both sides or pinned, ${c.quarantined} held, ${c.rejected} rejected.`
   );
   const names = Object.entries(r.writers).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   if (names.length) {
     console.log(`Writers: ${names.slice(0, 20).map(([w, n]) => `${printable(w, 80)} (${n})`).join(", ")}${names.length > 20 ? `, and ${names.length - 20} more` : ""}.`);
     console.log("These names are claims: they come from your files, and Monomem cannot check them. Each note is stamped as imported by you.");
   }
-  if (r.no_writer > 0) console.log(`${plural(r.no_writer, "file names", "files name")} no writer. To say who wrote ${r.no_writer === 1 ? "it" : "them"}: ${HOW_TO_NAME}. You can run the import again with one of these; nothing comes in twice.`);
-  if (r.writers_added > 0) console.log(`${plural(r.writers_added, "note")} already here ${dry ? "would get" : "got"} a writer's name.`);
-  if (r.shallow_history) console.log("This git clone has only part of its history (a shallow clone), so older files may carry the wrong name. `git fetch --unshallow` gets the rest.");
-  if (r.not_read.other_text > 0) console.log(`${plural(r.not_read.other_text, "text file")} not read: only .md files are.`);
-  if (r.not_read.links > 0) console.log(`${plural(r.not_read.links, "link")} not followed.`);
+  if (r.fieldNotFound) console.log(`No file has a "${printable(str(flags["writer-field"]) ?? "", 80)}" line in its header (the lines between the two --- at the top).`);
+  if (r.noWriter > 0) console.log(`${plural(r.noWriter, "file does", "files do")} not say who wrote ${r.noWriter === 1 ? "it" : "them"}. To say who: ${HOW_TO_NAME}${flags["writer-field"] === undefined ? ", or --writer-field <field> when the header names the writer under a word of its own" : ""}. You can run the import again with one of these; nothing comes in twice.`);
+  if (r.writersAdded > 0) console.log(`${plural(r.writersAdded, "note")} already here ${dry ? "would get" : "got"} a writer's name or a corrected one.`);
+  if (r.tagsLeftOut > 0) console.log(`${plural(r.tagsLeftOut, "tag")} left out: "reviewed", "task" and the like are marks that only you or Monomem set.`);
+  if (r.shallowHistory) console.log("This git clone has only part of its history (a shallow clone), so older files may carry the wrong name. `git fetch --unshallow` gets the rest.");
+  const no = r.notRead;
+  if (no.files > 0) console.log(`${plural(no.files, "other file")} not read: only .md files are.`);
+  if (no.folders > 0) console.log(`${plural(no.folders, "folder")} not read: names that start with a dot, and node_modules.`);
+  if (no.links > 0) console.log(`${plural(no.links, "link")} not followed.`);
   if (c.quarantined + c.conflict > 0 && !dry) console.log("Held text waits for you: monomem review held");
   console.log(dry ? "Dry run: nothing was written." : "Your files were not changed.");
   if (c.rejected > 0) console.error(REJECTED(c.rejected));

@@ -311,7 +311,7 @@ export function usage(all = false, first = ""): void {
       "  import --dir <folder> [--keep-files] [--writer <name>] [--writer-from folder|git] [--writer-field <field>] [--namespace ns] [--outside] [--dry-run]",
       "            Bring in a folder of .md notes you already have, with who wrote each one. Any of these options but --namespace and",
       "            --dry-run means: only read the files, at every level. The writer is a line in the file (writer, author, ...), else",
-      "            --writer-from (the first folder's name, or the git committer), else --writer. It is kept as a claim, not proof.",
+      "            --writer-from (the first folder's name, or the git author), else --writer. It is kept as a claim, not proof.",
       "            Run it again any time: nothing comes in twice. --outside keeps new notes unconfirmed. docs/switching.md.",
       "  import --dir <path> [--namespace ns] [--dry-run] [--allow-move]",
       "            Merge exported Markdown files back (it writes a header into plain ones): newer side wins, conflicts are",

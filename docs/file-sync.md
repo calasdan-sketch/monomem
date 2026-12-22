@@ -187,7 +187,7 @@ Drop any `.md` file into the folder. Front-matter is optional: without
 `title`, a leading `# Heading` (or the filename) becomes the title; without
 `namespace`, the folder name (or `default`; `--namespace ns` on the import replaces both). A writer named in a common field (`writer`,
 `author`, `written_by`, `agent`, ...) is kept as a claim. Only the folder and one level below it are read; the import says how many
-files lie deeper. Plain YAML (`title: My note`,
+files lie deeper. Other header lines are kept under the note's text. Plain YAML (`title: My note`,
 `tags: [a, b]`, block lists) is accepted. After the import creates the note,
 the file is rewritten with full front-matter so the next import updates it
 instead of creating it again.

@@ -61,28 +61,34 @@ read; folders starting with a dot, `node_modules` and links are not. Pick what f
 
 | Your files say who wrote them ... | Use |
 |---|---|
-| in a line at the top (`writer:`, `author:`, `written_by:`, `agent:`, `created_by:`, `origin_writer:`) | `--keep-files` |
-| in a line with another name, such as `builder:` | `--writer-field builder` |
+| in a line of their header, between the two `---` lines at the top (`writer:`, `author:`, `written_by:`, `agent:`, `created_by:`, `origin_writer:`) | `--keep-files` |
+| in a header line with another name, such as `builder:` | `--writer-field builder` |
 | by their folder (the first one below `--dir`) | `--writer-from folder` |
-| in git (last and first committer, plus `Co-Authored-By`) | `--writer-from git` |
+| in git (the last and first author, plus `Co-Authored-By`; a renamed file keeps its history) | `--writer-from git` |
 | not at all, but they are all from one agent | `--writer codex` |
 
-They combine: a name in the file wins, then `--writer-from`, then `--writer`. A file that still names nobody comes in too, and the
-summary counts it. You can run the import again with another option: the missing names are added and no note comes in twice.
+They combine: the name shown is the one in the file, else the one from `--writer-from`, else `--writer`. The names from the file and from
+`--writer-from` are both kept with the note, so a line in a file cannot hide the folder or the commit it came from. A file that names
+nobody comes in too, and the summary counts it. Run the import again with another option to add missing names or correct a wrong one:
+no note comes in twice, and an earlier name stays among the note's writers.
 
 - **The names are claims.** Monomem cannot check who wrote a file before it was here. Each note is stamped as imported by you, and
   `monomem show <id>` prints `original writer: codex (claimed by the import, not proof)`. The claim still works for you:
   `monomem trust distrust codex --namespace "*"` hides every note that names `codex`, in that exact spelling. Agents that write through
   Monomem later are stamped by it (`stdio:codex`), which is another name.
 - **Namespace:** a `namespace:` line in the file, else `--namespace ns`, else the first folder that is not the writer's, else `default`.
-- **Running it again** brings in new files and updates a note whose file changed. If you edited the note here too, the note stays and the
-  file's version is held for you (`monomem review held`). A note you archived or deleted here does not come back.
+- **Running it again** brings in new files and updates a note whose file changed. If you edited the note here too, or pinned it, the note
+  stays and the file's version is held for you (`monomem review held`). A note you archived or deleted here does not come back. A file you
+  moved or renamed is still the same note. Move the whole folder, or restore Monomem from a JSON backup, and notes are recognised by
+  their text: one that changed since comes in again as a new note.
 - **What reads like an instruction to an AI** is held, as for any write. The rest is live at once, because you ran the import. Add
   `--outside` to keep every new note unconfirmed until you confirm it.
-- Task, approval and review marks in a file's tags are left out. Dates come from `created` / `updated` lines, else from the file.
-- An audit note that says what was rejected and why comes in with its full text. Monomem has no separate field for that.
+- Task, approval and review marks in a file's tags are left out. Dates come from `created` / `updated` lines, else from
+  git with `--writer-from git`, else from the file.
+- An audit note that says what was rejected and why comes in with its full text. Monomem has no separate field for that: header lines it
+  does not know (`status: rejected`, `reason: ...`) are kept under the text, as "From the file's header".
 - Files that `monomem export` wrote are left out: `monomem import --dir` alone brings those back with their identity
-  ([file-sync.md](./file-sync.md)). Files over 1 MiB are refused, and only `.md` files are read; the summary says what was not.
+  ([file-sync.md](./file-sync.md)). Files over 1 MiB, or with more than 256,000 characters of text, are refused, and only `.md` files are read; the summary says what was not.
 
 ## From Engram, agentmemory or ai-memory
 
