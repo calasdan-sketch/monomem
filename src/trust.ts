@@ -123,10 +123,9 @@ export function mergedToStorage(list: Iterable<string>): string {
 export function capTaint(names: readonly string[], fresh: ReadonlySet<string>, rules: readonly DistrustRule[], namespace: string, localId: string): string[] {
   if (names.length <= MAX_TAINT_NAMES) return [...names];
   const ruled = (n: string): boolean => matchesDistrust(rules, { namespace, written_by: "", merged_from_writers: [n] }, localId);
-  const first: string[] = [];
-  const rest: string[] = [];
-  for (const n of names) (fresh.has(n) || ruled(n) ? first : rest).push(n);
-  return [...first, ...rest].slice(0, MAX_TAINT_NAMES);
+  const [first, second, rest]: string[][] = [[], [], []];
+  for (const n of names) (ruled(n) ? first : fresh.has(n) ? second : rest).push(n);
+  return [...first, ...second, ...rest].slice(0, MAX_TAINT_NAMES);
 }
 
 /**

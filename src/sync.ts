@@ -62,7 +62,7 @@ import {
   lstatSync,
   openSync,
   realpathSync,
-  writeSync,
+  writeFileSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -70,6 +70,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { basename, dirname, join, relative, sep } from "node:path";
 import {
   Store,
@@ -79,7 +80,10 @@ import {
   needsHumanConfirm,
   type NoteRecord,
 } from "./store.js";
-import { parseWriterRef } from "./trust.js";
+import { HEADER_LINE, claimNames, fieldKey, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
+import { folderMapKey, readFolderMap } from "./sync/folder-map.js";
+import { printable } from "./security.js";
+import { addWriterClaims } from "./store/writer-claims.js";
 import { maybeEmbed } from "./search-service.js";
 import { quarantineWrite } from "./store/quarantine.js";
 import type { LintFinding } from "./lint.js";
@@ -104,9 +108,9 @@ const DISPUTE: LintFinding = { category: "approval", label: "edited on two compu
  * Both computers edited a note: the newer text is live, and the other one waits as a held edit of the note (pinned to its
  * current version), so a person picks; nothing is overwritten unseen. Returns 1 when a held edit was added.
  */
-function holdOtherVersion(store: Store, live: NoteRecord, other: { namespace: string; title: string; body: string; tags: string[] }, fromFile: boolean): number {
+function holdOtherVersion(store: Store, live: NoteRecord, other: { namespace: string; title: string; body: string; tags: string[] }, fromFile: boolean, names?: string[]): number {
   if (store.pendingQuarantineId(other.namespace, other.title, other.body, other.tags) !== null) return 0;
-  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, findings: [DISPUTE], importedUnverified: fromFile });
+  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, sensitivity: live.sensitivity, findings: [DISPUTE], importedUnverified: fromFile, claims: { names } });
   return 1;
 }
 
@@ -130,8 +134,12 @@ const KEYS = [
 
 export { contentHash, type NoteContent };
 
+/** Most bytes of a slug: a file name is at most 255 bytes, and 60 letters of four bytes each would pass it with the id behind them. */
+const SLUG_BYTES = 216;
+
 /** Readable slug: keeps Unicode letters/digits (Greek, CJK), drops accents. */
 function slugify(title: string, max = 60): string {
+  let bytes = 0;
   const s = Array.from(
     title
       .normalize("NFKD")
@@ -141,6 +149,7 @@ function slugify(title: string, max = 60): string {
       .replace(/^-+/, "")
   )
     .slice(0, Math.max(1, max))
+    .filter((c) => (bytes += Buffer.byteLength(c)) <= SLUG_BYTES)
     .join("")
     .replace(/-+$/g, "");
   return s || "note";
@@ -168,7 +177,7 @@ export function noteFileName(title: string, origin: string, id: number, maxSlug 
 }
 
 /** Note file path under `dir`, shortening the slug to fit PATH_BUDGET. */
-function notePath(dir: string, namespace: string, title: string, origin: string, id: number): string {
+export function notePath(dir: string, namespace: string, title: string, origin: string, id: number): string {
   const folder = namespaceFolder(namespace);
   const fixed = join(dir, folder, `--${origin.replace(/-/g, "").slice(0, 8)}-${id}.md`).length;
   return join(dir, folder, noteFileName(title, origin, id, Math.min(60, Math.max(1, PATH_BUDGET - fixed))));
@@ -179,7 +188,7 @@ function notePath(dir: string, namespace: string, title: string, origin: string,
 // (dir/work -> ~/.ssh) must never redirect a write or delete outside it.
 
 /** Throw if any existing segment of `p` below `root` is a symlink. */
-function refuseSymlinks(root: string, p: string): void {
+export function refuseSymlinks(root: string, p: string): void {
   let cur = root;
   for (const seg of relative(root, p).split(sep).filter(Boolean)) {
     cur = join(cur, seg);
@@ -198,7 +207,7 @@ function refuseSymlinks(root: string, p: string): void {
  * inside the real sync root (closes the gap between refuseSymlinks and the
  * write/rename/rm: a directory swapped for a symlink in between).
  */
-function assertInsideRoot(root: string, p: string): void {
+export function assertInsideRoot(root: string, p: string): void {
   const r = realpathSync(root);
   const d = realpathSync(dirname(p));
   if (d !== r && !d.startsWith(r.endsWith(sep) ? r : r + sep)) {
@@ -207,50 +216,62 @@ function assertInsideRoot(root: string, p: string): void {
 }
 
 /** Write `text` to `p` (under `root`) via temp file + rename, no symlinks. */
-function safeWrite(root: string, p: string, text: string): void {
+export function safeWrite(root: string, p: string, text: string): void {
   refuseSymlinks(root, p);
   mkdirSync(dirname(p), { recursive: true });
   refuseSymlinks(root, p);
   assertInsideRoot(root, p);
-  const tmp = join(dirname(p), `.${basename(p)}.${process.pid}.${Date.now()}.tmp`);
-  // O_EXCL (+ O_NOFOLLOW where the platform has it): never follow or reuse
-  // an existing path; owner-only like the rest of the data.
-  const fd = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o600);
+  // Its own short name: the note's name plus a suffix could pass the 255-byte limit of a file name.
+  const tmp = join(dirname(p), `.mm-${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}.tmp`);
   try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-  try {
+    // O_EXCL (+ O_NOFOLLOW where the platform has it): never follow or reuse
+    // an existing path; owner-only like the rest of the data.
+    const fd = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      writeFileSync(fd, text); // writes everything or throws (writeSync can stop short on a full disk)
+    } finally {
+      closeSync(fd);
+    }
     assertInsideRoot(root, p);
-    renameSync(tmp, p);
+    renameRetry(tmp, p);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    rmSync(tmp, { force: true }); // a full disk or a refused rename never leaves half a file or note text behind
     throw e;
   }
 }
 
-/** Read an existing file under `root` (null if missing), refusing symlinks. */
-function safeRead(root: string, p: string): string | null {
-  refuseSymlinks(root, p);
-  try {
-    return readFileSync(p, "utf8");
-  } catch {
-    return null;
+/** A temp file safeWrite left behind when its process was killed. */
+export const SAFE_WRITE_TEMP = /^\.mm-\d+-\d+-[0-9a-f]{6}\.tmp$/;
+
+/** Windows refuses a rename for a moment while antivirus, OneDrive or an editor has the file open: three short tries. */
+function renameRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(from, to);
+    } catch (e) {
+      if (process.platform !== "win32" || i >= 3 || !/^(?:EPERM|EBUSY|EACCES)$/.test((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (i + 1));
+    }
   }
 }
 
-/** The names a file's `origin_writer` claim contains: the whole value (a writer id) and its label part. */
-function claimNames(raw: string): string[] {
-  const ref = parseWriterRef(raw.trim().slice(0, 300));
-  return [...new Set([ref.serverId ? `${ref.serverId}/${ref.label}` : ref.label, ref.label].filter(Boolean))];
+/** Read an existing file under `root` (null if missing), refusing symlinks. */
+export function safeRead(root: string, p: string): string | null {
+  refuseSymlinks(root, p);
+  try {
+    return readFileSync(p, "utf8");
+  } catch (e) {
+    // Only "not there" is null. A file that exists but cannot be read (permissions, open elsewhere) must not look missing: the caller would write over it.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 /** Render one note as Markdown with YAML front-matter. */
 export function renderNoteFile(
   note: NoteRecord,
   identity: { origin: string; id: number },
-  extra: { distrusted?: boolean; foreign?: boolean; files?: Array<{ path: string; action: string }>; marker?: Marker | null } = {}
+  extra: { distrusted?: boolean; unconfirmed?: boolean; foreign?: boolean; files?: Array<{ path: string; action: string }>; marker?: Marker | null; onDisk?: Record<string, unknown> } = {}
 ): string {
   const fm: Record<(typeof KEYS)[number], unknown> = {
     id: identity.id,
@@ -267,9 +288,27 @@ export function renderNoteFile(
     origin_writer: extra.foreign ? note.imported_written_by || "" : note.writer_id || note.written_by || "",
     hash: contentHash(note),
   };
+  // The file already holds this very text (`onDisk`: its header), saved at the same time or later: how it describes the edit stays.
+  // After an edit on another computer (or an approval, or a clock that is behind) each store has its own time, rev and stamp for
+  // it, and both used to rewrite the file at every sync, for ever. The later description wins on both; a made-up time in the future does not.
+  const d = extra.onDisk;
+  const at = d && typeof d.updated_at === "string" ? Date.parse(d.updated_at) : NaN;
+  const mine = Date.parse(note.updated_at);
+  if (d && (at === mine || (at > mine && at < Date.now() + 86_400_000)) && d.hash === fm.hash && typeof d.origin_writer === "string" && (d.origin_writer || !fm.origin_writer) && typeof d.rev === "number") {
+    fm.updated_at = d.updated_at;
+    fm.origin_writer = d.origin_writer;
+    fm.rev = d.rev;
+    if (typeof d.source === "string") fm.source = d.source;
+  }
   const lines = KEYS.map((k) => `${k}: ${JSON.stringify(fm[k])}`);
+  // Everyone else in the note's writer set, so a distrusted writer's text is still known as theirs on the next computer. Only a
+  // note with such a name has the line, so other files are byte-identical to before.
+  const touched = touchedNames(note, String(fm.origin_writer), extra.foreign === true, d ? touchedBy(d) : []);
+  if (touched.length) lines.push(`touched_by: ${JSON.stringify(touched)}`);
   // Written only for a note the trust policy hides from agents (export --include-distrusted).
   if (extra.distrusted) lines.push("distrusted: true");
+  // Written only by the daily plain copy (plain-copy.ts): a note from outside content that no person confirmed.
+  if (extra.unconfirmed) lines.push("unconfirmed: true");
   // v17: only a labelled note (anything but the default "internal") carries a label, so other files are byte-identical to before.
   if (note.sensitivity) lines.push(`sensitivity: ${JSON.stringify(note.sensitivity)}`);
   // 1.5.0 (U-11): an operator pin travels, so the other machine's agents cannot edit the note either. Only a pinned note's file has it.
@@ -283,6 +322,18 @@ export function renderNoteFile(
   // A8: the archive marker (tombstone) goes last, so a 1.5 peer's file and ours differ only by these lines.
   if (extra.marker) lines.push(...markerLines(extra.marker));
   return `---\n${lines.join("\n")}\n---\n${lf(note.body)}\n`;
+}
+
+/** Where a comment starts after a value (` # ...`), outside quotes; -1: there is none. */
+function commentAt(v: string): number {
+  const quote = v[0] === '"' || v[0] === "'" ? v[0] : "";
+  let i = 1;
+  if (quote) {
+    while (i < v.length && v[i] !== quote) i += quote === '"' && v[i] === "\\" ? 2 : 1;
+    if (i >= v.length) return -1;
+  }
+  for (i = v.indexOf("#", i); i > 0; i = v.indexOf("#", i + 1)) if (/\s/.test(v[i - 1]) && (i + 1 === v.length || /\s/.test(v[i + 1]))) return i;
+  return -1;
 }
 
 /** Parse one YAML-ish scalar / flow sequence written by us or by a human. */
@@ -303,6 +354,9 @@ function parseValue(raw: string): unknown {
       .map((x) => x.trim().replace(/^['"]|['"]$/g, ""))
       .filter(Boolean);
   }
+  // `codex # the builder`: a comment after a value. "Issue #12" is not one, although strict YAML would cut it there.
+  const cut = commentAt(v);
+  if (cut > 0) return parseValue(v.slice(0, cut));
   if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
   return v;
 }
@@ -311,11 +365,13 @@ export interface ParsedFile {
   fm: Record<string, unknown>;
   body: string;
   hasFrontMatter: boolean;
+  /** The header as written, between its two `---` lines. */
+  header?: string;
 }
 
 /** Parse a note file: front-matter (if any) + body. CRLF is normalized. */
 export function parseNoteFile(text: string): ParsedFile {
-  const t = lf(text);
+  const t = lf(text).replace(/^\uFEFF/, ""); // Windows tools may start a file with a byte-order mark; the header follows it
   const stripOne = (b: string): string => (b.endsWith("\n") ? b.slice(0, -1) : b);
   if (!t.startsWith("---\n")) return { fm: {}, body: stripOne(t), hasFrontMatter: false };
   const end = t.indexOf("\n---\n", 3);
@@ -324,28 +380,39 @@ export function parseNoteFile(text: string): ParsedFile {
   if (close < 0) return { fm: {}, body: stripOne(t), hasFrontMatter: false };
   const fm: Record<string, unknown> = {};
   let listKey: string | null = null;
+  let block: { key: string; join: string } | null = null; // `title: >-`: the indented lines below are its value
   for (const line of t.slice(4, close).split("\n")) {
-    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (block && (/^\s/.test(line) || !line)) {
+      fm[block.key] = `${String(fm[block.key])}${fm[block.key] && line.trim() ? block.join : ""}${line.trim()}`;
+      continue;
+    }
+    block = null;
+    // An item of a list, or the `name:` below `author:`.
+    const item = /^\s*-\s+(.*)$/.exec(line) ?? /^\s+(name\s*:.*)$/i.exec(line);
     if (item && listKey) {
       (fm[listKey] as unknown[]).push(parseValue(item[1]));
       continue;
     }
-    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s?(.*)$/.exec(line);
+    const m = HEADER_LINE.exec(line);
     if (!m) continue;
-    if (m[2].trim() === "") {
-      fm[m[1]] = [];
-      listKey = m[1];
-    } else {
-      fm[m[1]] = parseValue(m[2]);
-      listKey = null;
-    }
+    const key = fieldKey(m[1]); // `Title:` and `title:` are one field; the first one counts
+    const sign = /^([|>])[+-]?\d*$/.exec(m[2].trim());
+    listKey = null;
+    if (Object.hasOwn(fm, key)) continue;
+    if (sign) {
+      fm[key] = "";
+      block = { key, join: sign[1] === "|" && key !== "title" ? "\n" : " " };
+    } else if (m[2].trim() === "") {
+      fm[key] = [];
+      listKey = key;
+    } else fm[key] = parseValue(m[2]);
   }
   const body = end >= 0 ? t.slice(end + 5) : "";
-  return { fm, body: stripOne(body), hasFrontMatter: true };
+  return { fm, body: stripOne(body), hasFrontMatter: true, header: t.slice(4, close) };
 }
 
 /** All .md files one or two levels deep, skipping dot-directories. */
-function listNoteFiles(dir: string): string[] {
+export function listNoteFiles(dir: string): string[] {
   const out: string[] = [];
   const walk = (d: string, depth: number): void => {
     let entries: import("node:fs").Dirent[];
@@ -365,18 +432,52 @@ function listNoteFiles(dir: string): string[] {
   return out.sort();
 }
 
-function isOurFile(p: ParsedFile): boolean {
-  return p.hasFrontMatter && typeof p.fm.origin === "string" && typeof p.fm.id === "number";
+/** How many .md files lie below the one folder level listNoteFiles reads, so that leaving them out is said. */
+export function countDeeper(dir: string): number {
+  let n = 0;
+  const walk = (d: string, depth: number): void => {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      if (e.isDirectory()) walk(join(d, e.name), depth + 1);
+      else if (depth > 1 && e.isFile() && e.name.toLowerCase().endsWith(".md")) n++;
+    }
+  };
+  walk(dir, 0);
+  return n;
 }
+
+/** A sync tool's conflict copy of a note file: merged by a person, never read. */
+export const CONFLICT_COPY = /\.sync-conflict-|\(conflicted copy/i;
+
+export function isOurFile(p: ParsedFile): boolean {
+  return p.hasFrontMatter && typeof p.fm.origin === "string" && STORE_ID.test(p.fm.origin) && typeof p.fm.id === "number";
+}
+
+/**
+ * A file of the daily readable copy (plain-copy.ts writes a `copy_hash` line into each). For the store that wrote it the
+ * copy goes one way, out: both imports leave such a file alone and say so, where "this store never exported it" and
+ * "plain import reads it" each pointed at the other. Another store, or this one after it lost the note, still takes the
+ * file in: that is the way back without the database.
+ */
+export function isPlainCopyFile(p: ParsedFile): boolean {
+  return isOurFile(p) && typeof p.fm.copy_hash === "string";
+}
+export const PLAIN_COPY_FILE = "a file of the daily readable copy (monomem backup --plain); that copy is one way, so nothing in it is brought in. To edit notes as files: monomem export --format md --dir <folder>";
 
 /**
  * The note content a file stands for. Title: front-matter, else a leading
  * "# Heading", else the filename. Namespace: front-matter, else the folder.
  */
-function fileContent(parsed: ParsedFile, file: string, dir: string): NoteContent {
+export function fileContent(parsed: ParsedFile, file: string, dir: string): NoteContent {
   const { fm } = parsed;
   let body = parsed.body;
-  let title = typeof fm.title === "string" ? fm.title : "";
+  let title = typeof fm.title === "string" ? fm.title : typeof fm.title === "number" ? String(fm.title) : "";
   if (!title.trim()) {
     const h = /^#[ \t]+(.+)\n?/.exec(body);
     if (h) {
@@ -392,7 +493,11 @@ function fileContent(parsed: ParsedFile, file: string, dir: string): NoteContent
       : dirname(file) !== dir
         ? basename(dirname(file))
         : "default";
-  return { namespace, title, body, tags: normTags(fm.tags) };
+  if (isOurFile(parsed)) return { namespace, title, body, tags: normTags(fm.tags) };
+  // Someone else's file: header lines a note has no field for (`auditor: claude`, `reason: no tests`) go under the text, not away.
+  const more = otherHeaderLines(parsed.header ?? "", fm);
+  if (more) body = [body.trimEnd(), `From the file's header:\n${more}`].filter(Boolean).join("\n\n");
+  return { namespace, title, body, tags: normTags(typeof fm.tags === "string" ? fm.tags.split(",") : fm.tags) };
 }
 
 export interface ExportResult {
@@ -475,7 +580,7 @@ export function exportMarkdown(
         : curMarker && curMarker.by !== self && contentHash(fileContent(curParsed!, path, dir)) === hash
           ? curMarker
           : null;
-      const text = renderNoteFile(note, identity, { distrusted: marked.has(note.id), foreign: identity.origin !== self, files: files.get(note.id), marker });
+      const text = renderNoteFile(note, identity, { distrusted: marked.has(note.id), foreign: identity.origin !== self, files: files.get(note.id), marker, onDisk: curParsed && contentHash(fileContent(curParsed, path, dir)) === hash ? curParsed.fm : undefined });
       if (current === text) {
         store.setSyncBase(note.id, hash);
         unchanged++;
@@ -606,6 +711,10 @@ export interface ImportResult {
   /** A8 tombstones: notes archived here because another computer forgot them, notes kept live here (with why), and archived
    * notes brought back because the other computer restored or edited them. */
   archive: { archived: number; kept: number; restored: number; lines: string[] };
+  /** Files that had no Monomem header: they were brought in as new notes and now have one (not in a dry run). */
+  headerAdded: number;
+  /** Those among them that name no writer (stamped with the importer, nothing else known). */
+  noWriter: number;
 }
 
 /**
@@ -616,7 +725,7 @@ export interface ImportResult {
 export async function importMarkdown(
   store: Store,
   dir: string,
-  opts: { dryRun?: boolean; allowMove?: boolean } = {}
+  opts: { dryRun?: boolean; allowMove?: boolean; /** For files that name no namespace themselves (default: their folder's name). */ namespace?: string } = {}
 ): Promise<ImportResult> {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new ValidationError(`not a directory: ${dir}`);
@@ -625,6 +734,8 @@ export async function importMarkdown(
   const dry = opts.dryRun === true;
   const entries: ImportEntry[] = [];
   let foreignHeld = 0;
+  let headerAdded = 0;
+  let noWriter = 0;
   const conflictsDir = join(dir, ".conflicts");
   const saveConflict = (name: string, text: string): string => {
     const p = join(conflictsDir, name);
@@ -643,11 +754,16 @@ export async function importMarkdown(
     for (const nm of names) {
       const origin = nm.replace(/\.txt$/, "");
       if (!nm.endsWith(".txt") || !STORE_ID.test(origin) || origin === self) continue;
-      const text = safeRead(dir, join(dir, MACHINES_DIR, nm));
-      if (text !== null) rememberMachine(store, origin, text.slice(0, 200));
+      try {
+        const text = safeRead(dir, join(dir, MACHINES_DIR, nm));
+        if (text !== null) rememberMachine(store, origin, text.slice(0, 200));
+      } catch {
+        /* only a label: a file that cannot be read never stops the import */
+      }
     }
   }
   let disputes = 0;
+  const keptAsIs = readFolderMap(store, folderMapKey(dir));
   const handled = readHandled(store);
   const handledBefore = JSON.stringify([...handled]);
   const archive: ImportResult["archive"] = { archived: 0, kept: 0, restored: 0, lines: [] };
@@ -659,7 +775,7 @@ export async function importMarkdown(
     };
     // Sync tools' conflict copies carry the same identity as the original;
     // importing both would let whichever sorts last win. Leave them to a human.
-    if (/\.sync-conflict-|\(conflicted copy/i.test(basename(file))) {
+    if (CONFLICT_COPY.test(basename(file))) {
       push("skipped", { detail: "sync-tool conflict copy; merge it by hand" });
       continue;
     }
@@ -671,11 +787,20 @@ export async function importMarkdown(
       continue;
     }
     const { fm } = parsed;
+    if (!isOurFile(parsed)) {
+      const kept = keptAsIs[rel.split(sep).join("/")];
+      if (kept) {
+        push("skipped", { ...(kept[0] > 0 ? { id: kept[0] } : {}), detail: "it came in with --keep-files (or a --writer option), which leaves the file as it is; use the same command again to update it" });
+        continue;
+      }
+    }
     const content = fileContent(parsed, file, dir);
+    if (opts.namespace && !isOurFile(parsed) && !(typeof fm.namespace === "string" && fm.namespace.trim())) content.namespace = opts.namespace;
     const { namespace, title, body } = content;
     const fileHash = contentHash(content);
     const fmHash = typeof fm.hash === "string" ? fm.hash : null;
-    const origin = typeof fm.origin === "string" ? fm.origin : null;
+    // `origin: standup` and `id: 12` in someone's own header are not a Monomem identity.
+    const origin = typeof fm.origin === "string" && STORE_ID.test(fm.origin) ? fm.origin : null;
     const originId = typeof fm.id === "number" && Number.isInteger(fm.id) ? fm.id : null;
     const hasIdentity = origin !== null && originId !== null;
     // Written by another store: its writer claims are unverified, and approve-first holds it like an agent's write.
@@ -690,7 +815,9 @@ export async function importMarkdown(
     // A file may only claim a note of this store that this store exported or
     // merged; otherwise any dropped-in file could overwrite any local note.
     if (local && origin === self && store.syncBase(local.id) === null) {
-      push("rejected", { detail: `claims note #${local.id} of this store, which this store never exported` });
+      // This store's own daily readable copy: still not brought in, and "one way" says more than "never exported".
+      if (isPlainCopyFile(parsed)) push("skipped", { id: local.id, detail: PLAIN_COPY_FILE });
+      else push("rejected", { detail: `claims note #${local.id} of this store, which this store never exported` });
       continue;
     }
     // Merge base: what THIS store last synced for the note; the file's own
@@ -763,6 +890,12 @@ export async function importMarkdown(
         }
       }
     };
+    // Who wrote it: a file of ours says so in `origin_writer`; any other file may use a common field (`writer`, `author`, ...).
+    const claim = hasIdentity
+      ? typeof fm.origin_writer === "string" && fm.origin_writer.trim()
+        ? { writer: fm.origin_writer.trim().slice(0, 200), names: [...claimNames(fm.origin_writer), ...touchedBy(fm)] }
+        : { writer: undefined, names: touchedBy(fm) }
+      : headerClaim(fm);
     const createFrom = (): NoteRecord => {
       // importMarkdown is a LOCAL, admin-trust path (CLI only; no token can
       // reach it), so a restore from files must bring back tasks, handoffs
@@ -774,18 +907,16 @@ export async function importMarkdown(
           body,
           tags: importTags(content.tags),
           source: typeof fm.source === "string" ? fm.source : undefined,
-          created_at: typeof fm.created_at === "string" ? fm.created_at : undefined,
+          created_at: !hasIdentity ? headerDate(fm, "created") : typeof fm.created_at === "string" ? fm.created_at : undefined,
           // A labelled note keeps its label when a file brings it back; no label in the file = the default.
           ...(fm.sensitivity !== undefined ? { sensitivity: String(fm.sensitivity) } : {}),
         },
         {
-          updatedAt: typeof fm.updated_at === "string" ? fm.updated_at : undefined,
+          updatedAt: !hasIdentity ? headerDate(fm, "updated") : typeof fm.updated_at === "string" ? fm.updated_at : undefined,
           // The file's writer claim is displayed, never trusted: the note is stamped with who imported it.
           // A claim can only ADD taint: the names it gives also go into merged_from_writers, so a
           // distrusted writer's note does not become a trusted one by passing through a vault.
-          ...(typeof fm.origin_writer === "string" && fm.origin_writer.trim()
-            ? { importedWrittenBy: fm.origin_writer.trim().slice(0, 200), mergedFromWriters: claimNames(fm.origin_writer) }
-            : {}),
+          ...(claim ? { importedWrittenBy: claim.writer, importedCreatedBy: "creator" in claim ? claim.creator : undefined, mergedFromWriters: claim.names } : {}),
           // A captured row (observation / summary) comes back as one, with its files and session.
           ...captureFieldsOf(fm),
           ...foreignOpts,
@@ -820,7 +951,11 @@ export async function importMarkdown(
         // Forgotten on another computer before this one ever had it: not brought in.
         push("skipped", { detail: "archived on another computer; not brought in" });
       } else {
-        await attempt(createFrom, "created");
+        await attempt(createFrom, "created", !hasIdentity && claim ? `writer: ${printable(claim.writer, 80)} (claimed by the file)` : undefined);
+        if (!hasIdentity && entries.at(-1)?.action === "created") {
+          headerAdded++;
+          if (!claim) noWriter++;
+        }
       }
       continue;
     }
@@ -832,6 +967,9 @@ export async function importMarkdown(
       carryPin(local); // metadata, not content: applies whichever side's text wins below
       if (localHash === fileHash) {
         remember(local.id, localHash);
+        // Same text, but the other computer may know another name behind it. A pinned note is left as the person pinned it.
+        // So is a note of this store: whoever changed its text elsewhere is learned with that text (applyFile).
+        if (!dry && foreign && !local.pinned && claim?.names.length) addWriterClaims(store, local.id, { names: claim.names });
         push("unchanged", { id: local.id });
         return;
       }
@@ -842,7 +980,7 @@ export async function importMarkdown(
           { namespace, title, body, tags: importTags(content.tags, local.tags) },
           // The edit keeps the time the file says it was written (never earlier than ours): stamping it with the import time
           // made both computers rewrite the file's updated_at on every sync, one commit each, forever.
-          { ifRev: local.rev, ...(typeof fm.updated_at === "string" ? { writtenAt: fm.updated_at } : {}), ...foreignOpts, ...syncIdentity, ...(typeof fm.origin_writer === "string" && fm.origin_writer.trim() ? { alsoTouchedBy: claimNames(fm.origin_writer) } : {}) }
+          { ifRev: local.rev, ...(typeof fm.updated_at === "string" ? { writtenAt: fm.updated_at } : {}), ...foreignOpts, ...syncIdentity, ...(claim?.names.length ? { alsoTouchedBy: claim.names } : {}) }
         );
       };
 
@@ -874,7 +1012,7 @@ export async function importMarkdown(
           // The file's version is now preserved and "seen": until the store
           // exports again (or the file is edited again) the store keeps winning.
           remember(local.id, fileHash);
-          if (!dry) disputes += holdOtherVersion(store, local, { namespace: local.namespace, title, body, tags: importTags(content.tags, local.tags) }, foreign);
+          if (!dry) disputes += holdOtherVersion(store, local, { namespace: local.namespace, title, body, tags: importTags(content.tags, local.tags) }, foreign, claim?.names);
           push("conflict", { id: local.id, detail: `store was newer and won; file version saved to ${saved}` });
         }
       } catch (e) {
@@ -905,5 +1043,5 @@ export async function importMarkdown(
   } as Record<ImportAction, number>;
   for (const e of entries) counts[e.action]++;
   if (!dry && JSON.stringify([...handled]) !== handledBefore) writeHandled(store, handled);
-  return { dir, entries, counts, foreignHeld, archive, disputes };
+  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter };
 }

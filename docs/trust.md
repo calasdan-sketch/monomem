@@ -775,7 +775,7 @@ Runners from an early release write a heartbeat with no writer marker, which Mon
   response, not a gate. Keep one label per client, and review what new labels write.
 - Unknown writers (`written_by` of `""`: rows from before schema v13) are never matched by
   `not_written_by` or by a rule, because nobody can say who they were.
-- File sync carries the writer in front matter as `origin_writer`, an unverified claim: an imported file
+- File sync carries the writer in front matter as `origin_writer` (and the rest of the writer set as `touched_by`), an unverified claim: an imported file
   is stamped with whoever imports it, the claim is shown as `imported_written_by`, and it is added to
   the writer set. **A file that simply omits every writer field adds nothing to it**: an unsigned file
   cannot prove who wrote it; only a verified attestation can.

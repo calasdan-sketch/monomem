@@ -23,6 +23,56 @@ weeks before them, and deletes older ones. The encryption key is never copied in
 any connected app is running, no daily backup is made: `monomem check` says how old your last backup is. Turn them off in the dashboard's
 Settings, or with `MONOMEM_AUTO_BACKUP=off` ([configuration.md](./configuration.md)).
 
+## A readable copy every day (plain files)
+
+The daily backup is a database file: you need Monomem to open it. If you want your notes readable without Monomem, turn on
+the plain copy:
+
+```bash
+monomem backup --plain on        # makes the first copy now, then once a day
+monomem backup --plain status    # on or off, where, when it was last made, what was left out
+monomem backup --plain now       # refresh it now
+monomem backup --plain off --delete   # turn it off and remove the files
+```
+
+Each note becomes one Markdown file in `<data folder>/backups/plain-notes/<namespace>/`, next to the database backups. Any
+text editor, `grep` or another AI tool can read them. The dashboard's Settings has the same switch ("Keep a readable copy of
+my notes"), and `MONOMEM_PLAIN_COPY=on` turns it on for a server you set up with settings. (An app that has its own settings does not see the
+server's variables. `monomem backup --plain on` saves the choice for all of them.)
+
+- **It is off by default**, because plain files give up protection the database can have: they are not encrypted, and
+  anything that can read the folder can read every note in them.
+- **When.** Once a day (UTC), by the server or any connected app, whichever looks first; the same rule as the daily backup.
+  Nothing is made while neither runs, and an app looks about two minutes after it starts, so very short sessions alone do not
+  refresh it. Turning the daily database backup off does not turn this off.
+- **What stays out:** notes labelled `private` (add `--max-sensitivity private` in a terminal to include them, or `public` to
+  keep only public ones; `MONOMEM_EXPORT_MAX_SENSITIVITY` can only make it stricter), notes from a writer you distrust, notes
+  replaced by a newer one, captured session records, and notes you forgot. Writes held for your approval are not notes yet, so
+  they are never in it. `--plain status` counts what was left out (except forgotten notes). A note from outside content that nobody confirmed is included
+  with `unconfirmed: true` at the top of its file.
+- **If something goes wrong** (a full disk, a file another program holds, a note that cannot be read), the older file stays,
+  the copy is tried again within the hour, and `monomem check` and the dashboard's Needs you say so.
+- **Docker.** Put `MONOMEM_PLAIN_COPY=on` in `.env`. The files are in the data volume, owned by the container's user
+  (uid 1000), readable by that user only. To read them on the host: `docker compose cp monomem:/data/backups/plain-notes .`,
+  or mount a folder of your own at `/data` that uid 1000 owns.
+- **Forgotten and deleted notes** leave the folder at the next refresh; run `monomem backup --plain now` to remove them at
+  once. There is only ever one plain copy, the newest: no older plain copies pile up. (The dated database backups do keep a
+  deleted note until they rotate out, up to about 5 weeks.)
+- **Encrypted notes.** With `monomem encrypt enable` in use, the plain copy is refused until you run `monomem backup --plain on`
+  in a terminal and type yes; the environment variable and the dashboard cannot say that yes for you. Enabling encryption
+  later stops the copy and tells you to remove the files that are already there. Turning the copy off forgets that yes and a
+  raised label limit.
+- **It goes one way.** Changing a file does not change the note. A file you changed is moved to `.kept/` in that folder instead
+  of being overwritten or deleted. So is the file of a note the database does not know, after you lost or reset the database
+  or restored an older backup: that file may be the only copy left. Monomem never empties `.kept/`, not even with `--delete`
+  or when you forget the note; `monomem check` says how many files are in it. To edit notes as files, use `monomem export --format md` and `monomem import --dir`
+  ([file-sync.md](./file-sync.md)).
+- **Keeping it in git.** Run `git init` in the folder and commit from your own schedule: Monomem rewrites only the files whose
+  notes changed and never touches `.git` or files it did not write. Git history then keeps what you forget or delete.
+- **Getting notes back from it.** `monomem import --dir <folder>` brings the files into an empty store (after a lost
+  database they may already be in `.kept/`: import that folder too). Prefer the database
+  backup when you have one: it also holds history, private notes and everything the plain copy leaves out.
+
 ## Backing up by hand
 
 ```bash

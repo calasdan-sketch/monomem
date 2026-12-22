@@ -66,6 +66,7 @@ monomem setup [--dry-run] [--yes] [--only <app>,...] [--hook|--no-hook] [--pin|-
 monomem import --claude [--dry-run] [--update] [--project <folder>]   # bring in CLAUDE.md files and Claude Code auto memory
 monomem import --auto <path> [--yes]   # detect another memory tool's file, preview, write with --yes (docs/switching.md)
 monomem import --from claude-mem|mem0|basic-memory|mcp-memory|engram|agentmemory|ai-memory [--path p] [--dry-run]   # name the tool yourself
+monomem import --dir <folder> [--keep-files] [--writer-from folder|git] [--writer <name>] [--writer-field <field>] [--namespace ns] [--outside] [--dry-run] [--json]   # your own notes folder, with who wrote each note; your files are only read (docs/switching.md)
 monomem import --from claude-code-chats [--dry-run]   # make past Claude Code conversations searchable (docs/switching.md)
 monomem sync --git ~/my-private-memory-repo [--encrypt]   # keep your computers in step through YOUR private git repository
 monomem activity --since last --consumer laptop     # what changed
@@ -74,6 +75,7 @@ monomem trust [list | distrust <w> | undistrust <w> | identity | attester-add <k
 monomem trust [export-key --out <file> | rotate]         # EXPERIMENTAL: signed attestations (docs/trust.md)
 monomem activity --follow --consumer pc [--exec program args...]     # react to changes as they land
 monomem backup [--out dir] [--include-key] [--include-approval-key] [--include-attest-key]   # a copy of the database (keys only on request)
+monomem backup --plain on [--max-sensitivity public|internal|private] | off [--delete] | now | status   # a readable copy: plain text files, refreshed daily
 monomem backup restore <folder> [--yes]          # go back to a backup (a dry run without --yes)
 monomem export --format md --dir ~/memory     monomem import --dir ~/memory
 monomem export --format json [--attest] --out a.json     monomem import --file a.json [--require-attestation]

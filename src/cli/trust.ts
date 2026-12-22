@@ -4,7 +4,7 @@
 import { requireOperator } from "../operator-gate.js";
 import { describeFindings } from "../lint-describe.js"; // not lint.js: that loads config.js before bench moves MONOMEM_HOME
 import { parseFlags, str } from "./shared.js";
-import { printable } from "../security.js";
+import { printable, printableBlock } from "../security.js";
 
 function trustHelp(): void {
   console.log(
@@ -367,9 +367,11 @@ export async function quarantineCmd(): Promise<void> {
       for (const q of items) {
         const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
         console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}  (${q.created_at})`);
+        if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
         console.log(`    reasons: ${describeFindings(q.reasons)}`);
         if (q.body) {
-          const preview = q.body.length > 200 ? q.body.slice(0, 200) + "…" : q.body;
+          const shown = printableBlock(q.body.slice(0, 200)); // held text may be hostile: no terminal codes
+          const preview = q.body.length > 200 ? shown + "…" : shown;
           console.log(`    body: ${preview.replace(/\n/g, "\n          ")}`);
         }
       }
@@ -449,10 +451,11 @@ function showHeld(store: import("../store.js").Store, id: number, casNote: (op: 
   const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
   console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}`);
   console.log(`    written ${q.created_at}${q.written_by ? ` by ${printable(q.written_by, 100)}` : ""}`);
+  if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
   console.log(`    reasons: ${describeFindings(q.reasons)}`);
-  if (q.body) console.log(`    body: ${q.body.replace(/\n/g, "\n          ")}`);
+  if (q.body) console.log(`    body: ${printableBlock(q.body, Number.MAX_SAFE_INTEGER).replace(/\n/g, "\n          ")}`);
   const diff = heldEditDiff(store, q);
-  if (diff.length) console.log(`    Change, line by line (- note #${q.target_id} now, + held edit):\n${diff.map((l) => "      " + l).join("\n")}`);
+  if (diff.length) console.log(`    Change, line by line (- note #${q.target_id} now, + held edit):\n${diff.map((l) => "      " + printable(l, Number.MAX_SAFE_INTEGER)).join("\n")}`);
   if (ctx.target_changed) console.log(`    Note #${q.target_id} has changed since this edit was held, so approving it will fail.`);
   if (ctx.clears) console.log(`    Approving it also clears the note's ${ctx.clears.map((c) => (c === "forget_after" ? "forget date" : c)).join(" and ")}.`);
   const n = ctx.notes.length;

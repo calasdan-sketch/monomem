@@ -12,6 +12,7 @@ import { contentHash as attestContentHash } from "../attest.js";
 import { isTainted } from "../taint.js";
 import { casUpdate } from "./cas.js";
 import { tokenize } from "../text-sim.js";
+import { dropHeldClaims, heldClaims, saveHeldClaims, type HeldClaims } from "./writer-claims.js";
 import { clampInt, isoOrNull, openQuarantineCol, parseTags, sealQuarantineCol } from "./rows.js";
 
 /** Hold a linter-flagged write for admin review; returns its quarantine id. */
@@ -40,6 +41,8 @@ export function quarantineWrite(s: Store, q: {
     importedUnverified?: boolean;
     /** ... and (create) linked to its (origin, id). */
     syncIdentity?: { origin: string; id: number };
+    /** The writers an import claimed for it, given to the note when it is approved. */
+    claims?: HeldClaims;
   }): number {
   // Held writes are the flagged ones (secrets, injections): when at-rest
   // encryption is on they are sealed too. The key state is read under the
@@ -95,6 +98,7 @@ export function quarantineWrite(s: Store, q: {
         .prepare("UPDATE quarantine SET imported_unverified = ?, sync_origin = ?, sync_origin_id = ? WHERE id = ?")
         .run(q.importedUnverified ? 1 : 0, q.syncIdentity?.origin ?? null, q.syncIdentity?.id ?? null, id);
     }
+    saveHeldClaims(s, id, q.claims);
     if (!nested) s.commitTx();
   } catch (e) {
     if (!nested) {
@@ -147,6 +151,11 @@ export function quarantineRow(s: Store, row: Record<string, unknown>): Quarantin
   };
 }
 
+const withClaim = (s: Store, q: QuarantineEntry): QuarantineEntry => {
+  const claimed = heldClaims(s, q.id).writer;
+  return claimed ? { ...q, claimed_writer: claimed } : q;
+};
+
 export function listQuarantine(s: Store, opts: { namespaces?: string[]; limit?: number } = {}): QuarantineEntry[] {
   if (opts.namespaces && opts.namespaces.length === 0) return [];
   const limit = clampInt(opts.limit, 50, 1, 500);
@@ -159,7 +168,7 @@ export function listQuarantine(s: Store, opts: { namespaces?: string[]; limit?: 
   // final-security SF3: one held row that does not open is listed as such; it must not hide the rest of the queue.
   return rows.map((r) => {
     try {
-      return s.quarantineRow({ ...r });
+      return withClaim(s, s.quarantineRow({ ...r }));
     } catch (e) {
       if (!(e instanceof ValidationError)) throw e;
       return s.quarantineRow({ ...r, sealed: 0, title: "[sealed: cannot be opened]", body: null, tags: null });
@@ -172,7 +181,7 @@ export function getQuarantine(s: Store, id: number): QuarantineEntry | null {
     | Record<string, unknown>
     | undefined;
   // A held write above the caller's ceiling does not exist as far as it can tell.
-  return row && !s.hiddenByCeiling(row as { sensitivity?: string | null }) ? s.quarantineRow(row) : null;
+  return row && !s.hiddenByCeiling(row as { sensitivity?: string | null }) ? withClaim(s, s.quarantineRow(row)) : null;
 }
 
 export function approveQuarantine(s: Store, id: number): NoteRecord {
@@ -211,6 +220,7 @@ export function applyHeld(s: Store, id: number, q: QuarantineEntry): NoteRecord 
   const note = q.op === "create" ? s.applyHeldCreate(q, held) : s.applyHeldUpdate(id, q, held);
   s.db.prepare("UPDATE notes SET approved_at = ?, approved_by = ? WHERE id = ?").run(new Date().toISOString(), currentWriter(), note.id);
   s.db.prepare("DELETE FROM quarantine WHERE id = ?").run(id);
+  dropHeldClaims(s, id, note.id);
   return s.read(note.id)!;
 }
 
@@ -231,6 +241,7 @@ export function heldExtras(s: Store, held: HeldRow, id: number): { forget_after?
 }
 
 export function applyHeldCreate(s: Store, q: QuarantineEntry, held: HeldRow): NoteRecord {
+  const claims = heldClaims(s, q.id);
   const note = s.create(
     {
       namespace: q.namespace,
@@ -243,7 +254,7 @@ export function applyHeldCreate(s: Store, q: QuarantineEntry, held: HeldRow): No
       // A create has nothing to clear (heldExtras clears only for an edit), so no null reaches here.
       ...(s.heldExtras(held, q.id) as { forget_after?: number; confidence?: number }),
     },
-    { lint: "none", writtenBy: held.written_by ?? "", importedUnverified: Number(held.imported_unverified) === 1, updatedAt: held.created_at }
+    { lint: "none", writtenBy: held.written_by ?? "", importedUnverified: Number(held.imported_unverified) === 1, updatedAt: held.created_at, importedWrittenBy: claims.writer, importedCreatedBy: claims.creator, mergedFromWriters: claims.names }
   );
   if (held.sync_origin !== null && held.sync_origin_id !== null) {
     s.syncLink(held.sync_origin, Number(held.sync_origin_id), note.id);
@@ -278,7 +289,7 @@ export function applyHeldUpdate(s: Store, id: number, q: QuarantineEntry, held: 
       sensitivity: held.sensitivity,
       ...s.heldExtras(held, id),
     },
-    { ifRev: held.if_rev, lint: "none", writtenBy: held.written_by ?? "", importedUnverified: Number(held.imported_unverified) === 1, writtenAt: held.created_at }
+    { ifRev: held.if_rev, lint: "none", writtenBy: held.written_by ?? "", importedUnverified: Number(held.imported_unverified) === 1, writtenAt: held.created_at, alsoTouchedBy: heldClaims(s, id).names }
     );
   } catch (e) {
     if (e instanceof StaleWriteError) throw new StaleWriteError("The note changed since this edit was held; reject it or edit the note by hand.");
@@ -391,6 +402,7 @@ export function rejectQuarantine(s: Store, id: number): boolean {
   // writer event land together (SF-3).
   return s.transaction(() => {
     if (Number(s.db.prepare("DELETE FROM quarantine WHERE id = ?").run(id).changes) === 0) return false;
+    dropHeldClaims(s, id);
     s.recordWriterEvent(q.written_by ?? "", "rejected", null); // R2-08: rejecting a held write is an admin's or a person's decision
     s.audit({ op: "quarantine-reject", id, namespace: q.namespace });
     return true;

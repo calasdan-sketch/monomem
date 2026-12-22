@@ -102,6 +102,8 @@ const EXPECTED_SITES: Record<string, string[]> = {
     // conflict hold: re-reads the note sync just wrote to hold this computer's text; nothing goes to a caller
     "local operator path, nothing returned to a caller",
   ],
+  // import --dir --keep-files: the note a file became, read to compare its text (and writer names) with the file; nothing is returned
+  "importers/folder.ts": ["local operator import: compares text, returns nothing to a caller", "local operator import: compares text, returns nothing to a caller"],
   // tombstone apply: reads the note to compare its hash with the marked file before archiving/restoring it; returns nothing
   "sync/marks.ts": ["file sync is the local operator's path; nothing is returned to a caller"],
   "extract.ts": ["the capture writer re-reads its own summary note"],
@@ -109,6 +111,9 @@ const EXPECTED_SITES: Record<string, string[]> = {
   "health.ts": ["operator CLI, counts redaction markers only; no note content is returned or printed"],
   "llm.ts": ["the capture writer re-reads its own summary note"],
   "phase-b-cli.ts": ["local command, full local trust"],
+  // The daily plain copy (off by default): label ceiling, distrust list, archived, replaced and captured rows are all filtered in the
+  // same loop before a file is written; encrypted stores need a person's typed yes (test/plain-copy.test.ts).
+  "plain-copy.ts": ["the owner's own copy; labels, trust and kind are applied below"],
   "progressive.ts": ["access probe: readVisible decides before anything is returned"],
   // C23: what a note touched. The CLI (operator) reads every note; REST/MCP callers get readVisible plus their namespaces.
   "blast-radius.ts": ["operator path is the CLI; others go through the trust gate"],

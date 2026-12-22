@@ -4,7 +4,7 @@
 // Free function over the Store; Store keeps a one-line delegate. Imports `type { Store }` only.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Store } from "../store.js";
 import { SPOOL_FILE } from "../capture.js";
 import { passageCount } from "./passages.js";
@@ -53,6 +53,15 @@ function conflicts(dataDir: string): number {
   }
 }
 
+/** Markdown files of the daily plain copy (plain-copy.ts; counted here so the store does not load that module). */
+function plainFiles(dbPath: string): number {
+  try {
+    return readdirSync(join(dirname(dbPath), "backups", "plain-notes"), { recursive: true }).filter((f) => String(f).endsWith(".md") && !String(f).startsWith(".git")).length;
+  } catch {
+    return 0;
+  }
+}
+
 export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: string }): EncryptionSurface[] {
   const n = (sql: string): number => Number((s.db.prepare(sql).get() as { c: number }).c);
   const key = s.sealsWrites();
@@ -83,6 +92,7 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     counted("capture spool", spoolSealed, spoolPlain, `${SPOOL_FILE} lines waiting to be stored; plain lines are from before the key or before 1.5.0`),
     counted("captured titles and tags", capturedFixed, capturedWords, key ? "sealed here = a fixed title and no word tags; older captured notes keep their words" : "no key: captured titles and tags use the words of the session"),
     never("captured file paths and folders", n("SELECT COUNT(*) AS c FROM note_files") + n("SELECT COUNT(*) AS c FROM sessions WHERE cwd <> ''"), "never encrypted: a secret in a file or folder name stays readable"),
+    never("imported folder paths", n("SELECT COUNT(*) AS c FROM _meta WHERE key LIKE 'import_folder:%'"), "one list per folder brought in with import --dir --keep-files: file paths, note ids and text hashes, never encrypted; the claimed writers of held files are plain too"),
     never("code anchors", n("SELECT COUNT(*) AS c FROM code_anchors"), "files a note was written about (memory_save files): repository path, file path and git ids, never encrypted"),
     // PLAN I: code_claims exists only once a note carried claims (src/claims.ts creates it).
     never("claim checks", s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'code_claims'").get() ? n("SELECT COUNT(*) AS c FROM code_claims") : 0, "checks a note carries (memory_save claims): repository path, file paths, check text and line hashes, never encrypted"),
@@ -105,6 +115,7 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     { surface: "audit log", encrypted: "no note text", detail: "audit.log holds operations, ids, namespaces and byte counts, never note text" },
     { surface: "server log", encrypted: "no note text", detail: "server.log (start --log) holds paths, ports and errors; Monomem writes no note text there" },
     { surface: "backups", encrypted: "not checked", ...(copies ? { plain: copies } : {}), detail: `a backup is the database as it was then, sealed or not${copies ? `; ${copies} pre-upgrade cop${copies === 1 ? "y" : "ies"} may hold bodies from before the key` : ""}; the key is only in it with --include-key` },
+    never("plain copy", plainFiles(o.dbPath), "backups/plain-notes/ (monomem backup --plain on, off by default): decrypted Markdown files, refreshed once a day; with a key it needs a typed yes; --plain off --delete removes them (not .kept/, files set aside for you)"),
     never("sync conflicts", conflicts(o.dataDir), "sync-conflicts/<time>/ in the data folder: the losing side of a sync --git edit conflict, written decrypted"),
     { surface: "project rules files", encrypted: "no", detail: "monomem project-rules copies the decrypted bodies of confirmed notes into the repository's AGENTS.md / CLAUDE.md, which is usually committed" },
     { surface: "exports", encrypted: "no", detail: "monomem export (JSON or a Markdown folder) and GET /export write decrypted bodies: store them accordingly" },

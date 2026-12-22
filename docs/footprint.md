@@ -22,6 +22,7 @@ folder). `monomem check --setup` prints which one, and its size.
 | `state.db`, `state.db-wal`, `state.db-shm` | every note, task, capture event (`MONOMEM_DB_PATH` moves the database elsewhere) | `uninstall --purge` |
 | `state.db.pre-v<N>-backup[-<time>]` | once per schema upgrade: the database as it was before | `backup --prune-premigration` |
 | `backups/<YYYY-MM-DD>/` (`state.db`, `README.txt`) | automatic daily backup (1.6.0) while the server runs (`monomem start`, `open`, `service`): checked a minute after start, then hourly, at most one a day. Keeps the 7 newest days plus the newest of each of the 4 weeks before them, so at most 11 copies of the database. The encryption key is never copied (the server says once where it is and that it needs its own copy). The dashboard's Settings switch or `MONOMEM_AUTO_BACKUP=off` (wins when set) turns it off | older ones by itself; all: delete the folder, or `uninstall --purge` |
+| `backups/plain-notes/` (`<namespace>/*.md`, `README.txt`, `.kept/`), `plain-copy-status.json` | only after `monomem backup --plain on`, the Settings switch or `MONOMEM_PLAIN_COPY=on` (off by default): your notes as **unencrypted** Markdown files, one newest copy, refreshed once a day / how the last refresh went (counts only). `.kept/` holds files you changed by hand and files of notes this database does not know | `monomem backup --plain off --delete` (leaves `.kept/` and your own files: delete the folder by hand); `uninstall --purge` |
 | `state.db.before-restore-<time>` | `backup restore`: the database as it was before the restore (the undo) | by hand |
 | `.last-backup`, `backup-status.json`, `.backup-key-warned` | each backup / how the last automatic or dashboard backup went (a failure shows in `monomem check`, the dashboard's Needs you and at session start, until the next good one) / the one-time key reminder | `uninstall --purge` |
 | `known-hosts.json` | `monomem settings known-hosts add/remove`: the hosts the opt-in action guard trusts (no file = the defaults: github.com, registry.npmjs.org, localhost); no secrets | `uninstall --purge` |
@@ -163,6 +164,9 @@ minutes) and exits. Every retry is bounded:
 - **setup**: a busy file is retried for a few seconds, a file rewritten under it at most 5 times.
 - **daily backup** (server only): one `VACUUM INTO` copy a day, checked hourly; a failure is recorded, not retried until the
   next hourly check. The copy runs on a worker thread (since 1.6.0), so serving does not pause for it; one at a time.
+- **daily readable copy** (server and every connected app, off unless `monomem backup --plain on`): a look two minutes after
+  start, then hourly; one process at a time, at most one copy a day. After a failure one process tries again in about an hour.
+  It gives way to other work every 10 ms.
 - **Claude Code memory refresh** (server only, off unless `MONOMEM_CLAUDE_REFRESH=on` or the Settings switch): every 10
   minutes it reads only Claude Code's memory files that changed; one run at a time, and the switch is read on every tick.
 - **app check** (server only): two minutes after start, then hourly, at most one look a day for supported apps installed

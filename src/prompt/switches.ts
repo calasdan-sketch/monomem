@@ -12,7 +12,7 @@ export function subagentMemoryOn(env: NodeJS.ProcessEnv = process.env): boolean 
  * One switch from the dashboard's <data dir>/ui-settings.json (ui/settings.ts writes it): "on", "off", or undefined when
  * the file is missing, unreadable, hand-broken or does not say, so the caller's default applies.
  */
-export function uiSwitch(dataDir: string, key: "prompt_recall" | "daily_backups" | "claude_refresh"): "on" | "off" | undefined {
+export function uiSwitch(dataDir: string, key: "prompt_recall" | "daily_backups" | "claude_refresh" | "plain_copy"): "on" | "off" | undefined {
   try {
     const v = JSON.parse(readFileSync(join(dataDir, "ui-settings.json"), "utf8")) as Record<string, unknown> | null;
     const x = v && typeof v === "object" ? v[key] : undefined;
@@ -30,4 +30,10 @@ export function promptRecallOn(env: NodeJS.ProcessEnv = process.env, dataDir?: s
   const v = (env.MONOMEM_PROMPT_RECALL ?? "").trim();
   if (v) return /^(on|1|true|yes)$/i.test(v);
   return dataDir ? uiSwitch(dataDir, "prompt_recall") === "on" : false;
+}
+
+/** The daily plain copy (plain-copy.ts). MONOMEM_PLAIN_COPY wins when set ("on" turns it on, any other value off); unset, the saved switch. Default off. */
+export function plainCopyOn(env: NodeJS.ProcessEnv, dataDir: string): boolean {
+  const v = (env.MONOMEM_PLAIN_COPY ?? "").trim();
+  return v ? /^(on|1|true|yes)$/i.test(v) : uiSwitch(dataDir, "plain_copy") === "on";
 }

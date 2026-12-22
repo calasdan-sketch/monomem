@@ -1143,12 +1143,14 @@ async function exportCmd(): Promise<void> {
 // `monomem import --dir <path> [--dry-run]`: merge Markdown files back.
 async function importCmd(): Promise<void> {
   const { DB_PATH } = await import("./config.js");
-  const { Store, ValidationError } = await import("./store.js");
-  const { importMarkdown } = await import("./sync.js");
   const { flags, rest: importRest } = parseFlags(process.argv.slice(3), {
-    values: ["dir", "file", "project", "namespace", "from", "path"],
-    bools: ["dry-run", "json", "allow-move", "dedupe", "no-dedupe", "require-attestation", "claude", "rules", "yes", "update", "include-index", "no-project", "auto"],
+    values: ["dir", "file", "project", "namespace", "from", "path", "writer", "writer-from", "writer-field"],
+    bools: ["keep-files", "outside", "dry-run", "json", "allow-move", "dedupe", "no-dedupe", "require-attestation", "claude", "rules", "yes", "update", "include-index", "no-project", "auto"],
   });
+  const { importDirCmd, strayFolderFlag } = await import("./cli/import-dir.js");
+  const other = (["auto", "from", "rules", "claude", "file"] as const).find((f) => flags[f] !== undefined);
+  if (str(flags.dir) && flags["require-attestation"] === true) return void (console.error(errorLine("--require-attestation goes with --file: Markdown files are not signed")), (process.exitCode = 1));
+  if (other && strayFolderFlag(flags)) return void (console.error(errorLine(`--${strayFolderFlag(flags)} goes with --dir <folder>, not with --${other}`)), (process.exitCode = 1));
   if (flags.auto === true) return void (process.exitCode = await (await import("./cli/import-auto.js")).runAutoImport((await import("./setup.js")).realEnv((await import("./config.js")).PACKAGE_VERSION, SELF_CLI), terminalIO(), { path: str(flags.path) || importRest[0], yes: flags.yes === true, namespace: str(flags.namespace), dbPath: DB_PATH }));
   if (str(flags.from)) {
     const { runForeignImport, FOREIGN_SOURCES } = await import("./foreign-import.js");
@@ -1204,48 +1206,7 @@ async function importCmd(): Promise<void> {
     await importJsonFile(str(flags.file)!, flags["no-dedupe"] !== true, flags.json === true, flags["require-attestation"] === true);
     return;
   }
-  if (!str(flags.dir)) {
-    console.error("Usage: monomem import --dir <path> [--dry-run] [--allow-move]");
-    console.error("       monomem import --file backup.json [--no-dedupe] [--json] [--require-attestation]");
-    process.exit(1);
-  }
-  const store = new Store(DB_PATH);
-  try {
-    const r = await importMarkdown(store, str(flags.dir)!, { dryRun: flags["dry-run"] === true, allowMove: flags["allow-move"] === true });
-    if (r.counts.rejected > 0) process.exitCode = 1;
-    if (flags.json) {
-      console.log(JSON.stringify(r, null, 2));
-      return;
-    }
-    for (const e of r.entries) {
-      if (e.action === "unchanged") continue;
-      console.log(`${e.action.padEnd(11)} ${e.file}${e.id ? ` (#${e.id})` : ""}${e.detail ? ` — ${e.detail}` : ""}`);
-    }
-    const c = r.counts;
-    console.log(
-      `${flags["dry-run"] ? "[dry run] " : ""}Imported from ${r.dir}: ${c.created} created, ${c.updated} updated, ` +
-        `${c.restored} restored, ${c.unchanged} unchanged, ${c.skipped} skipped, ${c.conflict} conflict(s), ` +
-        `${c.quarantined} held, ${c.rejected} rejected.`
-    );
-    if (r.foreignHeld > 0) console.log(`${r.foreignHeld} note(s) from other machines held for review (monomem review held list).`);
-    if (r.disputes > 0) console.log(`${r.disputes} note(s) had two different edits: the newer text is live and the other one is held for you to pick (monomem review).`);
-    const { archiveLines } = await import("./sync-git.js");
-    for (const l of archiveLines(r.archive)) console.log(l);
-    if (c.rejected > 0) {
-      console.error(
-        `\n!!! ${c.rejected} FILE(S) WERE REJECTED AND NOT IMPORTED (see the "rejected" lines above). ` +
-          `Nothing was dropped silently; fix those files and import again. Exit status 1.`
-      );
-    }
-  } catch (e) {
-    if (e instanceof ValidationError) {
-      console.error(`Error: ${e.message}`);
-      process.exit(1);
-    }
-    throw e;
-  } finally {
-    store.close();
-  }
+  await importDirCmd(DB_PATH, flags); // --dir: a sync folder, or a folder of notes to bring in
 }
 
 // `monomem import --file backup.json`: restore a JSON backup (the shape of
@@ -1850,6 +1811,7 @@ async function encryptCmd(): Promise<void> {
     // its next write (it checks per write, under the write lock), so notes
     // written meanwhile are sealed too -- and encryptAll picks up any that
     // slipped in as plaintext before the key existed.
+    const newKey = !existsSync(crypto.keyPath(keyDir));
     const key = crypto.ensureKey(keyDir);
     const store = new Store(DB_PATH);
     try {
@@ -1870,6 +1832,7 @@ async function encryptCmd(): Promise<void> {
             "\n         Remove them once you are happy with the upgrade: monomem backup --prune-premigration"
         );
       }
+      await (await import("./cli/plain-copy-cmd.js")).afterEncryptEnable(newKey);
     } finally {
       store.close();
     }
@@ -2138,6 +2101,7 @@ async function main(): Promise<void> {
       break;
     case "backup":
       if (process.argv[3] === "restore") await restoreBackupCmd(process.argv.slice(4));
+      else if (process.argv.slice(3).some((a) => /^--plain(=|$)/.test(a))) await (await import("./cli/plain-copy-cmd.js")).plainCopyMain(process.argv.slice(3));
       else await backupCmd();
       break;
     case "runner-status":

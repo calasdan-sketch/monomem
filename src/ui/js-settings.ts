@@ -12,6 +12,7 @@ function onOffSwitch(id, label, help, on, key){
 function autoSwitches(s){
   s = s || {};
   return onOffSwitch("sw_backups", "Back up my notes every day", "A copy of your notes in your Monomem folder each day. Your encryption key is never copied.", s.daily_backups !== "off", "daily_backups")+
+    onOffSwitch("sw_plain", "Keep a readable copy of my notes", "Once a day, each note as a plain text file in backups/plain-notes in your Monomem folder, so you can read them without Monomem. Not encrypted; notes labelled "+(s.plain_copy_max === "private" ? "private are in it too, as you chose in a terminal" : s.plain_copy_max === "public" ? "internal or private stay out" : "private stay out")+". Off by default.", s.plain_copy === "on", "plain_copy")+
     onOffSwitch("sw_recall", "Add matching notes to each prompt", "At each prompt, up to 3 notes that match it are added for your app. Off by default.", s.prompt_recall === "on", "prompt_recall")+
     onOffSwitch("sw_claude", "Bring in Claude Code's memory as it changes", "While Monomem runs, files Claude Code changed are copied in every 10 minutes, unconfirmed (from outside) until you confirm them. Off by default.", s.claude_refresh === "on", "claude_refresh")+
     "<div class='switch'><span><span>Start Monomem with my computer</span><span class='help' style='display:block'>Keeps this page and backups available. Your apps start Monomem themselves either way.</span></span>"+
@@ -19,8 +20,8 @@ function autoSwitches(s){
 }
 function setSetting(key, on){
   var b = {}; b[key] = on ? "on" : "off";
-  api("/ui/settings", { method:"PUT", body: JSON.stringify(b) }).then(function(j){ STATE.settings = j.settings; toast(on ? "Turned on." : "Turned off."); })
-    .catch(function(e){ say(e.message, true); var el = $({ daily_backups:"sw_backups", prompt_recall:"sw_recall", claude_refresh:"sw_claude" }[key]); if(el){ el.checked = !on; } });
+  api("/ui/settings", { method:"PUT", body: JSON.stringify(b) }).then(function(j){ STATE.settings = j.settings; toast(on ? "Turned on." : key === "plain_copy" ? "Turned off. Files already made stay. To delete them: monomem backup --plain off --delete" : "Turned off."); })
+    .catch(function(e){ say(e.message, true); var el = $({ daily_backups:"sw_backups", plain_copy:"sw_plain", prompt_recall:"sw_recall", claude_refresh:"sw_claude" }[key]); if(el){ el.checked = !on; } });
 }
 function setService(on){
   toast(on ? "Setting up..." : "Turning off...");

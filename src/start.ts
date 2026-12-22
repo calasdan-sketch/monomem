@@ -35,7 +35,7 @@ import { openStoreOrExit, SERVER_BUSY_TIMEOUT_MS, serverBusyBudgetMs } from "./d
 import { abortAllWaiters } from "./change-wait.js";
 import { pruneStaleHeartbeats } from "./liveness.js";
 import { rotateLogIfNeeded } from "./security.js";
-import { maybeDailyBackupAsync, autoBackupOn } from "./backup-schedule.js";
+import { maybeDailyBackupAsync, autoBackupOn, startPlainCopyTimer } from "./backup-schedule.js";
 import { appendFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -239,6 +239,8 @@ const backupNow = (): void => {
 const backupTimer = autoBackupOn() ? setInterval(backupNow, 3_600_000) : undefined;
 backupTimer?.unref();
 if (backupTimer) setTimeout(backupNow, 60_000).unref();
+// The same notes as plain Markdown files, once a day (plain-copy.ts): off unless the person turned it on.
+const plainCopyTimer = startPlainCopyTimer(store, DB_PATH, DATA_DIR, { log: (l) => console.error(l) });
 
 // Claude Code memory bridge (claude-refresh.ts): off unless MONOMEM_CLAUDE_REFRESH=on or the Settings switch; every 10 minutes
 // it reads only Claude Code's memory files that changed and brings them in held. The switch is read on every tick.
@@ -277,6 +279,7 @@ function shutdown(): void {
   closing = true;
   clearInterval(purgeTimer);
   clearInterval(backupTimer);
+  plainCopyTimer.stop();
   clearInterval(appCheckTimer);
   // Live waits (memory_since / GET /changes?wait=) end NOW and answer with
   // timedOut:true, so a restart drains in milliseconds instead of resetting

@@ -9,7 +9,8 @@
 // Counts only, never note text. Silent (count 0) when nothing waits.
 import type { Store } from "../store.js";
 import { findConflicts, groupConflicts } from "../conflicts.js";
-import { readBackupStatus, readUiSettings } from "./settings.js";
+import { plainCopyOn } from "../prompt/switches.js";
+import { readBackupStatus, readPlainCopyStatus, readUiSettings } from "./settings.js";
 import { appsNeedingYou } from "../app-detect.js";
 import { DATA_DIR, DB_PATH } from "../config.js";
 import { syncProblem } from "../sync/device.js";
@@ -72,6 +73,8 @@ export function needsYou(store: Store, opts: { namespaces?: string[]; conflicts?
   }
   const b = readBackupStatus(opts.dataDir ?? dirname(DB_PATH)); // backup-status.json sits next to the database (backup-schedule.ts)
   if (b && !b.ok) items.push({ kind: "backup", count: 1, view: "settings", text: `The last backup failed (${b.at.slice(0, 16).replace("T", " ")}).` });
+  const plain = plainCopyOn(process.env, opts.dataDir ?? DATA_DIR) ? readPlainCopyStatus(opts.dataDir ?? dirname(DB_PATH)) : null;
+  if (plain && !plain.ok) items.push({ kind: "backup", count: 1, view: "settings", text: `The daily readable copy of your notes was not made or is not complete (${plain.at.slice(0, 16).replace("T", " ")}). monomem backup --plain status says why.` });
   const sync = syncProblem(opts.dataDir ?? DATA_DIR);
   if (sync?.kind === "failed") items.push({ kind: "sync", count: 1, view: "settings", text: `The last sync with your other computers failed (${sync.at.slice(0, 16).replace("T", " ")}). Settings says why and what to do.` });
   const dir = opts.dataDir ?? DATA_DIR;

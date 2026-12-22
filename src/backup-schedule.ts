@@ -14,7 +14,7 @@ import type { Store } from "./store.js";
 import { backupStore, backupStoreOffThread } from "./backup.js";
 import { keyPath } from "./crypto.js";
 import { readBackupStatus, writeBackupStatus } from "./ui/settings.js";
-import { uiSwitch } from "./prompt/switches.js";
+import { plainCopyOn, uiSwitch } from "./prompt/switches.js";
 
 export const KEEP_DAILY = 7;
 export const KEEP_WEEKLY = 4;
@@ -141,27 +141,55 @@ function takeLock(lock: string): boolean {
  * extra delay, so several apps starting together do not all copy at once), then hourly; at most one copy a day; the
  * Settings switch and MONOMEM_AUTO_BACKUP=off apply. Quiet on success; a failure is one line on stderr and in backup-status.json.
  */
-export function startStdioDailyBackup(dbPath: string, dataDir: string, o: { firstMs?: number; everyMs?: number; env?: NodeJS.ProcessEnv } = {}): { stop: () => void; tick: () => Promise<void> } {
+export function startStdioDailyBackup(dbPath: string, dataDir: string, o: TimerOpts = {}): DailyTimer {
+  return dailyTimer(async () => (await maybeDailyBackupAsync(dbPath, { dataDir, env: o.env }))?.error, "automatic backup failed", o.firstMs ?? 60_000 + Math.floor(Math.random() * 30_000), o);
+}
+
+/**
+ * The daily readable copy (plain-copy.ts) in the server and in every connected app's process: a first look a minute after the
+ * backup's, then hourly; at most one copy a day, whoever comes first. The switch is read on every look; off, nothing is loaded.
+ */
+export function startPlainCopyTimer(store: Store, dbPath: string, dataDir: string, o: TimerOpts = {}): DailyTimer {
+  const run = async (): Promise<string | undefined> => {
+    if (!plainCopyOn(o.env ?? process.env, dataDir)) return undefined;
+    const r = await (await import("./plain-copy.js")).runPlainCopy(store, dbPath, { dataDir, env: o.env });
+    return r.reason ? undefined : r.error;
+  };
+  return dailyTimer(run, "readable copy of your notes not made or not complete", o.firstMs ?? 120_000 + Math.floor(Math.random() * 30_000), o);
+}
+
+interface TimerOpts {
+  firstMs?: number;
+  everyMs?: number;
+  env?: NodeJS.ProcessEnv;
+  log?: (line: string) => void;
+}
+interface DailyTimer {
+  stop: () => void;
+  tick: () => Promise<void>;
+}
+/** Runs `run` after `firstMs`, then hourly, one at a time, never keeping the process alive. `run` answers with an error text or nothing. */
+function dailyTimer(run: () => Promise<string | undefined>, failedText: string, firstMs: number, o: TimerOpts): DailyTimer {
   let running = false;
   let lastSaid = 0; // a folder that can never be written would otherwise log the same line every hour, forever
   const say = (m: string): void => {
     if (Date.now() - lastSaid < 86_400_000) return;
     lastSaid = Date.now();
-    process.stderr.write(`[monomem] automatic backup failed: ${m.replace(/\s+/g, " ")} (monomem check shows it)\n`);
+    (o.log ?? ((l: string) => void process.stderr.write(l + "\n")))(`[monomem] ${failedText}: ${m.replace(/\s+/g, " ")} (monomem check shows it)`);
   };
   const tick = async (): Promise<void> => {
     if (running) return;
     running = true;
     try {
-      const r = await maybeDailyBackupAsync(dbPath, { dataDir, env: o.env });
-      if (r?.error) say(r.error);
+      const error = await run();
+      if (error) say(error);
     } catch (e) {
       say(String((e as Error).message ?? e));
     } finally {
       running = false;
     }
   };
-  const first = setTimeout(() => void tick(), o.firstMs ?? 60_000 + Math.floor(Math.random() * 30_000));
+  const first = setTimeout(() => void tick(), firstMs);
   const every = setInterval(() => void tick(), o.everyMs ?? 3_600_000);
   first.unref();
   every.unref();

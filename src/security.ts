@@ -399,6 +399,9 @@ export function secretAssignments(text: string, max = 20): Array<{ label: string
   return out;
 }
 
+/** Does a name (a writer, a folder) hold a key someone pasted? Names are shown everywhere, so such a one is never kept as a name. */
+export const nameHoldsSecret = (name: string): boolean => knownSecret(normalizeForScan(name)) !== null;
+
 /** Label of a known-prefix secret in normalized text, or null. */
 function knownSecret(t: string): string | null {
   if (secretAssignments(t, 1).length) return SECRET_ASSIGN_LABEL;

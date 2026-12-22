@@ -119,6 +119,7 @@ export async function showCmd(args: string[]): Promise<void> {
     console.log(`#${n.id} [${printable(n.namespace, 100)}] ${printable(n.title)}${noteFlags(n)}${state}`);
     const tags = n.tags.filter((t) => !t.startsWith(ORIGIN_PREFIX));
     console.log(`label: ${n.sensitivity ?? "internal"}   tags: ${printable(tags.join(", "), 400) || "none"}   written by: ${printable(n.written_by || "unknown", 80)}   version ${n.rev}`);
+    for (const l of (await import("./sync/writers.js")).claimLines(n)) console.log(l);
     const origin = originText(n.tags);
     if (origin) console.log(`origin: ${origin}`);
     const pc = (await import("./sync/marks.js")).noteComputer(store, n.id);

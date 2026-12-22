@@ -22,6 +22,10 @@ import { qualityReport } from "./quality.js";
 const HYGIENE_NEWEST = 400;
 import { backupFailure, backupsDir, dailyBackupsOn } from "./backup-schedule.js";
 import { backupAgeDays } from "./digest.js";
+import { leftOutText, plainCopyDir, plainFileCount, plainFilesLeft } from "./plain-copy.js";
+import { readPlainCopyStatus, readUiSettings } from "./ui/settings.js";
+import { plainCopyOn } from "./prompt/switches.js";
+import { encryptionEnabled } from "./crypto.js";
 import { recallRate, renderRecallRate } from "./recall-rate.js";
 import { syncProblem } from "./sync/device.js";
 import { bridgeLine, heldImports } from "./claude-refresh.js";
@@ -57,8 +61,26 @@ const ASK: Record<string, string> = {
   "audit-write": "Run monomem check --verbose and explain why the audit log cannot be written. Ask me before you change any folder permissions.",
   "confirm-backlog": "Run monomem review and summarise the unconfirmed notes for me. Let me decide which ones to keep.",
   backup: "Run monomem check --verbose and explain the Backups line. Ask me before you run monomem backup or change any backup setting.",
+  "plain-copy": "Run monomem backup --plain status and explain the Readable copy line. Ask me before you turn it on or off or delete files.",
   sync: "Run monomem check --verbose and explain the Device sync line. Ask me before you change any sync setting.",
 };
+
+/** The daily readable copy (plain-copy.ts), or null when it is off and left nothing readable beside an encrypted store. */
+function plainCopyLine(dbPath: string, dataDir: string, now: Date): { status: "warn" | "info"; text: string } | null {
+  const files = plainFilesLeft(dbPath);
+  const agreed = readUiSettings(dataDir).plain_copy_encrypted;
+  if (encryptionEnabled(dirname(dbPath)) && !agreed && files) return { status: "warn", text: `your notes are encrypted, but ${files}` };
+  if (!plainCopyOn(process.env, dataDir)) return null;
+  const dir = plainCopyDir(dbPath);
+  const s = readPlainCopyStatus(dirname(dbPath));
+  if (!s) return { status: "info", text: `on, none made yet: ${dir}` };
+  if (!s.ok) return { status: "warn", text: `${s.problems ? "not complete" : "not made"} on ${s.at.slice(0, 16).replace("T", " ")}: ${printable(s.error ?? "unknown error", 300)}${s.last_ok ? `. Last complete copy: ${s.last_ok.slice(0, 10)}` : ""}` };
+  const days = Math.max(0, Math.floor((now.getTime() - Date.parse(s.at)) / 86_400_000));
+  const left = leftOutText(s.left_out);
+  const { kept } = plainFileCount(dbPath);
+  const text = `${plural(s.notes ?? 0, "note")} as plain, unencrypted text files in ${dir}, last refreshed ${days < 1 ? "today" : plural(days, "day") + " ago"}${left ? `; left out: ${left}` : ""}${kept ? `; ${kept} set aside in .kept there` : ""}`;
+  return days > BACKUP_LATE_DAYS ? { status: "warn", text: `${text}. It is refreshed only while the server or a connected app runs; refresh it now: monomem backup --plain now` } : { status: "info", text };
+}
 
 /** The sentence to paste for one warn or fail line; a plain "explain it" request for a check with no sentence of its own. */
 export function askFor(c: Pick<HealthCheck, "id" | "label">): string {
@@ -545,6 +567,9 @@ export async function runHealth(o: HealthOpts = {}): Promise<HealthReport> {
       else add("backup", "Backups", "info", age === null ? `none yet: while the server runs it makes one a day in ${backupsDir(dbPath)} (7 daily + 4 weekly kept)` : `last backup ${age < 1 ? "today" : plural(Math.floor(age), "day") + " ago"}; the server keeps 7 daily + 4 weekly in ${backupsDir(dbPath)}`);
     }
   }
+
+  const plainLine = plainCopyLine(dbPath, o.dataDir ?? DATA_DIR, o.now ?? new Date());
+  if (plainLine) add("plain-copy", "Readable copy", plainLine.status, plainLine.text);
 
   const sync = syncProblem(o.dataDir ?? DATA_DIR, o.now ?? new Date());
   if (sync) add("sync", "Device sync", "warn", sync.text);

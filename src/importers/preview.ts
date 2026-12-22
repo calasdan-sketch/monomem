@@ -18,8 +18,8 @@ export function previewSample(io: { out: (l: string) => void }, todo: Previewabl
   io.out(`\nSample titles (first ${Math.min(SAMPLE, todo.length)} of ${todo.length} new note(s)):`);
   for (const c of todo.slice(0, SAMPLE)) io.out(`  ${printable(c.title, 70)}`);
   io.out(
-    "\nTrust: every new note is saved unconfirmed (from outside), written by `import:<tool>`. The writer name the other tool gave is kept only as a\n" +
-      "`claimed-writer:` tag, a claim and not an identity. Nothing is confirmed or trusted until a person runs `monomem confirm <id>`."
+    "\nTrust: every new note is saved unconfirmed (from outside), written by `import:<tool>`. The writer name the other tool gave is kept as a claim\n" +
+      "(a `claimed-writer:` tag, and the note's original writer in `monomem show`), not as an identity. Nothing is confirmed or trusted until a person runs `monomem confirm <id>`."
   );
   const flagged = todo.filter((c) => c.flags.length);
   if (flagged.length) {
