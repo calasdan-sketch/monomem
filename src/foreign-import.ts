@@ -36,6 +36,7 @@ import { codexHome, readCodexMemories } from "./importers/codex.js";
 import { readNotion } from "./importers/notion.js";
 import { newRivalStats, readAgentMemory, readAiMemory, readEngram } from "./importers/rivals.js";
 import { previewSample } from "./importers/preview.js";
+import { CLAIMED_WRITER_TAG, tagClaim } from "./sync/writers.js";
 
 export const FOREIGN_SOURCES = ["claude-mem", "mem0", "basic-memory", "mcp-memory", "claude-code-chats", "codex", "notion", "engram", "agentmemory", "ai-memory"] as const;
 export type ForeignSource = (typeof FOREIGN_SOURCES)[number];
@@ -210,7 +211,7 @@ export function readMem0(path: string): Item[] {
       group: user,
       title: firstLine(text).slice(0, 200),
       body: text,
-      tags: [...new Set(cats)].slice(0, 20).map((c) => `category:${c}`).concat(`mem0-user:${user}`),
+      tags: [...new Set(cats)].slice(0, 20).map((c) => `category:${c}`).concat(`mem0-user:${user}`, ...(str(m.agent_id).trim() ? [`${CLAIMED_WRITER_TAG}${str(m.agent_id).trim().slice(0, 60)}`] : [])),
       createdAt: isoFrom(undefined, m.created_at),
     });
   });
@@ -478,11 +479,13 @@ export async function runForeignImport(e: Pick<SetupEnv, "home" | "env" | "cwd">
     for (const raw of todo) {
       const c = sealChats ? sealedChatNote(raw) : raw;
       const it = c.item;
+      // The agent the other tool names, as a claim: distrusting that name hides these notes too.
+      const claim = tagClaim(c.tags);
       try {
         // ponytail: one write per item, no batching transaction; fine for tens of thousands of rows.
         const note = writer.create(
           { namespace: opts.namespace || (from === "claude-code-chats" ? CHATS_NAMESPACE : undefined), title: c.title, body: c.body, tags: c.tags, source: c.source, created_at: it.createdAt, outside: true },
-          { writtenBy: writerFor(from), skipEdges: !!it.kind, ...(it.kind ? { kind: it.kind, sessionId: it.sessionId, obsType: it.obsType ?? "" } : {}) }
+          { writtenBy: writerFor(from), importedWrittenBy: claim?.writer, mergedFromWriters: claim?.names, skipEdges: !!it.kind, ...(it.kind ? { kind: it.kind, sessionId: it.sessionId, obsType: it.obsType ?? "" } : {}) }
         );
         if (it.kind) writer.restoreCaptureLinks(note, it.files);
         created++;

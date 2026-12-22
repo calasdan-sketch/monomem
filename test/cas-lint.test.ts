@@ -17,6 +17,7 @@ const A = (file: string, starts: string, reason: string): Allowed => ({ file, st
 const NO_BUMP = "metadata column outside the content seal; no rev change, no content change";
 const ALLOWED: Allowed[] = [
   A("src/store/confirm.ts", "confirmed_at = ?", "confirm: decided inside the write transaction against confirmed_rev; no content change"),
+  A("src/store/writer-claims.ts", "merged_from_writers = ?, imported_written_by = ?", NO_BUMP + " (names a file claims; read and written in one transaction, and the writer set only grows)"),
   A("src/store/gates.ts", "pinned = ?", NO_BUMP + " (operator pin)"),
   A("src/store/ledger.ts", "seal = ? WHERE id = ?", "writes only the seal column, inside the transaction that changed the note (flushSeals)"),
   A("src/store/seal.ts", "seal = NULL WHERE id = new.id", "the seal trigger: an edit that did not write a seal leaves it NULL"),

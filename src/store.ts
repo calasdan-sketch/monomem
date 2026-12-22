@@ -139,6 +139,7 @@ export type { FlaggedItem, NoteFlag, WriterCounts, WriterEvent };
 import { tagsToStorage, parseTags, dueBase, needsHumanConfirm, sealQuarantineCol, openQuarantineCol, isoOrNull, clampInt, envCount, floodWritesPerHour, isOperatorWrite, isPlainObject } from "./store/rows.js";
 import { recordNoteReads, purgeNoteReads } from "./store/note-reads.js";
 import { scrubPassages } from "./store/passages.js";
+import type { HeldClaims } from "./store/writer-claims.js";
 export { dueBase, needsHumanConfirm, clampInt, floodWritesPerHour };
 export { ValidationError, NoteUnreadableError, StaleWriteError, RebuildBusyError, CandidateScanError, QuarantinedError, WriterPausedError };
 
@@ -566,6 +567,8 @@ export interface QuarantineEntry {
   reasons: LintFinding[];
   /** Server-stamped writer of the held write ('' when unknown). */
   written_by: string;
+  /** The writer an imported file claimed for it (a claim, not proof); absent when it named none. */
+  claimed_writer?: string;
   created_at: string;
 }
 
@@ -2553,6 +2556,11 @@ export class Store {
         writtenBy: opts.writtenBy,
         importedUnverified: opts.importedUnverified,
         syncIdentity: opts.syncIdentity,
+        claims: {
+          writer: opts.importedWrittenBy,
+          creator: opts.importedCreatedBy,
+          names: [...(opts.mergedFromWriters ?? []), ...(opts.attestedWriter && opts.attestedBy ? [opts.attestedWriter, `${opts.attestedBy}/${opts.attestedWriter}`] : [])],
+        },
       });
       throw new QuarantinedError(qid, findings);
     }
@@ -3397,6 +3405,7 @@ export class Store {
         writtenBy: opts.writtenBy,
         importedUnverified: opts.importedUnverified,
         syncIdentity: opts.syncIdentity,
+        claims: { names: opts.alsoTouchedBy },
       });
       throw new QuarantinedError(qid, findings);
     }
@@ -3511,7 +3520,7 @@ export class Store {
           // Bounded like an import's claims (MAX_TAINT_NAMES): names an active rule matches are never the ones dropped.
           mergedAfter = mergedToStorage(capTaint([...set], fresh, this.distrustRules(), namespace, this.serverId()));
         }
-        if (cur && opts.alsoTouchedBy?.length) mergedAfter = mergedToStorage([...parseMerged(mergedAfter), ...opts.alsoTouchedBy]);
+        if (cur && opts.alsoTouchedBy?.length) mergedAfter = mergedToStorage(capTaint([...new Set([...parseMerged(mergedAfter), ...opts.alsoTouchedBy])], new Set(parseMerged(mergedAfter)), this.distrustRules(), namespace, this.serverId()));
         if (cur && opts.replaceTaint) mergedAfter = mergedToStorage(opts.replaceTaint.map((x) => cleanWriter(x)).filter((x) => x && x !== writer));
       }
       // History: the text this write replaces is kept (bounded; see pruneHistory) BEFORE it is replaced, in the same transaction,
@@ -7999,6 +8008,8 @@ export class Store {
     importedUnverified?: boolean;
     /** ... and (create) linked to its (origin, id). */
     syncIdentity?: { origin: string; id: number };
+    /** The writers an import claimed for it, given to the note when it is approved. */
+    claims?: HeldClaims;
   }): number {
     return quarantineOps.quarantineWrite(this, q);
   }
@@ -8152,8 +8163,8 @@ export class Store {
   pendingQuarantineId(namespace: string, title: string, body: string, tags: string[]): number | null {
     // Sealed rows have random IVs, so compare decrypted content, not SQL equality.
     const rows = this.db
-      .prepare("SELECT * FROM quarantine WHERE namespace = ? ORDER BY id")
-      .all(namespace) as Array<Record<string, unknown>>;
+      .prepare("SELECT * FROM quarantine WHERE namespace = ? AND (sealed = 1 OR title = ?) ORDER BY id")
+      .all(namespace, title) as Array<Record<string, unknown>>;
     const want = JSON.stringify([...tags].sort());
     for (const r of rows) {
       let e: QuarantineEntry;

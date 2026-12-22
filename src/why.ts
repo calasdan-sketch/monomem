@@ -86,7 +86,7 @@ export function noteWhy(store: Store, note: NoteRecord, opts: { namespaces?: str
   const fromComputer = noteComputer(store, id); // device sync: the computer the note was first written on
   tl.push({
     at: note.created_at,
-    what: `created by ${claimed ? `${p(creator || "unknown")} (${writerKind(creator, true)})` : who(creator)}${note.imported_created_by ? `; the import file claimed ${p(note.imported_created_by)}` : ""}${fromComputer ? `; first written on computer ${p(fromComputer)} (came by file sync)` : ""}`,
+    what: `created by ${claimed ? `${p(creator || "unknown")} (${writerKind(creator, true)})` : who(creator)}${note.imported_created_by || note.imported_written_by ? `; the import file claimed ${p(note.imported_created_by || note.imported_written_by)}` : ""}${fromComputer ? `; first written on computer ${p(fromComputer)} (came by file sync)` : ""}`,
   });
 
   const hist = store.historyOf(id).reverse(); // oldest first
