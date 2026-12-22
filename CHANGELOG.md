@@ -7,13 +7,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
-- Bring in a folder of notes you already have and keep who wrote each one: `monomem import --dir <folder> --writer-from folder` (the first folder's name), `--writer-from git` (the authors and co-authors, through renames), `--writer <name>`, `--writer-field <field>`, or `--keep-files` when the files say it themselves (`writer`, `author`, `written_by`, `agent`, ...). Your files are only read, at every folder level. Running it again adds nothing twice, updates notes whose file changed, and can add a missing writer or correct a wrong one. A note you edited or pinned is never overwritten: the file's version is held for you. The names are claims, never proof. `--dry-run` shows the writer of each file and how many name none. `--outside` keeps the notes unconfirmed. See docs/switching.md.
+- Bring in a folder of notes you already have and keep who wrote each one: `monomem import --dir <folder> --writer-from folder` (the first folder's name), `--writer-from git` (the authors and co-authors, through renames and merges), `--writer <name>`, `--writer-field <field>`, or `--keep-files` when the files say it themselves (`writer`, `author`, `written_by`, `agent`, ...). Your files are only read, at every folder level. Running it again adds nothing twice, updates notes whose file changed, follows moved files, and can add a missing writer or correct a wrong one. A note you edited or pinned is never overwritten: the file's version is held for you. The names are claims, never proof. `--dry-run` shows the writer of each file and how many name none. `--outside` keeps the notes unconfirmed. See docs/switching.md.
 - `monomem show` prints the original writer an import claimed, and who else touched the note. `monomem review held` shows the claimed writer of a held file.
+
+### Changed
+- Plain `import --dir` says how many files got a Monomem header, how many name no writer, and how many lie in folders too deep to be read. It takes dates from `created` / `updated` lines and tags from `tags: a, b`. It leaves alone files that came in with one of the options above.
+- `import --dir --require-attestation` stops with an error. It was accepted and did nothing: Markdown files are not signed.
 
 ### Fixed
 - A distrusted writer's text could lose its name in three ways, so a distrust rule no longer hid it: approving a held import dropped the writers the file named; a Markdown sync folder carried only the last writer, not earlier ones (now `touched_by`, written only when there are any); and the writer that `import --from` found (Engram, agentmemory, ai-memory, mem0) was only a tag. Restart Monomem in your AI apps after the update, before you approve held imports: a copy still running the old version drops the names.
 - After a note was edited on a second computer, both computers rewrote its file at every sync, for ever (one commit each). They now settle, also when the two saved it at different times.
-- `import --dir`: a writer named in `writer:`, `author:` and similar fields was dropped without a word; a file starting with a byte-order mark (some Windows tools) lost its whole header into the note's text; `--namespace` was accepted and ignored; `.md` files more than one folder down were skipped without a word (now counted); header lines Monomem has no field for were lost when it wrote its own header (now kept under the note's text). It also says now how many files got a Monomem header.
+- Approving the held side of a sync conflict turned a `private` note into an `internal` one. It keeps its label.
+- `monomem review held` printed the held text with any terminal control codes in it, so a hostile text could repaint the screen you decide on. They are shown as `?`.
+- `import --dir`: a writer named in `writer:`, `author:` and similar fields was dropped without a word; so were header lines a note has no field for (now kept under its text) and capitalised ones such as `Title:`; a file starting with a byte-order mark (some Windows tools) lost its whole header into the note's text; a file of yours with its own `origin:` and `id:` lines was taken for one of Monomem's; `--namespace` was accepted and ignored; `.md` files more than one folder down were skipped without a word.
 
 ## [1.12.1] - 2026-12-18
 

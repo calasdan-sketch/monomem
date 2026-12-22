@@ -158,6 +158,8 @@ unsigned backup flattens history: every note becomes the importer's, and the pay
   front matter (`origin_writer`, `touched_by`) is shown as an unverified claim and never trusted for identity.
 - A folder import with `--writer-from git` takes the names git recorded. Anyone can commit under any name, and when you commit for your
   agents, the name is yours; `Co-Authored-By` names are added to the writer set.
+- A note keeps at most about 200 writers from imports. Names on your distrust list, the shown writer and the folder's name are never
+  the ones left out, and a name that is already there is not dropped for a new one.
 - Plaintext: like title and tags, `written_by` is **not** encrypted, so it can be filtered on (see
   [encryption-retention.md](./encryption-retention.md)). It is a label, not note content.
 - **Identity is a label.** Two tokens with the same label are the same writer; renaming a token changes who

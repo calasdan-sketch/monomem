@@ -1,7 +1,9 @@
 // `monomem import --dir <folder>`. Plain: merge a sync folder back (sync.ts; files get a Monomem header). With --keep-files or a
 // --writer option: bring in a folder that belongs to you and your other tools, without writing to it (importers/folder.ts).
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { errorLine, str } from "./shared.js";
+import { HEADER_LINE } from "../sync/writers.js";
 
 const FOLDER_FLAGS = ["keep-files", "writer", "writer-from", "writer-field", "outside"] as const;
 /** The options of a folder import, given with another kind of import: refused, never ignored. */
@@ -19,21 +21,29 @@ export async function importDirCmd(dbPath: string, flags: Flags): Promise<void> 
   const folderFlags = FOLDER_FLAGS.filter((f) => flags[f] !== undefined);
   if (!dir) {
     if (folderFlags.length) console.error(errorLine(`--${folderFlags[0]} goes with --dir <folder>`));
-    console.error("Usage: monomem import --dir <path> [--dry-run] [--namespace ns] [--allow-move]");
-    console.error("       monomem import --dir <path> --keep-files [--writer <name>] [--writer-from folder|git] [--writer-field <field>] [--outside] [--namespace ns] [--dry-run]");
+    console.error("Usage: monomem import --dir <path> [--dry-run] [--namespace ns] [--allow-move] [--json]");
+    console.error("       monomem import --dir <path> --keep-files [--writer <name>] [--writer-from folder|git] [--writer-field <field>] [--outside] [--namespace ns] [--dry-run] [--json]");
     console.error("       monomem import --file backup.json [--no-dedupe] [--json] [--require-attestation]");
     process.exit(1);
   }
-  const { Store, ValidationError } = await import("../store.js");
+  const { Store, SCHEMA_VERSION, ValidationError } = await import("../store.js");
+  const { printable } = await import("../security.js");
   let store: InstanceType<typeof Store> | null = null;
+  let unlock = (): void => undefined;
   try {
     if (folderFlags.length) {
       if (flags["allow-move"] === true) throw new ValidationError("--allow-move is for a sync folder; it does not go with --keep-files or the --writer options");
       const { WRITER_SOURCES } = await import("../importers/folder.js");
       const from = str(flags["writer-from"]);
       if (from !== undefined && !(WRITER_SOURCES as readonly string[]).includes(from)) throw new ValidationError(`--writer-from takes ${WRITER_SOURCES.join(" or ")} (got ${JSON.stringify(from.slice(0, 60))})`);
-      // A dry run on a computer with no memory yet creates nothing, not even the database.
-      store = new Store(flags["dry-run"] === true && !existsSync(dbPath) ? ":memory:" : dbPath);
+      const field = flags["writer-field"];
+      if (field !== undefined && !HEADER_LINE.test(`${str(field)?.trim() ?? ""}:`)) throw new ValidationError("--writer-field needs the name of a header field, such as builder");
+      // A dry run writes nothing: with no memory yet it makes no database, and it does not upgrade the one of an older version.
+      const dry = flags["dry-run"] === true;
+      const older = dry && existsSync(dbPath) && Store.peekSchemaVersion(dbPath) !== SCHEMA_VERSION;
+      if (older) console.error("Your memory was last used by another version of Monomem, so this dry run does not open it: every file is shown as new.");
+      if (!dry) unlock = await oneAtATime(dbPath);
+      store = new Store(older || (dry && !existsSync(dbPath)) ? ":memory:" : dbPath);
       await folder(store, dir, flags);
     } else {
       store = new Store(dbPath);
@@ -41,19 +51,30 @@ export async function importDirCmd(dbPath: string, flags: Flags): Promise<void> 
     }
   } catch (e) {
     if (!(e instanceof ValidationError)) throw e;
-    console.error(errorLine(e.message));
+    console.error(errorLine(printable(e.message, 600)));
     process.exitCode = 1;
   } finally {
     store?.close();
+    unlock();
   }
 }
 
+/** Two folder imports at the same time would each bring in the same new files. */
+async function oneAtATime(dbPath: string): Promise<() => void> {
+  const { acquireLock, releaseLock } = await import("../runner.js");
+  const { ValidationError } = await import("../store.js");
+  const lock = join(dirname(dbPath), "import-folder.lock");
+  if (!acquireLock(lock)) throw new ValidationError(`another folder import is running; try again when it is done (if none is, delete ${lock})`);
+  return () => releaseLock(lock);
+}
+
 async function vault(store: import("../store.js").Store, dir: string, flags: Flags): Promise<void> {
-  const { importMarkdown } = await import("../sync.js");
+  const { countDeeper, importMarkdown } = await import("../sync.js");
   const { printable } = await import("../security.js");
   const r = await importMarkdown(store, dir, { dryRun: flags["dry-run"] === true, allowMove: flags["allow-move"] === true, namespace: str(flags.namespace) });
   if (r.counts.rejected > 0) process.exitCode = 1;
-  if (flags.json) return void console.log(JSON.stringify(r, null, 2));
+  const deeper = countDeeper(dir);
+  if (flags.json) return void console.log(JSON.stringify({ ...r, deeper, ...(flags["dry-run"] === true ? { dryRun: true } : {}) }, null, 2));
   for (const e of r.entries) {
     if (e.action === "unchanged") continue;
     console.log(`${e.action.padEnd(11)} ${printable(e.file, 300)}${e.id ? ` (#${e.id})` : ""}${e.detail ? ` — ${printable(e.detail, 400)}` : ""}`);
@@ -74,7 +95,7 @@ async function vault(store: import("../store.js").Store, dir: string, flags: Fla
   if (r.headerAdded > 0) {
     console.log(`${plural(r.headerAdded, "file")} ${flags["dry-run"] ? "would get" : "got"} a Monomem header, so later edits on both sides can be merged. To bring notes in and leave the files as they are, use --keep-files.`);
   }
-  if (r.deeper > 0) console.log(`${plural(r.deeper, ".md file")} in deeper folders ${r.deeper === 1 ? "was" : "were"} not read: this command reads the folder and one level below it. --keep-files reads every level.`);
+  if (deeper > 0) console.log(`${plural(deeper, ".md file")} in deeper folders ${deeper === 1 ? "was" : "were"} not read: this command reads the folder and one level below it. --keep-files reads every level.`);
   if (r.foreignHeld > 0) console.log(`${r.foreignHeld} note(s) from other machines held for review (monomem review held list).`);
   if (r.disputes > 0) console.log(`${r.disputes} note(s) had two different edits: the newer text is live and the other one is held for you to pick (monomem review).`);
   const { archiveLines } = await import("../sync-git.js");
@@ -95,7 +116,7 @@ async function folder(store: import("../store.js").Store, dir: string, flags: Fl
     outside: flags.outside === true,
   });
   if (r.counts.rejected > 0) process.exitCode = 1;
-  if (flags.json) return void console.log(JSON.stringify({ ...r, ...(dry ? { dry_run: true } : {}) }, null, 2));
+  if (flags.json) return void console.log(JSON.stringify({ ...r, ...(dry ? { dryRun: true } : {}) }, null, 2));
   for (const e of r.entries) {
     if (e.action === "unchanged" && !e.detail) continue;
     // File names, folder names and writer names are other people's text: printed without control characters.
@@ -111,10 +132,13 @@ async function folder(store: import("../store.js").Store, dir: string, flags: Fl
   const names = Object.entries(r.writers).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   if (names.length) {
     console.log(`Writers: ${names.slice(0, 20).map(([w, n]) => `${printable(w, 80)} (${n})`).join(", ")}${names.length > 20 ? `, and ${names.length - 20} more` : ""}.`);
-    console.log("These names are claims: they come from your files, and Monomem cannot check them. Each note is stamped as imported by you.");
+    console.log("These names are claims: they come from your files, their git history or your --writer option, and Monomem cannot check them. Each note is stamped as imported by you.");
   }
   if (r.fieldNotFound) console.log(`No file has a "${printable(str(flags["writer-field"]) ?? "", 80)}" line in its header (the lines between the two --- at the top).`);
-  if (r.noWriter > 0) console.log(`${plural(r.noWriter, "file does", "files do")} not say who wrote ${r.noWriter === 1 ? "it" : "them"}. To say who: ${HOW_TO_NAME}${flags["writer-field"] === undefined ? ", or --writer-field <field> when the header names the writer under a word of its own" : ""}. You can run the import again with one of these; nothing comes in twice.`);
+  const hint = `--writer <name>${flags["writer-from"] === undefined ? ", or --writer-from folder|git" : ""}`;
+  if (r.noWriter > 0) console.log(`${plural(r.noWriter, "file does", "files do")} not say who wrote ${r.noWriter === 1 ? "it" : "them"}. To say who: ${hint}${flags["writer-field"] === undefined ? ", or --writer-field <field> when the header names the writer under a word of its own" : ""}. You can run the import again with one of these; nothing comes in twice.`);
+  if (r.otherNamespace > 0) console.log(`${plural(r.otherNamespace, "note")} already here ${r.otherNamespace === 1 ? "stays in its" : "stay in their"} namespace: an import does not move notes.`);
+  if (r.writersLeftOut > 0) console.log(`${plural(r.writersLeftOut, "file")} had more writers than a note keeps; the oldest were left out (never one on your distrust list).`);
   if (r.writersAdded > 0) console.log(`${plural(r.writersAdded, "note")} already here ${dry ? "would get" : "got"} a writer's name or a corrected one.`);
   if (r.tagsLeftOut > 0) console.log(`${plural(r.tagsLeftOut, "tag")} left out: "reviewed", "task" and the like are marks that only you or Monomem set.`);
   if (r.shallowHistory) console.log("This git clone has only part of its history (a shallow clone), so older files may carry the wrong name. `git fetch --unshallow` gets the rest.");
@@ -122,6 +146,7 @@ async function folder(store: import("../store.js").Store, dir: string, flags: Fl
   if (no.files > 0) console.log(`${plural(no.files, "other file")} not read: only .md files are.`);
   if (no.folders > 0) console.log(`${plural(no.folders, "folder")} not read: names that start with a dot, and node_modules.`);
   if (no.links > 0) console.log(`${plural(no.links, "link")} not followed.`);
+  if (r.notLinked && !dry) console.log("Similar notes are not linked yet, because there were so many. When you have time: monomem tidy edges");
   if (c.quarantined + c.conflict > 0 && !dry) console.log("Held text waits for you: monomem review held");
   console.log(dry ? "Dry run: nothing was written." : "Your files were not changed.");
   if (c.rejected > 0) console.error(REJECTED(c.rejected));

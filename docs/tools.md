@@ -66,7 +66,7 @@ monomem setup [--dry-run] [--yes] [--only <app>,...] [--hook|--no-hook] [--pin|-
 monomem import --claude [--dry-run] [--update] [--project <folder>]   # bring in CLAUDE.md files and Claude Code auto memory
 monomem import --auto <path> [--yes]   # detect another memory tool's file, preview, write with --yes (docs/switching.md)
 monomem import --from claude-mem|mem0|basic-memory|mcp-memory|engram|agentmemory|ai-memory [--path p] [--dry-run]   # name the tool yourself
-monomem import --dir <folder> --writer-from folder|git | --writer <name> | --keep-files [--dry-run]   # your own notes folder, with who wrote each note; your files are only read (docs/switching.md)
+monomem import --dir <folder> [--keep-files] [--writer-from folder|git] [--writer <name>] [--writer-field <field>] [--namespace ns] [--outside] [--dry-run] [--json]   # your own notes folder, with who wrote each note; your files are only read (docs/switching.md)
 monomem import --from claude-code-chats [--dry-run]   # make past Claude Code conversations searchable (docs/switching.md)
 monomem sync --git ~/my-private-memory-repo [--encrypt]   # keep your computers in step through YOUR private git repository
 monomem activity --since last --consumer laptop     # what changed

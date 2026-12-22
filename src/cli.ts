@@ -1149,6 +1149,7 @@ async function importCmd(): Promise<void> {
   });
   const { importDirCmd, strayFolderFlag } = await import("./cli/import-dir.js");
   const other = (["auto", "from", "rules", "claude", "file"] as const).find((f) => flags[f] !== undefined);
+  if (str(flags.dir) && flags["require-attestation"] === true) return void (console.error(errorLine("--require-attestation goes with --file: Markdown files are not signed")), (process.exitCode = 1));
   if (other && strayFolderFlag(flags)) return void (console.error(errorLine(`--${strayFolderFlag(flags)} goes with --dir <folder>, not with --${other}`)), (process.exitCode = 1));
   if (flags.auto === true) return void (process.exitCode = await (await import("./cli/import-auto.js")).runAutoImport((await import("./setup.js")).realEnv((await import("./config.js")).PACKAGE_VERSION, SELF_CLI), terminalIO(), { path: str(flags.path) || importRest[0], yes: flags.yes === true, namespace: str(flags.namespace), dbPath: DB_PATH }));
   if (str(flags.from)) {

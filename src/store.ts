@@ -3520,7 +3520,7 @@ export class Store {
           // Bounded like an import's claims (MAX_TAINT_NAMES): names an active rule matches are never the ones dropped.
           mergedAfter = mergedToStorage(capTaint([...set], fresh, this.distrustRules(), namespace, this.serverId()));
         }
-        if (cur && opts.alsoTouchedBy?.length) mergedAfter = mergedToStorage([...parseMerged(mergedAfter), ...opts.alsoTouchedBy]);
+        if (cur && opts.alsoTouchedBy?.length) mergedAfter = mergedToStorage(capTaint([...new Set([...parseMerged(mergedAfter), ...opts.alsoTouchedBy])], new Set(parseMerged(mergedAfter)), this.distrustRules(), namespace, this.serverId()));
         if (cur && opts.replaceTaint) mergedAfter = mergedToStorage(opts.replaceTaint.map((x) => cleanWriter(x)).filter((x) => x && x !== writer));
       }
       // History: the text this write replaces is kept (bounded; see pruneHistory) BEFORE it is replaced, in the same transaction,
@@ -8163,8 +8163,8 @@ export class Store {
   pendingQuarantineId(namespace: string, title: string, body: string, tags: string[]): number | null {
     // Sealed rows have random IVs, so compare decrypted content, not SQL equality.
     const rows = this.db
-      .prepare("SELECT * FROM quarantine WHERE namespace = ? ORDER BY id")
-      .all(namespace) as Array<Record<string, unknown>>;
+      .prepare("SELECT * FROM quarantine WHERE namespace = ? AND (sealed = 1 OR title = ?) ORDER BY id")
+      .all(namespace, title) as Array<Record<string, unknown>>;
     const want = JSON.stringify([...tags].sort());
     for (const r of rows) {
       let e: QuarantineEntry;

@@ -79,7 +79,8 @@ import {
   needsHumanConfirm,
   type NoteRecord,
 } from "./store.js";
-import { claimNames, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
+import { HEADER_LINE, claimNames, fieldKey, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
+import { folderMapKey, readFolderMap } from "./sync/folder-map.js";
 import { printable } from "./security.js";
 import { addWriterClaims } from "./store/writer-claims.js";
 import { maybeEmbed } from "./search-service.js";
@@ -108,7 +109,7 @@ const DISPUTE: LintFinding = { category: "approval", label: "edited on two compu
  */
 function holdOtherVersion(store: Store, live: NoteRecord, other: { namespace: string; title: string; body: string; tags: string[] }, fromFile: boolean, names?: string[]): number {
   if (store.pendingQuarantineId(other.namespace, other.title, other.body, other.tags) !== null) return 0;
-  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, findings: [DISPUTE], importedUnverified: fromFile, claims: { names } });
+  quarantineWrite(store, { op: "update", targetId: live.id, ifRev: live.rev, namespace: live.namespace, title: other.title, body: other.body, tags: other.tags, sensitivity: live.sensitivity, findings: [DISPUTE], importedUnverified: fromFile, claims: { names } });
   return 1;
 }
 
@@ -265,10 +266,11 @@ export function renderNoteFile(
   };
   // The file already holds this very text (`onDisk`: its header), saved at the same time or later: how it describes the edit stays.
   // After an edit on another computer (or an approval, or a clock that is behind) each store has its own time, rev and stamp for
-  // it, and both used to rewrite the file at every sync, for ever. The later description wins on both. A time in the future does not.
+  // it, and both used to rewrite the file at every sync, for ever. The later description wins on both; a made-up time in the future does not.
   const d = extra.onDisk;
   const at = d && typeof d.updated_at === "string" ? Date.parse(d.updated_at) : NaN;
-  if (d && at >= Date.parse(note.updated_at) && at < Date.now() + 86_400_000 && d.hash === fm.hash && typeof d.origin_writer === "string" && d.origin_writer && typeof d.rev === "number") {
+  const mine = Date.parse(note.updated_at);
+  if (d && (at === mine || (at > mine && at < Date.now() + 86_400_000)) && d.hash === fm.hash && typeof d.origin_writer === "string" && (d.origin_writer || !fm.origin_writer) && typeof d.rev === "number") {
     fm.updated_at = d.updated_at;
     fm.origin_writer = d.origin_writer;
     fm.rev = d.rev;
@@ -314,6 +316,9 @@ function parseValue(raw: string): unknown {
       .map((x) => x.trim().replace(/^['"]|['"]$/g, ""))
       .filter(Boolean);
   }
+  // `codex # the builder`: a comment after a value. "Issue #12" is not one, although strict YAML would cut it there.
+  const comment = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|\[[^\]]*\]|[^"'[{].*?)\s+#(?:\s.*)?$/.exec(v);
+  if (comment) return parseValue(comment[1]);
   if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
   return v;
 }
@@ -337,21 +342,32 @@ export function parseNoteFile(text: string): ParsedFile {
   if (close < 0) return { fm: {}, body: stripOne(t), hasFrontMatter: false };
   const fm: Record<string, unknown> = {};
   let listKey: string | null = null;
+  let block: { key: string; join: string } | null = null; // `title: >-`: the indented lines below are its value
   for (const line of t.slice(4, close).split("\n")) {
-    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (block && (/^\s/.test(line) || !line)) {
+      fm[block.key] = `${String(fm[block.key])}${fm[block.key] && line.trim() ? block.join : ""}${line.trim()}`;
+      continue;
+    }
+    block = null;
+    // An item of a list, or the `name:` below `author:`.
+    const item = /^\s*-\s+(.*)$/.exec(line) ?? /^\s+(name\s*:.*)$/i.exec(line);
     if (item && listKey) {
       (fm[listKey] as unknown[]).push(parseValue(item[1]));
       continue;
     }
-    const m = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s?(.*)$/.exec(line);
+    const m = HEADER_LINE.exec(line);
     if (!m) continue;
-    if (m[2].trim() === "") {
-      fm[m[1]] = [];
-      listKey = m[1];
-    } else {
-      fm[m[1]] = parseValue(m[2]);
-      listKey = null;
-    }
+    const key = fieldKey(m[1]); // `Title:` and `title:` are one field; the first one counts
+    const sign = /^([|>])[+-]?\d*$/.exec(m[2].trim());
+    listKey = null;
+    if (Object.hasOwn(fm, key)) continue;
+    if (sign) {
+      fm[key] = "";
+      block = { key, join: sign[1] === "|" && key !== "title" ? "\n" : " " };
+    } else if (m[2].trim() === "") {
+      fm[key] = [];
+      listKey = key;
+    } else fm[key] = parseValue(m[2]);
   }
   const body = end >= 0 ? t.slice(end + 5) : "";
   return { fm, body: stripOne(body), hasFrontMatter: true, header: t.slice(4, close) };
@@ -379,7 +395,7 @@ function listNoteFiles(dir: string): string[] {
 }
 
 /** How many .md files lie below the one folder level listNoteFiles reads, so that leaving them out is said. */
-function countDeeper(dir: string): number {
+export function countDeeper(dir: string): number {
   let n = 0;
   const walk = (d: string, depth: number): void => {
     let entries: import("node:fs").Dirent[];
@@ -402,7 +418,7 @@ function countDeeper(dir: string): number {
 export const CONFLICT_COPY = /\.sync-conflict-|\(conflicted copy/i;
 
 export function isOurFile(p: ParsedFile): boolean {
-  return p.hasFrontMatter && typeof p.fm.origin === "string" && typeof p.fm.id === "number";
+  return p.hasFrontMatter && typeof p.fm.origin === "string" && STORE_ID.test(p.fm.origin) && typeof p.fm.id === "number";
 }
 
 /**
@@ -430,7 +446,7 @@ export function fileContent(parsed: ParsedFile, file: string, dir: string): Note
         : "default";
   if (isOurFile(parsed)) return { namespace, title, body, tags: normTags(fm.tags) };
   // Someone else's file: header lines a note has no field for (`auditor: claude`, `reason: no tests`) go under the text, not away.
-  const more = otherHeaderLines(parsed.header ?? "");
+  const more = otherHeaderLines(parsed.header ?? "", fm);
   if (more) body = [body.replace(/\s+$/, ""), `From the file's header:\n${more}`].filter(Boolean).join("\n\n");
   return { namespace, title, body, tags: normTags(typeof fm.tags === "string" ? fm.tags.split(",") : fm.tags) };
 }
@@ -650,8 +666,6 @@ export interface ImportResult {
   headerAdded: number;
   /** Those among them that name no writer (stamped with the importer, nothing else known). */
   noWriter: number;
-  /** .md files more than one folder down: not read (this folder layout has one level). */
-  deeper: number;
 }
 
 /**
@@ -696,6 +710,7 @@ export async function importMarkdown(
     }
   }
   let disputes = 0;
+  const keptAsIs = readFolderMap(store, folderMapKey(dir));
   const handled = readHandled(store);
   const handledBefore = JSON.stringify([...handled]);
   const archive: ImportResult["archive"] = { archived: 0, kept: 0, restored: 0, lines: [] };
@@ -719,12 +734,20 @@ export async function importMarkdown(
       continue;
     }
     const { fm } = parsed;
+    if (!isOurFile(parsed)) {
+      const kept = keptAsIs[rel.split(sep).join("/")];
+      if (kept) {
+        push("skipped", { ...(kept[0] > 0 ? { id: kept[0] } : {}), detail: "it came in with --keep-files (or a --writer option), which leaves the file as it is; use the same command again to update it" });
+        continue;
+      }
+    }
     const content = fileContent(parsed, file, dir);
     if (opts.namespace && !isOurFile(parsed) && !(typeof fm.namespace === "string" && fm.namespace.trim())) content.namespace = opts.namespace;
     const { namespace, title, body } = content;
     const fileHash = contentHash(content);
     const fmHash = typeof fm.hash === "string" ? fm.hash : null;
-    const origin = typeof fm.origin === "string" ? fm.origin : null;
+    // `origin: standup` and `id: 12` in someone's own header are not a Monomem identity.
+    const origin = typeof fm.origin === "string" && STORE_ID.test(fm.origin) ? fm.origin : null;
     const originId = typeof fm.id === "number" && Number.isInteger(fm.id) ? fm.id : null;
     const hasIdentity = origin !== null && originId !== null;
     // Written by another store: its writer claims are unverified, and approve-first holds it like an agent's write.
@@ -890,7 +913,8 @@ export async function importMarkdown(
       if (localHash === fileHash) {
         remember(local.id, localHash);
         // Same text, but the other computer may know another name behind it. A pinned note is left as the person pinned it.
-        if (!dry && !local.pinned) addWriterClaims(store, local.id, { names: touchedBy(fm) });
+        // So is a note of this store: whoever changed its text elsewhere is learned with that text (applyFile).
+        if (!dry && foreign && !local.pinned && claim?.names.length) addWriterClaims(store, local.id, { names: claim.names });
         push("unchanged", { id: local.id });
         return;
       }
@@ -964,5 +988,5 @@ export async function importMarkdown(
   } as Record<ImportAction, number>;
   for (const e of entries) counts[e.action]++;
   if (!dry && JSON.stringify([...handled]) !== handledBefore) writeHandled(store, handled);
-  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter, deeper: countDeeper(dir) };
+  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter };
 }

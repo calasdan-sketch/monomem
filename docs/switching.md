@@ -61,32 +61,38 @@ read; folders starting with a dot, `node_modules` and links are not. Pick what f
 
 | Your files say who wrote them ... | Use |
 |---|---|
-| in a line of their header, between the two `---` lines at the top (`writer:`, `author:`, `written_by:`, `agent:`, `created_by:`, `origin_writer:`) | `--keep-files` |
+| in a line of their header, between the two `---` lines at the top (`writer:`, `author:`, `written_by:`, `agent:`, `authors:`, `created_by:`, `origin_writer:`) | `--keep-files` |
 | in a header line with another name, such as `builder:` | `--writer-field builder` |
 | by their folder (the first one below `--dir`) | `--writer-from folder` |
-| in git (the last and first author, plus `Co-Authored-By`; a renamed file keeps its history) | `--writer-from git` |
+| in git (the last and first author, plus `Co-Authored-By`; a renamed or moved file keeps its history) | `--writer-from git` |
 | not at all, but they are all from one agent | `--writer codex` |
 
 They combine: the name shown is the one in the file, else the one from `--writer-from`, else `--writer`. The names from the file and from
 `--writer-from` are both kept with the note, so a line in a file cannot hide the folder or the commit it came from. A file that names
 nobody comes in too, and the summary counts it. Run the import again with another option to add missing names or correct a wrong one:
-no note comes in twice, and an earlier name stays among the note's writers.
+no note comes in twice, and an earlier name stays among the note's writers. Keep using one of these options for this folder: plain
+`monomem import --dir` is for sync folders and writes a header into files that have none (it leaves alone the files that came in this way).
 
 - **The names are claims.** Monomem cannot check who wrote a file before it was here. Each note is stamped as imported by you, and
   `monomem show <id>` prints `original writer: codex (claimed by the import, not proof)`. The claim still works for you:
   `monomem trust distrust codex --namespace "*"` hides every note that names `codex`, in that exact spelling. Agents that write through
   Monomem later are stamped by it (`stdio:codex`), which is another name.
 - **Namespace:** a `namespace:` line in the file, else `--namespace ns`, else the first folder that is not the writer's, else `default`.
+  A note that is already here stays in its namespace.
+- **Label:** `sensitivity: private` in a file labels its note. A later import can make the label stricter, never weaker.
 - **Running it again** brings in new files and updates a note whose file changed. If you edited the note here too, or pinned it, the note
   stays and the file's version is held for you (`monomem review held`). A note you archived or deleted here does not come back. A file you
   moved or renamed is still the same note. Move the whole folder, or restore Monomem from a JSON backup, and notes are recognised by
-  their text: one that changed since comes in again as a new note.
-- **What reads like an instruction to an AI** is held, as for any write. The rest is live at once, because you ran the import. Add
-  `--outside` to keep every new note unconfirmed until you confirm it.
+  their text: one that changed since comes in again as a new note, and one you deleted here comes back.
+- **What reads like an instruction to an AI** is held, as for any write (at most 500 files in one run). A file that looks like it holds a
+  password or key is refused; the command then ends with exit status 1, and the other files still come in. The rest is live at once,
+  because you ran the import. Add `--outside` to keep every new note unconfirmed until you confirm it.
+- **With git,** changes you have not committed count as the last author's. In a history with merges, everyone who changed a file under any
+  name it had is counted. A name too many can only hide a note from your agents, never show one.
 - Task, approval and review marks in a file's tags are left out. Dates come from `created` / `updated` lines, else from
   git with `--writer-from git`, else from the file.
 - An audit note that says what was rejected and why comes in with its full text. Monomem has no separate field for that: header lines it
-  does not know (`status: rejected`, `reason: ...`) are kept under the text, as "From the file's header".
+  has no field for (`status: rejected`, `reason: ...`) are kept under the text, as "From the file's header".
 - Files that `monomem export` wrote are left out: `monomem import --dir` alone brings those back with their identity
   ([file-sync.md](./file-sync.md)). Files over 1 MiB, or with more than 256,000 characters of text, are refused, and only `.md` files are read; the summary says what was not.
 

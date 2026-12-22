@@ -2,7 +2,7 @@
 // `imported_written_by` / `imported_created_by` and in the note's writer set (merged_from_writers), so it can only ADD a reason
 // to distrust a note; the note itself is stamped with whoever ran the import. See docs/provenance.md.
 import { cleanWriter } from "../actor.js";
-import { printable } from "../security.js";
+import { nameHoldsSecret, printable } from "../security.js";
 import { MAX_TAINT_NAMES, parseWriterRef } from "../trust.js";
 import type { NoteRecord } from "../store.js";
 
@@ -25,10 +25,24 @@ export function claimNames(raw: string): string[] {
   return [...new Set([ref.serverId ? `${ref.serverId}/${ref.label}` : ref.label, ref.label].filter(Boolean))];
 }
 
-/** A header value as names: one text, or a list of texts. Anything else names nobody. */
-function namesIn(v: unknown): string[] {
-  const list = Array.isArray(v) ? v : [v];
-  return [...new Set(list.filter((x): x is string => typeof x === "string").map((x) => cleanWriter(x.slice(0, 300))).filter(Boolean))].slice(0, MAX_TAINT_NAMES);
+/** One name in a header value: a text, or (as YAML has it) the `name:` of an entry. Other entries (`email: ...`) are not names. */
+function oneName(x: unknown): string {
+  if (x && typeof x === "object" && !Array.isArray(x)) return oneName((x as { name?: unknown }).name);
+  if (typeof x !== "string") return "";
+  const s = x.slice(0, 300).trim();
+  const flow = /^\{(?:.*[,\s])?name\s*:\s*["']?([^,"'}]+)/i.exec(s);
+  if (flow) return cleanWriter(flow[1].trim());
+  if (s.startsWith("{")) return "";
+  const entry = /^([a-z_-]+)\s*:\s+(.*)$/i.exec(s);
+  return cleanWriter(entry ? (/^name$/i.test(entry[1]) ? entry[2].trim().replace(/^(["'])(.*)\1$/, "$2") : "") : s);
+}
+
+/** Most writers one header may name: more is not a list of writers, and would push out the ones a folder or git names. */
+const MAX_HEADER_NAMES = 20;
+
+/** A header value as names: one text, or a list of texts. Anything else names nobody, and so does a key pasted as a name. */
+function namesIn(v: unknown, max: number): string[] {
+  return [...new Set((Array.isArray(v) ? v : [v]).map(oneName).filter((n) => n && !nameHoldsSecret(n)))].slice(0, max);
 }
 
 /** "Dan <dan@example.com>" -> "Dan": a mail address is not kept. */
@@ -37,54 +51,73 @@ export function nameOnly(s: string): string {
   return (at > 0 && s.trimEnd().endsWith(">") ? s.slice(0, at) : s).trim();
 }
 
-/** A claim made of these names, the first being the writer. Null when there is none. */
+/** A claim made of these names, the first being the writer. Null when there is none. store/writer-claims.ts capClaim bounds it. */
 export function claimOf(names: readonly string[], creator?: string): WriterClaim | null {
-  const clean = namesIn(names.map(nameOnly));
+  const plain = (list: readonly string[]): string[] => [...new Set(list.map((n) => cleanWriter(nameOnly(n.slice(0, 300)))).filter((n) => n && !nameHoldsSecret(n)))];
+  const clean = plain(names);
   if (!clean.length) return null;
-  const first = creator ? cleanWriter(nameOnly(creator)) : "";
+  const [first = ""] = creator ? plain([creator]) : [];
   const all = [...new Set([...(first ? [first] : []), ...clean].flatMap(claimNames))];
   return { writer: clean[0], ...(first && first !== clean[0] ? { creator: first } : {}), names: all };
 }
 
-const fieldKey = (k: string): string => k.trim().toLowerCase().replace(/[- ]/g, "_");
-export const hasField = (fm: Record<string, unknown>, field: string): boolean => Object.keys(fm).some((k) => fieldKey(k) === fieldKey(field));
+/** `Built-By` and `built_by` are one field. parseNoteFile stores every header field under this spelling. */
+export const fieldKey = (k: string): string => k.trim().toLowerCase().replace(/[- ]/g, "_");
+export const hasField = (fm: Record<string, unknown>, field: string): boolean => fm[fieldKey(field)] !== undefined;
 
 /** What a plain file's own header says, or null. `field` names one more field to look in, before the usual ones. */
 export function headerClaim(fm: Record<string, unknown>, field?: string): WriterClaim | null {
-  const byKey = new Map(Object.entries(fm).map(([k, v]) => [fieldKey(k), v]));
-  const found = [...(field ? [fieldKey(field)] : []), ...WRITER_FIELDS].map((k) => namesIn(byKey.get(k))).filter((n) => n.length);
-  return claimOf(found.flat(), namesIn(byKey.get("created_by"))[0]);
+  const found = [...(field ? [fieldKey(field)] : []), ...WRITER_FIELDS].flatMap((k) => namesIn(fm[k], MAX_HEADER_NAMES));
+  return claimOf([...new Set(found)].slice(0, MAX_HEADER_NAMES), namesIn(fm.created_by, 1)[0]);
 }
 
 const DATE_FIELDS = { created: ["created_at", "created", "date"], updated: ["updated_at", "updated", "modified"] } as const;
 
-/** A date a plain file's header gives, as ISO; undefined when there is none, it is not a date, or it lies in the future. */
+/** A text as an ISO time; undefined when it is not a date or lies in the future. */
+export function pastDate(v: unknown): string | undefined {
+  const t = typeof v === "string" ? Date.parse(v) : NaN;
+  return !Number.isNaN(t) && t > 0 && t <= Date.now() ? new Date(t).toISOString() : undefined;
+}
+/** A date a plain file's header gives, as ISO; undefined when there is none. */
 export function headerDate(fm: Record<string, unknown>, which: keyof typeof DATE_FIELDS): string | undefined {
   for (const f of DATE_FIELDS[which]) {
-    const t = typeof fm[f] === "string" ? Date.parse(fm[f] as string) : NaN;
-    if (!Number.isNaN(t) && t > 0 && t <= Date.now()) return new Date(t).toISOString();
+    const d = pastDate(fm[f]);
+    if (d) return d;
   }
   return undefined;
 }
 
-/** Header fields an import turns into something of the note's own (or that only Monomem writes). */
-const USED_FIELDS = new Set<string>([
-  "title", "namespace", "tags", "source", "sensitivity", ...DATE_FIELDS.created, ...DATE_FIELDS.updated, ...WRITER_FIELDS,
-  "id", "origin", "rev", "hash", "touched_by", "kind", "session_id", "obs_type", "files", "pinned", "distrusted", "unconfirmed", "archived_at", "archived_by",
-]);
+/** Does an import make something of this header field? One it cannot use (`date: soon`, `author: 12`) stays as text. */
+function fieldIsUsed(key: string, v: unknown): boolean {
+  if ((WRITER_FIELDS as readonly string[]).includes(key)) return namesIn(v, 1).length > 0;
+  if ([...DATE_FIELDS.created, ...DATE_FIELDS.updated].some((f) => f === key)) return typeof v === "string" && !Number.isNaN(Date.parse(v));
+  if (key === "title") return (typeof v === "string" && v.trim() !== "") || typeof v === "number";
+  if (key === "namespace" || key === "source") return typeof v === "string" && v.trim() !== "";
+  return key === "tags" || key === "sensitivity";
+}
 
-/** The header lines (with their indented or listed continuation) that no field above takes, as written. */
-export function otherHeaderLines(header: string): string {
+/** The header lines (with their indented or listed continuation) that no field of a note takes, as written. */
+export function otherHeaderLines(header: string, fm: Record<string, unknown>): string {
   const out: string[] = [];
   let keep = false;
+  let empty = ""; // a field with nothing after it: kept only when lines below it are
   for (const line of header.split("\n")) {
-    const m = /^([^\s:#-][^:]*):(.*)$/.exec(line);
-    if (m) keep = !USED_FIELDS.has(fieldKey(m[1])) && !/^\s*(?:\[\s*\]|""|'')\s*$/.test(m[2]);
-    else if (/^\S/.test(line) && !line.startsWith("-")) keep = !line.startsWith("#");
-    if (keep && line.trim()) out.push(line.trimEnd());
+    const m = HEADER_LINE.exec(line);
+    if (m) {
+      keep = !fieldIsUsed(fieldKey(m[1]), fm[fieldKey(m[1])]);
+      empty = keep && /^(?:\[\s*\]|""|'')?$/.test(m[2].trim()) ? line : "";
+      if (empty) continue;
+    } else if (/^\S/.test(line) && !line.startsWith("-")) keep = !line.startsWith("#");
+    if (!keep || !line.trim()) continue;
+    if (empty) out.push(empty.trimEnd());
+    empty = "";
+    out.push(line.trimEnd());
   }
   return out.join("\n");
 }
+
+/** One `field: value` line of a header. */
+export const HEADER_LINE = /^([\p{L}_][\p{L}\p{N}_ -]*?)\s*:\s?(.*)$/u;
 
 /** Tag the importers of other memory tools put the writer in that the other tool named. */
 export const CLAIMED_WRITER_TAG = "claimed-writer:";
@@ -93,7 +126,7 @@ export const CLAIMED_WRITER_TAG = "claimed-writer:";
 export const tagClaim = (tags: readonly string[]): WriterClaim | null => claimOf(tags.filter((t) => t.startsWith(CLAIMED_WRITER_TAG)).map((t) => t.slice(CLAIMED_WRITER_TAG.length)));
 
 /** The `touched_by` list of a file Monomem wrote. */
-export const touchedBy = (fm: Record<string, unknown>): string[] => namesIn(fm.touched_by);
+export const touchedBy = (fm: Record<string, unknown>): string[] => namesIn(fm.touched_by, MAX_TAINT_NAMES);
 
 /** `monomem show`: who the imported file said wrote the note, and who else touched it. No line for a note written here by one writer. */
 export function claimLines(n: NoteRecord): string[] {

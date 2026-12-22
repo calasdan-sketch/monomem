@@ -130,7 +130,6 @@ export function quarantineRow(s: Store, row: Record<string, unknown>): Quarantin
       );
     }
   }
-  const claimed = heldClaims(s, Number(row.id)).writer;
   let reasons: LintFinding[] = [];
   try {
     reasons = JSON.parse(String(row.reasons)) as LintFinding[];
@@ -147,11 +146,15 @@ export function quarantineRow(s: Store, row: Record<string, unknown>): Quarantin
     tags: row.tags === null ? null : parseTags(String(row.tags)),
     source: (row.source as string | null) ?? null,
     written_by: typeof row.written_by === "string" ? row.written_by : "",
-    ...(claimed ? { claimed_writer: claimed } : {}),
     reasons,
     created_at: String(row.created_at),
   };
 }
+
+const withClaim = (s: Store, q: QuarantineEntry): QuarantineEntry => {
+  const claimed = heldClaims(s, q.id).writer;
+  return claimed ? { ...q, claimed_writer: claimed } : q;
+};
 
 export function listQuarantine(s: Store, opts: { namespaces?: string[]; limit?: number } = {}): QuarantineEntry[] {
   if (opts.namespaces && opts.namespaces.length === 0) return [];
@@ -165,7 +168,7 @@ export function listQuarantine(s: Store, opts: { namespaces?: string[]; limit?: 
   // final-security SF3: one held row that does not open is listed as such; it must not hide the rest of the queue.
   return rows.map((r) => {
     try {
-      return s.quarantineRow({ ...r });
+      return withClaim(s, s.quarantineRow({ ...r }));
     } catch (e) {
       if (!(e instanceof ValidationError)) throw e;
       return s.quarantineRow({ ...r, sealed: 0, title: "[sealed: cannot be opened]", body: null, tags: null });
@@ -178,7 +181,7 @@ export function getQuarantine(s: Store, id: number): QuarantineEntry | null {
     | Record<string, unknown>
     | undefined;
   // A held write above the caller's ceiling does not exist as far as it can tell.
-  return row && !s.hiddenByCeiling(row as { sensitivity?: string | null }) ? s.quarantineRow(row) : null;
+  return row && !s.hiddenByCeiling(row as { sensitivity?: string | null }) ? withClaim(s, s.quarantineRow(row)) : null;
 }
 
 export function approveQuarantine(s: Store, id: number): NoteRecord {
