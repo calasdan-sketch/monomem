@@ -78,6 +78,7 @@ immediately visible through the others:
   every by-id and set read goes through (`test/trust-gate-guard.test.ts` enforces it).
 - **`src/stream-json.ts`** — streaming reader for a JSON backup (`import --file`), so a restore holds one batch in memory.
 - **`src/sync.ts`** — Markdown export / three-way import.
+- **`src/importers/folder.ts`** — read-only import of a person's own notes folder; `src/sync/writers.ts` reads the writers files claim.
 - **`src/start.ts`** — boots the API/dashboard **and** the MCP-over-HTTP
   endpoint in one process on a single store (what `npm start`, the CLI, and
   Docker run).

@@ -367,6 +367,7 @@ export async function quarantineCmd(): Promise<void> {
       for (const q of items) {
         const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
         console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}  (${q.created_at})`);
+        if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
         console.log(`    reasons: ${describeFindings(q.reasons)}`);
         if (q.body) {
           const preview = q.body.length > 200 ? q.body.slice(0, 200) + "…" : q.body;
@@ -449,6 +450,7 @@ function showHeld(store: import("../store.js").Store, id: number, casNote: (op: 
   const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
   console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}`);
   console.log(`    written ${q.created_at}${q.written_by ? ` by ${printable(q.written_by, 100)}` : ""}`);
+  if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
   console.log(`    reasons: ${describeFindings(q.reasons)}`);
   if (q.body) console.log(`    body: ${q.body.replace(/\n/g, "\n          ")}`);
   const diff = heldEditDiff(store, q);

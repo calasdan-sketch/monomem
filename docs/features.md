@@ -137,6 +137,9 @@ dashboard's **Usage** view. Tokens are estimates at about 4 characters a token.
   containing real override wording) and refused 27 (mostly code examples with a
   sample password); method and caveats in [docs/BENCHMARK.md](./BENCHMARK.md#write-check-false-positives-how-often-ordinary-text-is-refused-or-held).
   → [docs/memory-linter.md](./memory-linter.md)
+- **Bring in your own notes folder.** `monomem import --dir ./notes --writer-from folder` (or `git`, or `--writer <name>`)
+  copies a folder of Markdown notes in with who wrote each one, as a claim, and never writes to your files.
+  → [docs/switching.md](./switching.md#from-a-folder-of-notes-you-already-have)
 - **Plain-file sync.** `monomem export --format md --dir` writes one
   Markdown file per note with YAML front-matter, deterministic and
   git-friendly; `monomem import --dir` merges edits back three-way — newer

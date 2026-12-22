@@ -44,7 +44,45 @@ basic-memory notes or a Notion export. If it cannot tell, it says so and lists t
 The summary shows the counts, the first sample titles, the duplicates and left-out rows, and which new notes the memory linter may
 hold. It writes only with `--yes`, and a dry run does not even create the Monomem data folder. Everything else on this page applies:
 notes come in unconfirmed, written by `import:<tool>`, linted like any write, and never trusted until you confirm them.
-The name the other tool gave as writer (an agent id) is kept only as a `claimed-writer:` tag. It is a claim, not an identity.
+The name the other tool gave as writer (an agent id) is kept as a claim, not as an identity: a `claimed-writer:` tag, and the original
+writer that `monomem show` prints. A distrust rule on that name hides these notes too.
+
+## From a folder of notes you already have
+
+Your memory is a folder of `.md` files that several AIs read and write? Bring it in and keep who wrote each note:
+
+```sh
+monomem import --dir ./notes --writer-from folder --dry-run    # look first: writes nothing, not even a database
+monomem import --dir ./notes --writer-from folder              # notes/codex/... was written by "codex", notes/claude/... by "claude"
+```
+
+Your files are only read. Nothing in the folder is written, renamed or deleted, so your other tools go on using it. Every folder level is
+read; folders starting with a dot, `node_modules` and links are not. Pick what fits your folder:
+
+| Your files say who wrote them ... | Use |
+|---|---|
+| in a line at the top (`writer:`, `author:`, `written_by:`, `agent:`, `created_by:`, `origin_writer:`) | `--keep-files` |
+| in a line with another name, such as `builder:` | `--writer-field builder` |
+| by their folder (the first one below `--dir`) | `--writer-from folder` |
+| in git (last and first committer, plus `Co-Authored-By`) | `--writer-from git` |
+| not at all, but they are all from one agent | `--writer codex` |
+
+They combine: a name in the file wins, then `--writer-from`, then `--writer`. A file that still names nobody comes in too, and the
+summary counts it. You can run the import again with another option: the missing names are added and no note comes in twice.
+
+- **The names are claims.** Monomem cannot check who wrote a file before it was here. Each note is stamped as imported by you, and
+  `monomem show <id>` prints `original writer: codex (claimed by the import, not proof)`. The claim still works for you:
+  `monomem trust distrust codex --namespace "*"` hides every note that names `codex`, in that exact spelling. Agents that write through
+  Monomem later are stamped by it (`stdio:codex`), which is another name.
+- **Namespace:** a `namespace:` line in the file, else `--namespace ns`, else the first folder that is not the writer's, else `default`.
+- **Running it again** brings in new files and updates a note whose file changed. If you edited the note here too, the note stays and the
+  file's version is held for you (`monomem review held`). A note you archived or deleted here does not come back.
+- **What reads like an instruction to an AI** is held, as for any write. The rest is live at once, because you ran the import. Add
+  `--outside` to keep every new note unconfirmed until you confirm it.
+- Task, approval and review marks in a file's tags are left out. Dates come from `created` / `updated` lines, else from the file.
+- An audit note that says what was rejected and why comes in with its full text. Monomem has no separate field for that.
+- Files that `monomem export` wrote are left out: `monomem import --dir` alone brings those back with their identity
+  ([file-sync.md](./file-sync.md)). Files over 1 MiB are refused, and only `.md` files are read; the summary says what was not.
 
 ## From Engram, agentmemory or ai-memory
 

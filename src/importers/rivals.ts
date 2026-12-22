@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync, readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Item } from "../foreign-import.js";
+import { CLAIMED_WRITER_TAG } from "../sync/writers.js";
 
 export const MAX_RIVAL_BYTES = 256 * 1024 * 1024;
 export const MAX_RIVAL_ITEMS = 1_000_000;
@@ -37,7 +38,7 @@ const iso = (v: unknown): string | undefined => {
   const t = Date.parse(clean(v));
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 };
-const claim = (who: unknown): string[] => (clean(who) ? [`claimed-writer:${clean(who).slice(0, 60)}`] : []);
+const claim = (who: unknown): string[] => (clean(who) ? [`${CLAIMED_WRITER_TAG}${clean(who).slice(0, 60)}`] : []);
 
 function readJson(path: string, maxBytes: number): unknown {
   if (statSync(path).size > maxBytes) throw new Error(`larger than ${Math.round(maxBytes / 1024 / 1024)} MiB`);

@@ -110,9 +110,14 @@ hash: "9b1f0c2a7d3e4f51"
 Ship weekly on Thursdays.
 ```
 
-`origin_writer` is who wrote the note on the exporting store (its writer id when known). It is
-shown for information only: a file is stamped with whoever imports it, and the value arrives as the
-unverified `imported_written_by`; it never counts for distrust rules or `written_by` filters. Files are not signed.
+`origin_writer` is who wrote the note on the exporting store (its writer id when known). It is a claim: the imported note is
+stamped with whoever imports it, and the value arrives as the unverified `imported_written_by`. It can only count against a note
+(a distrust rule on that name hides it), never for it. Files are not signed.
+
+`touched_by: ["codex"]` appears only when the note passed through other hands too: earlier writers, writers from another computer,
+or the writer a file named before Monomem wrote its own header into it. The names join the note's writer set on the other
+computer, so an edit or a trip through the folder does not hide a distrusted writer. A Monomem older than this line drops it when it
+rewrites the file, and the newer one adds it back: one commit per sync for each such note until both are upgraded.
 
 A note you pinned (`monomem pin`) is exported with `pinned: true`, and import pins it on the other store, so agents
 there cannot change it either. A pin only adds protection: a file without the line never unpins a note, and a file
@@ -180,10 +185,15 @@ a planted `work -> ~/.ssh` link cannot redirect a write.
 
 Drop any `.md` file into the folder. Front-matter is optional: without
 `title`, a leading `# Heading` (or the filename) becomes the title; without
-`namespace`, the folder name (or `default`). Plain YAML (`title: My note`,
+`namespace`, the folder name (or `default`; `--namespace ns` on the import replaces both). A writer named in a common field (`writer`,
+`author`, `written_by`, `agent`, ...) is kept as a claim. Only the folder and one level below it are read; the import says how many
+files lie deeper. Plain YAML (`title: My note`,
 `tags: [a, b]`, block lists) is accepted. After the import creates the note,
 the file is rewritten with full front-matter so the next import updates it
 instead of creating it again.
+
+**Do the files belong to you and your other tools?** Then bring them in without this rewriting, and say who wrote them:
+`monomem import --dir <folder> --writer-from folder` ([switching.md](./switching.md#from-a-folder-of-notes-you-already-have)).
 
 A file may only claim a note of **this** store (`origin` = this store) if
 this store exported or merged that note before; otherwise it is `rejected`,
@@ -282,7 +292,7 @@ not touched. A push that loses a race with another computer is retried once afte
   nothing. If you reset the repository on purpose, delete that file and sync again. A computer that has never synced a file cannot
   tell its first copy is old: this protects computers that were already in sync, not a brand-new one.
 - **Remote addresses.** Sync refuses a remote whose address has a password or token inside it (`https://user:pass@host/...`), because git saves that in `.git/config` in plain text; use a credential helper or an SSH key. Any address in text sync prints has its `user:pass@` part replaced by `***`.
-- **Two computers settle.** A note that came from another computer keeps the writer name its file came with (`origin_writer`), so once both computers agree, a sync commits nothing.
+- **Two computers settle.** A note that came from another computer keeps the writer name its file came with (`origin_writer`), also after an edit on the other computer, so once both computers agree, a sync commits nothing.
 - **While it runs**, the readable notes of a sealed sync exist only in a temporary folder inside the data folder, removed afterwards.
 - **Conflicts.** A note edited on two computers keeps the newer version live, holds the other as an edit for you to pick
   (`monomem review`), and saves a copy (under `<data folder>/sync-conflicts/` for a sealed sync, `.conflicts/` otherwise); nothing is
@@ -324,4 +334,4 @@ on stderr and exits with status 1.
 machine or an editor plugin does not carry the content an agent is told not to trust. `--include-distrusted`
 writes them anyway, with `distrusted: true` in the front matter. A file's `origin_writer` is a claim, not a
 proof; on import it is recorded as `imported_written_by` and added to the note's writer set (formerly the taint set), so a distrust
-rule on that name hides the imported note. A file that omits `origin_writer` adds no name to it.
+rule on that name hides the imported note. The names in `touched_by` are added the same way. A file that names nobody adds no name.

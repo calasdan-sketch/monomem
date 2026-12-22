@@ -139,6 +139,7 @@ export type { FlaggedItem, NoteFlag, WriterCounts, WriterEvent };
 import { tagsToStorage, parseTags, dueBase, needsHumanConfirm, sealQuarantineCol, openQuarantineCol, isoOrNull, clampInt, envCount, floodWritesPerHour, isOperatorWrite, isPlainObject } from "./store/rows.js";
 import { recordNoteReads, purgeNoteReads } from "./store/note-reads.js";
 import { scrubPassages } from "./store/passages.js";
+import type { HeldClaims } from "./store/writer-claims.js";
 export { dueBase, needsHumanConfirm, clampInt, floodWritesPerHour };
 export { ValidationError, NoteUnreadableError, StaleWriteError, RebuildBusyError, CandidateScanError, QuarantinedError, WriterPausedError };
 
@@ -566,6 +567,8 @@ export interface QuarantineEntry {
   reasons: LintFinding[];
   /** Server-stamped writer of the held write ('' when unknown). */
   written_by: string;
+  /** The writer an imported file claimed for it (a claim, not proof); absent when it named none. */
+  claimed_writer?: string;
   created_at: string;
 }
 
@@ -2553,6 +2556,11 @@ export class Store {
         writtenBy: opts.writtenBy,
         importedUnverified: opts.importedUnverified,
         syncIdentity: opts.syncIdentity,
+        claims: {
+          writer: opts.importedWrittenBy,
+          creator: opts.importedCreatedBy,
+          names: [...(opts.mergedFromWriters ?? []), ...(opts.attestedWriter && opts.attestedBy ? [opts.attestedWriter, `${opts.attestedBy}/${opts.attestedWriter}`] : [])],
+        },
       });
       throw new QuarantinedError(qid, findings);
     }
@@ -3397,6 +3405,7 @@ export class Store {
         writtenBy: opts.writtenBy,
         importedUnverified: opts.importedUnverified,
         syncIdentity: opts.syncIdentity,
+        claims: { names: opts.alsoTouchedBy },
       });
       throw new QuarantinedError(qid, findings);
     }
@@ -7999,6 +8008,8 @@ export class Store {
     importedUnverified?: boolean;
     /** ... and (create) linked to its (origin, id). */
     syncIdentity?: { origin: string; id: number };
+    /** The writers an import claimed for it, given to the note when it is approved. */
+    claims?: HeldClaims;
   }): number {
     return quarantineOps.quarantineWrite(this, q);
   }

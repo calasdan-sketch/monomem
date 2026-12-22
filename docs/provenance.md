@@ -16,7 +16,7 @@ whole truth: who sets each, when it changes, and whether a distrust rule or `not
 | `writer_id` | which database minted that label? `<server_id>/<written_by>` | derived | with `written_by` | the id form of a rule uses it |
 | `merged_from_writers` | whose hands has the content passed through? (the **writer set**; formerly called the taint set) | the server: merge sources, every earlier content writer, claimed names from an import | **only grows**; survives edits and exports | yes: any listed name matches |
 | `attested_writer`, `attested_by` | the original author a **verified** signature vouched for, and the vouching server | an import whose attestation verified against a trusted key | cleared by a later content edit (the previous values move into the writer set) | yes |
-| `imported_written_by`, `imported_created_by` | what a file or payload **claimed** | the import payload (unverified) | never | adds to the writer set at import time (copied into `merged_from_writers`); the field itself is display only |
+| `imported_written_by`, `imported_created_by` | what a file or payload **claimed** (for a folder of notes: its header, its folder, its git history or `--writer`) | the import (unverified) | never, except that a later folder import may fill in an empty one | adds to the writer set at import time (copied into `merged_from_writers`); the field itself is display only |
 | `source` | what the client says it is | the client (free text) | any edit | no (a claim) |
 | `imported_unverified` | did this note arrive **without** a verified attestation? (`true` or absent) | an import whose attestation was missing or failed (OneMemory 1.4.2) | never | no (a display flag; the claimed names are in the writer set) |
 
@@ -155,7 +155,9 @@ unsigned backup flattens history: every note becomes the importer's, and the pay
 - Anyone with the database file, or any admin key, can change anything. `written_by` guards against
   a *client* lying; it is not tamper-proof against the operator.
 - File sync (`export --format md` / `import --dir`) writes notes as whoever runs the command (`cli`);
-  front matter (`origin_writer`) is shown as an unverified claim and never trusted for identity.
+  front matter (`origin_writer`, `touched_by`) is shown as an unverified claim and never trusted for identity.
+- A folder import with `--writer-from git` takes the names git recorded. Anyone can commit under any name, and when you commit for your
+  agents, the name is yours; `Co-Authored-By` names are added to the writer set.
 - Plaintext: like title and tags, `written_by` is **not** encrypted, so it can be filtered on (see
   [encryption-retention.md](./encryption-retention.md)). It is a label, not note content.
 - **Identity is a label.** Two tokens with the same label are the same writer; renaming a token changes who
