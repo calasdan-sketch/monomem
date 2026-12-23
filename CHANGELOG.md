@@ -6,6 +6,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **Monomem has its own logo.** The mark is a capital M whose two arms meet at one dot: two AI apps, one shared memory. It replaces the Calas crescent as the app icon, the tab icon and the Start menu / Applications icon, and on the README banner, the share picture and the `monomem check --card` and `monomem meter --card` cards.
+- The Calas mark now sits small beside "by Calas Automations" on the sign-in page, the cards, the banner and the share picture, so it is clear who makes Monomem.
+
+### Fixed
+- The share picture (`docs/brand/social-preview.png`) had lost the first letters of "Monomem" and of its tagline to an earlier logo stamp, and it and the banner showed a faint box around the logo. Both are repaired.
+
 ## [1.13.0] - 2026-12-22
 
 ### Added
