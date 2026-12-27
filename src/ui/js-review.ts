@@ -64,6 +64,8 @@ function loadHeld(){
   api("/quarantine" + nsQs("?", true)).then(function(j){
     var held = j.quarantine || [];
     $("count").textContent = held.length + " held";
+    // A reason being typed survives a refresh of the list (a new held write arrives while you write).
+    var typed = {}; held.forEach(function(q){ var el = $("qreason" + Number(q.id)); if(el && el.value){ typed[Number(q.id)] = el.value; } });
     $("list").innerHTML = held.length ? held.map(function(q){
       var why = (q.reasons || []).map(function(r){ return "<span class='tag why'>"+esc(r.label)+(r.field && String(r.label).indexOf(r.field) < 0 ? " in "+esc(r.field) : "")+"</span>"; }).join("");
       var who = q.written_by ? byLine(q.written_by) : (q.source ? " &middot; says it is from "+esc(q.source) : "");
@@ -72,11 +74,13 @@ function loadHeld(){
         "<div class='chips'>"+(why || "<span class='tag why'>held by your approve-first rule</span>")+"</div>"+tagsHtml(q.tags)+
         (q.body ? "<div class='heldbody'>"+esc(q.body)+"</div>" : "")+
         "<div id='qctx"+Number(q.id)+"' class='meta'></div>"+
+        "<label class='field'><span>Why reject it? (optional, one line. Apps that read the note, or send the same change again, are shown it.)</span>"+
+          "<input id='qreason"+Number(q.id)+"' maxlength='200' autocomplete='off' placeholder='For example: duplicates note 12'></label>"+
         acts("<button class='primary' aria-label='reject held write #"+Number(q.id)+"'"+actA("armHeld",[Number(q.id),"reject"])+">Reject</button>"+
           "<button aria-label='approve held write #"+Number(q.id)+"'"+actA("armHeld",[Number(q.id),"approve"])+">Approve</button>"+
           (IS_ADMIN && q.written_by ? "<button class='destructive' aria-label='Reject and distrust "+esc(shownWriter(q.written_by))+" (held write #"+Number(q.id)+")'"+actA("armHeldDistrust",[Number(q.id),q.written_by])+">Reject and distrust "+esc(shownWriter(q.written_by))+"</button>" : ""))+"</article>";
     }).join("") : empty("Nothing is held", "Writes that look like a secret or an injected instruction wait here for you.");
-    held.forEach(function(q){ loadHeldContext(Number(q.id)); });
+    held.forEach(function(q){ var el = $("qreason" + Number(q.id)); if(el && typed[Number(q.id)]){ el.value = typed[Number(q.id)]; } loadHeldContext(Number(q.id)); });
   }).catch(failList);
 }
 function loadHeldContext(id){
@@ -95,9 +99,12 @@ function loadHeldContext(id){
 // The card the key was on is gone after a decision: put focus on the view heading so the next Tab starts at the list.
 function focusHead(){ try { $("viewh").focus(); } catch(e){} }
 function refreshHeld(){ focusHead(); if(VIEW === "quality"){ loadQuality(); } else { loadHeld(); } }
+// The reason box of a held card ("" when empty or gone). Sent with Reject only.
+function heldReason(id){ var el = $("qreason" + Number(id)); return el && el.value ? String(el.value).trim() : ""; }
 function qHeld(id, action){
-  api("/quarantine/" + id + "/" + action, { method:"POST" }).then(function(){
-    refreshHeld(); loadNeeds(); toast(action === "approve" ? "Approved: it is in memory now." : action === "keep-history" ? "Kept as history." : "Rejected: it was discarded.");
+  var why = action === "reject" ? heldReason(id) : "";
+  api("/quarantine/" + id + "/" + action, why ? { method:"POST", body: JSON.stringify({ reason: why }) } : { method:"POST" }).then(function(){
+    refreshHeld(); loadNeeds(); toast(action === "approve" ? "Approved: it is in memory now." : action === "keep-history" ? "Kept as history." : why ? "Rejected: it was discarded. Your reason was saved." : "Rejected: it was discarded.");
   }).catch(fail);
 }
 

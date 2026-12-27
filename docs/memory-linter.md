@@ -236,16 +236,16 @@ memory_held({ action: "list" })                 # admin scope
 memory_held({ action: "context", id: 3 })
 memory_held({ action: "approve", id: 3 })
 memory_held({ action: "keep_history", id: 3 })  # optional: by: <note id>
-memory_held({ action: "reject",  id: 3 })
+memory_held({ action: "reject",  id: 3 })       # optional: reason: "duplicates #12"
 
 monomem review held                # list (with a body preview)
 monomem review held show 3         # the held write, plus what was saved since
 monomem review held approve 3
 monomem review held keep-history 3 # optional: --by <note id>
-monomem review held reject 3
+monomem review held reject 3       # optional: --reason "duplicates #12"
 
 GET  /quarantine/3/context         # admin key
-POST /quarantine/3/approve | /quarantine/3/keep-history | /quarantine/3/reject
+POST /quarantine/3/approve | /quarantine/3/keep-history | /quarantine/3/reject   # reject takes {"reason": "..."}
 ```
 
 The `memory_held` MCP tool (formerly `memory_quarantine`; not shown by default, turn it on with
@@ -302,6 +302,40 @@ with `monomem review held` (formerly `monomem quarantine`).
   existence oracle).
 - Approve, reject and hold decisions are written to the audit log (ids and
   namespaces only, never content).
+
+### Why it was rejected
+
+When you reject a held write you can say why, in one line: `--reason "..."` at the terminal, `reason` in
+`memory_held`, `{"reason": "..."}` on `POST /quarantine/:id/reject`, or the box on the dashboard's Held card. The
+reason is trimmed, control characters are taken out, and it is cut at 200 characters. A reason that holds a secret is
+refused and nothing is rejected (the same check as for notes: a known key shape, this server's own key, or a
+random-looking token).
+
+What is kept for each rejection: the note an edit was for, the namespace, the writer who tried, who rejected it,
+when, the reason, and a keyed hash of the rejected title and text. The hash is an HMAC made with a key that lives only
+in this store, so nobody can use it to check a guess about the text. The rejected text is not kept, and neither is the
+title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace), none older
+than 180 days. Deleting a note deletes its records. With encryption on, the reason is sealed.
+
+Who wrote the reason is said with it. The terminal, and a dashboard opened with `monomem open` from a terminal, count as
+a person. An admin key over REST and an admin MCP connection are named instead, and marked as not checked to be a
+person, because the server cannot tell a person from a script.
+
+Where agents see it:
+
+- `memory_read` and `memory_search` add `rejected_before` to a note that had edits rejected, newest 3 first:
+  `rejected before: an edit by claude on 2026-12-20, reason by a person: "duplicates #12"`.
+- The writer's own catch-up (`held_decided.reasons`) and session start say why, next to the count.
+- The exact same change sent again is held again, not stored. That is an edit of the same note, or a new note with the
+  same title and text in the same namespace. The reply says `this exact change was rejected on 2026-12-20, reason by a
+  person: "..."` (MCP `quarantined.message`, REST `quarantined.rejected_before`). The match is exact: change one letter
+  and it is a new write, judged as usual. A change of tags or source only is not matched. The terminal is never held this
+  way.
+
+The reason is shown as data: in quotes, after the name of who wrote it, so it cannot pass for a label. Rejects from before
+this change, and the ones Monomem makes itself (a newer version of the same file or sync note takes the held one's place),
+have no record. The table is added by the first reject that has one, with no schema change, so an older Monomem still
+opens the database.
 
 ### Approve-first namespaces
 

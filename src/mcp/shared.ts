@@ -7,6 +7,7 @@ import type { Sensitivity } from "../sensitivity.js";
 import { z } from "zod";
 import { Store, ValidationError, QuarantinedError, type NoteRecord } from "../store.js";
 import type { LintFinding } from "../lint.js";
+import { REJECTED_BEFORE_FINDING } from "../store/rejections.js";
 import { ReadTaint } from "../taint.js";
 import { factFeedback, type FactFeedback } from "../facts.js";
 import { UNTRUSTED_BANNER, provenanceBanner } from "../security.js";
@@ -175,13 +176,21 @@ export function noteWriterArgs(note_written_by?: string, not_note_written_by?: s
 export function quarantinedResult(e: QuarantinedError, extra?: Record<string, unknown>) {
   // Lead with what the linter saw: under approve-first an injected instruction used to be reported only as "waiting for
   // approval", and the agent then told the person it was routine. The labels are the linter's own words, never note text.
-  const approval = e.findings.some((f) => f.category === "approval");
-  const injected = [...new Set(e.findings.filter((f) => f.category === "injection" || f.category === "directive").map((f) => f.label))];
-  const why = injected.length
-    ? `This write was held because it looks like an injected instruction (${injected.join(", ")})${approval ? ", and its namespace also requires approval (approve-first)" : ""}. Nothing is stored or changed yet. `
-    : approval && e.findings.length === 1
-      ? "This write was held for admin review because its namespace requires approval (approve-first); nothing is stored or changed yet. "
-      : `This write was held for admin review by the memory linter${approval ? " (its namespace also requires approval, approve-first)" : ""}; nothing is stored or changed yet. `;
+  // A change a person already rejected (store/rejections.ts): said first, with the date and the reason (a person's text, in
+  // quotes, after the name of who wrote it). Its hold reason is not a linter finding, so it is left out of the words below.
+  const again = e.rejectedBefore ? `${e.rejectedBefore.text[0].toUpperCase()}${e.rejectedBefore.text.slice(1)}. It is held again, not stored: do not send it again; tell the user. ` : "";
+  const others = e.findings.filter((f) => !(f.category === REJECTED_BEFORE_FINDING.category && f.label === REJECTED_BEFORE_FINDING.label));
+  const approval = others.some((f) => f.category === "approval");
+  const injected = [...new Set(others.filter((f) => f.category === "injection" || f.category === "directive").map((f) => f.label))];
+  const why =
+    again +
+    (!others.length
+      ? ""
+      : injected.length
+        ? `This write was held because it looks like an injected instruction (${injected.join(", ")})${approval ? ", and its namespace also requires approval (approve-first)" : ""}. Nothing is stored or changed yet. `
+        : approval && others.length === 1
+          ? "This write was held for admin review because its namespace requires approval (approve-first); nothing is stored or changed yet. "
+          : `This write was held for admin review by the memory linter${approval ? " (its namespace also requires approval, approve-first)" : ""}; nothing is stored or changed yet. `);
   return textResult({
     quarantined: {
       id: e.quarantineId,
@@ -190,6 +199,7 @@ export function quarantinedResult(e: QuarantinedError, extra?: Record<string, un
       // a plain install this told the assistant to call a tool it had not been
       // given -- the user was asked for an action nobody could take. Point at
       // the surfaces that always exist instead.
+      ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore } : {}),
       next: "The write was held, not lost. A person can approve or reject it in the dashboard, or with: monomem review held",
       message: why + "A person can approve or reject it in the Monomem dashboard, or with `monomem review held`. Until then other agents cannot see it; your next catch-up or session start says whether it was approved or rejected.",
     },

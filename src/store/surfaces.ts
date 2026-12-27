@@ -100,6 +100,17 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     ...(s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_evidence'").get()
       ? [counted("observed evidence", n("SELECT COUNT(*) AS c FROM note_evidence WHERE items LIKE 'v3:%'"), n("SELECT COUNT(*) AS c FROM note_evidence WHERE items NOT LIKE 'v3:%'"), "what a writer said it observed (memory_save evidence): sealed when saved with a key")]
       : []),
+    // Unreleased: why a person rejected a held write (store/rejections.ts); its side table exists only after the first such reject.
+    ...(s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'held_rejections'").get()
+      ? [
+          counted(
+            "rejection reasons",
+            n("SELECT COUNT(*) AS c FROM held_rejections WHERE reason LIKE 'v3:%'"),
+            n("SELECT COUNT(*) AS c FROM held_rejections WHERE reason <> '' AND reason NOT LIKE 'v3:%'"),
+            "the one line a person wrote when rejecting a held write: sealed when written with a key. The rejected text is not kept, only a keyed hash of it"
+          ),
+        ]
+      : []),
     never("search index", notes, plainBodies ? `every title and tag, and the bodies of the ${plainBodies} plain notes; sealed bodies are not indexed on disk` : "every title and tag; sealed bodies are not indexed on disk"),
     {
       surface: "body search index",

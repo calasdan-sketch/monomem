@@ -149,6 +149,8 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
       quarantined: {
         id: e.quarantineId,
         reasons: e.findings,
+        // A change a person already rejected: when, and why (a person's text, after the name of who wrote it). Held again.
+        ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore, message: `${e.rejectedBefore.text[0].toUpperCase()}${e.rejectedBefore.text.slice(1)}. It is held again, not stored.` } : {}),
         next: "The write was held, not lost. An administrator can approve or reject it in the dashboard, or with: monomem review held list",
       },
       ...r,

@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- A reason when you reject a held write, which the next agent sees: `monomem review held reject <id> --reason "..."`, `reason` on `memory_held` action `reject`, `{"reason": "..."}` on `POST /quarantine/:id/reject`, and a box on the dashboard's Held card. One line, cut at 200 characters, control characters taken out. A reason that holds a secret is refused and nothing is rejected. See docs/memory-linter.md, "Why it was rejected".
+  - `memory_read` and `memory_search` add `rejected_before` to a note that had edits rejected, newest 3: `rejected before: an edit by claude on 2026-12-20, reason by a person: "duplicates #12"`.
+  - The writer's own catch-up (`held_decided.reasons`) and session start say why, not only how many.
+  - The exact same change sent again is held again, not stored, and told `this exact change was rejected on <date>` with the reason (MCP `quarantined.message`, REST `quarantined.rejected_before`). That is an edit of the same note, or a new note with the same title and text in the same namespace. The terminal is never held this way.
+  - Who wrote a reason is said with it, before the reason: the terminal, and a dashboard opened from a terminal, count as a person. An admin key over REST or an admin MCP connection is named and marked as not checked to be a person.
+  - Kept per rejection: the note an edit was for, the namespace, the writer who tried, who rejected it, when, the reason, and a keyed hash of the rejected title and text (an HMAC with a key that lives only in this store, so it cannot be used to check a guess). Never the rejected text, and not a rejected new note's title. At most 20 per note (for new notes, per writer and namespace), none older than 180 days, removed with the note, the reason sealed when encryption is on. A new side table: no schema change, so an older Monomem still opens the database. `monomem encrypt status --surfaces` lists it.
+
 ## [1.13.0] - 2026-12-22
 
 ### Added

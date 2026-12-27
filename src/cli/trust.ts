@@ -350,12 +350,21 @@ export async function tokenCmd(): Promise<void> {
   }
 }
 
-// `monomem quarantine [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id>]`.
+const HELD_USAGE = 'Usage: monomem review held [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id> [--reason "why"]]';
+
+/** What `review held reject` prints: the same words over --server. */
+function rejectedLine(id: number, why: { reason: string; cut: boolean }): string {
+  if (!why.reason) return `Rejected held write #${id}.`;
+  return `Rejected held write #${id}. Reason saved${why.cut ? " (cut to 200 characters)" : ""}: "${printable(why.reason, 200)}"`;
+}
+
+// `monomem quarantine [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id> [--reason "..."]]`.
 export async function quarantineCmd(): Promise<void> {
+  const { flags, rest } = parseFlags(process.argv.slice(3), { values: ["by", "reason"], bools: [] });
+  const [action = "list", idRaw] = rest;
   const { DB_PATH } = await import("../config.js");
   const { Store, ValidationError, quarantineCasNote } = await import("../store.js");
   const { maybeEmbed } = await import("../search-service.js");
-  const [action = "list", idRaw] = process.argv.slice(3);
   const store = new Store(DB_PATH);
   try {
     if (action === "list") {
@@ -379,8 +388,8 @@ export async function quarantineCmd(): Promise<void> {
       return;
     }
     const id = Number(idRaw);
-    if (!["show", "approve", "keep-history", "reject"].includes(action) || !Number.isInteger(id)) {
-      console.error("Usage: monomem review held [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id>]");
+    if (!["show", "approve", "keep-history", "reject"].includes(action) || !Number.isInteger(id) || rest.length > 2 || (flags.by !== undefined && action !== "keep-history") || (flags.reason !== undefined && action !== "reject")) {
+      console.error(HELD_USAGE);
       process.exit(1);
     }
     if (action === "show") {
@@ -388,8 +397,7 @@ export async function quarantineCmd(): Promise<void> {
       return;
     }
     if (action === "keep-history") {
-      const byAt = process.argv.indexOf("--by");
-      const by = byAt > 0 ? Number(process.argv[byAt + 1]) : undefined;
+      const by = typeof flags.by === "string" ? Number(flags.by) : undefined;
       if (by !== undefined && !Number.isInteger(by)) {
         console.error("--by takes a note id");
         process.exit(1);
@@ -414,11 +422,13 @@ export async function quarantineCmd(): Promise<void> {
       return;
     }
     if (action === "reject") {
-      if (!store.rejectQuarantine(id)) {
+      // The reason is checked first (no secrets); a refused one leaves the write queued. A person at this terminal wrote it.
+      const why = (await import("../store/rejections.js")).cleanReason(flags.reason);
+      if (!store.rejectQuarantine(id, { reason: flags.reason })) {
         console.error(`No held write with id ${id}`);
         process.exit(1);
       }
-      console.log(`Rejected held write #${id}.`);
+      console.log(rejectedLine(id, why));
       return;
     }
     await requireOperator(`review held approve ${id}`, () => {

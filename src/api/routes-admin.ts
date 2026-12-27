@@ -15,11 +15,12 @@ import { noteRollbackPreview, noteRollbackConfirm } from "../rollback-note.js";
 import { noteTouched, touchedText } from "../blast-radius.js";
 import type { Caller } from "../supersede.js";
 import { heldEditDiff } from "../line-diff.js";
+import { cleanReason } from "../store/rejections.js";
 import { cachedFor, sendError, sendJson, intParam, parseJsonBody } from "./shared.js";
 import type { ApiCtx, ApiReq } from "./context.js";
 
 export async function adminRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
-  const { store, tokens } = c;
+  const { store, tokens, dashboardSessions } = c;
   const { req, res, url, path, principal, scope, nsCtx } = r;
   // Retention: POST /sweep-expired -> archive every note past its TTL.
   // Returns how many were archived. Safe to call on a timer/cron.
@@ -294,8 +295,26 @@ export async function adminRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
     }
     try {
       if (qMatch[2] === "reject") {
-        store.rejectQuarantine(id);
-        sendJson(res, 200, { rejected: id });
+        // { reason? }: one line a person wrote, shown to agents that read the note. An empty body is a reject with no reason.
+        let b: { reason?: unknown } = {};
+        try {
+          b = parseJsonBody(await readBody(req)) as { reason?: unknown };
+        } catch {
+          sendJson(res, 400, { error: "invalid JSON body" });
+          return true;
+        }
+        if (!b || typeof b !== "object" || Array.isArray(b)) {
+          sendJson(res, 400, { error: "the body must be a JSON object, for example {\"reason\": \"duplicates #12\"}" });
+          return true;
+        }
+        // Who wrote the reason: a person only when the dashboard was opened from a terminal on this computer (the confirm
+        // route's rule). Any other admin key, a script included, is recorded under its own name and marked not checked.
+        const ds = req.headers["x-monomem-dashboard"];
+        const sess = typeof ds === "string" ? dashboardSessions.get(ds) : undefined;
+        const dashboard = sess !== undefined && sess.exp > Date.now() && sess.label === principal.label;
+        const kept = cleanReason(b.reason);
+        store.rejectQuarantine(id, { reason: b.reason, dashboard });
+        sendJson(res, 200, { rejected: id, ...(kept.reason ? { reason: kept.reason } : {}), ...(kept.cut ? { reason_cut: true } : {}) });
       } else if (qMatch[2] === "keep-history") {
         let b: { by?: unknown } = {};
         try {

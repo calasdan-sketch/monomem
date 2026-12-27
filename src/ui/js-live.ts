@@ -92,7 +92,8 @@ ACTS.liveNotifyOn = function(){
 
 // ---- Held card: Reject and distrust the writer (Reject itself cannot be undone; the distrust can) ----
 function qHeldDistrust(id, writer){
-  api("/quarantine/" + Number(id) + "/reject", { method:"POST" })
+  var why = heldReason(id);
+  api("/quarantine/" + Number(id) + "/reject", why ? { method:"POST", body: JSON.stringify({ reason: why }) } : { method:"POST" })
     .then(function(){
       // Reject cannot be undone and has happened: if the second step fails, say exactly that instead of a generic error.
       return api("/trust/distrust", { method:"POST", body: JSON.stringify({ namespace: "*", writer: writer }) }).catch(function(e){

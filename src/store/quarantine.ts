@@ -13,6 +13,7 @@ import { isTainted } from "../taint.js";
 import { casUpdate } from "./cas.js";
 import { tokenize } from "../text-sim.js";
 import { dropHeldClaims, heldClaims, saveHeldClaims, type HeldClaims } from "./writer-claims.js";
+import { planRejection, recordRejection, type RejectDecision } from "./rejections.js";
 import { clampInt, isoOrNull, openQuarantineCol, parseTags, sealQuarantineCol } from "./rows.js";
 
 /** Hold a linter-flagged write for admin review; returns its quarantine id. */
@@ -392,18 +393,28 @@ export function keepQuarantineAsHistory(s: Store, id: number, byId?: number): { 
   return { note: s.read(note.id)!, superseded_by: by.id };
 }
 
-export function rejectQuarantine(s: Store, id: number): boolean {
+/**
+ * Throw held write `id` away. `decision` (the CLI, MCP and REST reject paths) also records the rejection (store/rejections.ts):
+ * the reason, who rejected it, and a keyed hash of the change, so the next agent is told. Internal callers (a newer version of
+ * the same file or sync note takes the held one's place) pass none: that is not a person's decision.
+ */
+export function rejectQuarantine(s: Store, id: number, decision?: RejectDecision): boolean {
   // The plain columns only: a held write that does not open (damaged, key changed) can still be thrown away.
-  const q = s.db.prepare("SELECT namespace, written_by, sensitivity FROM quarantine WHERE id = ?").get(id) as
-    | { namespace: string; written_by: string | null; sensitivity?: string | null }
+  const q = s.db.prepare("SELECT namespace, written_by, sensitivity, op, target_id FROM quarantine WHERE id = ?").get(id) as
+    | { namespace: string; written_by: string | null; sensitivity?: string | null; op: string; target_id: number | null }
     | undefined;
   if (!q || s.hiddenByCeiling(q)) return false;
-  // If another process decided it first, nothing is deleted and nothing is recorded. One transaction: the delete and the
-  // writer event land together (SF-3).
+  // Checked before anything is deleted: a reason that holds a secret refuses the whole reject, and the write stays queued.
+  const plan = decision ? planRejection(s, id, decision) : null;
+  // If another process decided it first, nothing is deleted and nothing is recorded. One transaction: the delete, the
+  // writer event and the rejection record land together (SF-3).
   return s.transaction(() => {
     if (Number(s.db.prepare("DELETE FROM quarantine WHERE id = ?").run(id).changes) === 0) return false;
     dropHeldClaims(s, id);
     s.recordWriterEvent(q.written_by ?? "", "rejected", null); // R2-08: rejecting a held write is an admin's or a person's decision
+    if (plan) {
+      recordRejection(s, { heldId: id, op: q.op, targetId: q.target_id === null ? null : Number(q.target_id), namespace: q.namespace, writer: q.written_by ?? "", sensitivity: q.sensitivity ?? null }, plan);
+    }
     s.audit({ op: "quarantine-reject", id, namespace: q.namespace });
     return true;
   });

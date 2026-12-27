@@ -4,6 +4,7 @@
 
 import { describeFindings } from "./lint-describe.js";
 import type { LintFinding } from "./lint.js";
+import type { RejectedBeforeInfo } from "./store/rejections.js";
 
 /**
  * A caller-input error (bad/oversized/secret-bearing data, empty title, stale
@@ -86,10 +87,12 @@ export class CandidateScanError extends ValidationError {}
 export class QuarantinedError extends ValidationError {
   constructor(
     readonly quarantineId: number,
-    readonly findings: LintFinding[]
+    readonly findings: LintFinding[],
+    /** Set when this exact change was rejected by a person before (store/rejections.ts): when, and the reason. */
+    readonly rejectedBefore?: RejectedBeforeInfo
   ) {
     super(
-      `a person must approve it before it is saved (held write #${quarantineId}: ${describeFindings(findings)})`
+      `a person must approve it before it is saved (held write #${quarantineId}: ${describeFindings(findings)})` + (rejectedBefore ? `; ${rejectedBefore.text}` : "")
     );
   }
 }

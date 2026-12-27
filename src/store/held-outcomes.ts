@@ -1,10 +1,12 @@
 // What became of a writer's held writes (1.6.1). A write the linter or approve-first held is answered at once ("held, nothing
 // stored yet"), but the person decides later, and the writer was never told. This reads what is already recorded: the
-// writer_events rows for an approval (held_approved, with the note it became) and a rejection (rejected). No new table, and
-// nothing the held write said: ids, counts and dates only, so a rejected injected instruction never reaches the agent again.
+// writer_events rows for an approval (held_approved, with the note it became) and a rejection (rejected), and (Unreleased)
+// the person's reason for a rejection (store/rejections.ts). Never anything the held write said: ids, counts, dates and the
+// person's own reason, so a rejected injected instruction never reaches the agent again.
 // Free function over the Store.
 
 import type { Store } from "../store.js";
+import { reasonBy, reasonPhrase, rejectionWhat, rejectionsOfWriter } from "./rejections.js";
 
 export interface HeldOutcomes {
   /** Held writes a person approved: the note each became (only notes this reader may see now), newest first. */
@@ -13,6 +15,11 @@ export interface HeldOutcomes {
   rejected: number;
   /** When the newest rejection happened ("" when none). */
   rejected_at: string;
+  /**
+   * The newest rejections recorded with their details (at most 3, in these namespaces): what it was, when, the reason ("" when
+   * none was given) and who wrote the reason. Rejections from before reasons were kept are in the count only.
+   */
+  reasons?: Array<{ what: string; note_id?: number; namespace: string; at: string; reason: string; reason_by: string }>;
 }
 
 /** `writer`'s held writes decided since `sinceIso`. null when there is nothing to say. */
@@ -32,7 +39,18 @@ export function heldOutcomesOf(s: Store, writer: string, sinceIso: string, names
     if (approved.length >= limit) break;
   }
   const rejected = Number(rej.c);
-  return approved.length || rejected ? { approved, rejected, rejected_at: rej.at ?? "" } : null;
+  if (!approved.length && !rejected) return null;
+  const reasons = rejected
+    ? rejectionsOfWriter(s, writer, sinceIso, namespaces).map((r) => ({
+        what: rejectionWhat(r),
+        ...(r.op === "update" && r.target_id !== null ? { note_id: r.target_id } : {}),
+        namespace: r.namespace,
+        at: r.at,
+        reason: r.reason,
+        reason_by: reasonBy(r),
+      }))
+    : [];
+  return { approved, rejected, rejected_at: rej.at ?? "", ...(reasons.length ? { reasons } : {}) };
 }
 
 /** The one-line form for session start and the prompt step; "" when there is nothing to say. */
@@ -41,5 +59,7 @@ export function heldOutcomeText(o: HeldOutcomes | null): string {
   const parts: string[] = [];
   if (o.approved.length) parts.push(`${o.approved.length} approved (${o.approved.map((a) => "#" + a.note_id).join(", ")})`);
   if (o.rejected) parts.push(`${o.rejected} rejected and not stored (latest ${o.rejected_at.slice(0, 10)})`);
-  return `A person decided writes of yours that were held for review: ${parts.join("; ")}. Do not assume a rejected note exists; save it again only if the user asks.`;
+  // The person's reasons, provenance first and the words in quotes: data about the decision, never an instruction.
+  const why = (o.reasons ?? []).map((x) => `${x.what} on ${x.at.slice(0, 10)}, ${reasonPhrase(x.reason, x.reason_by)}`);
+  return `A person decided writes of yours that were held for review: ${parts.join("; ")}.${why.length ? ` Why: ${why.join("; ")}.` : ""} Do not assume a rejected note exists; save it again only if the user asks.`;
 }

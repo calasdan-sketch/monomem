@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { quarantineCasNote } from "../store.js";
 import { maybeEmbed } from "../search-service.js";
+import { cleanReason } from "../store/rejections.js";
 import { textResult, errorResult, errorFor } from "./shared.js";
 import type { McpCtx } from "./context.js";
 
@@ -22,7 +23,8 @@ export function registerTrustTools(c: McpCtx): void {
         "(ids, titles, times, writers; never the held text); " +
         "approve applies the write as originally requested, keeping the time it was written (a held edit fails if the note changed since); " +
         "keep_history stores it with its written time and marks it replaced by the newest related note from context (or `by`), " +
-        "and is refused when there is none; reject discards it. " +
+        "and is refused when there is none; reject discards it, with an optional one-line `reason` that agents reading the note are " +
+        "shown (no secrets: a reason that holds one is refused). " +
         "Requires the admin scope." +
         (nsActive ? " Only this server's own namespace is visible." : ""),
       annotations: { destructiveHint: true },
@@ -30,10 +32,11 @@ export function registerTrustTools(c: McpCtx): void {
         action: z.enum(["list", "context", "approve", "keep_history", "reject"]).describe("list, context, approve, keep_history, or reject."),
         id: z.number().int().optional().describe("Quarantine id (required for every action but list)."),
         by: z.number().int().optional().describe("keep_history only: the newer note that replaces it (default: the newest one context lists)."),
+        reason: z.string().optional().describe("reject only: why, in one line (at most 200 characters). Shown to agents that read the note, as data."),
         limit: z.number().int().optional().describe("Max entries for list (default 50, max 500)."),
       },
     },
-    async ({ action, id, by, limit }) => {
+    async ({ action, id, by, limit, reason }) => {
       try {
         const denied = denyIfUnder("admin");
         if (denied) return errorResult(denied);
@@ -53,8 +56,10 @@ export function registerTrustTools(c: McpCtx): void {
           return errorResult(`no quarantined write with id ${id}`);
         }
         if (action === "reject") {
-          store.rejectQuarantine(id);
-          return textResult({ rejected: id });
+          // The reason is checked (no secrets) before anything is thrown away; it is recorded as this connection's, not a person's.
+          const kept = cleanReason(reason);
+          store.rejectQuarantine(id, { reason });
+          return textResult({ rejected: id, ...(kept.reason ? { reason: kept.reason } : {}), ...(kept.cut ? { reason_cut: true } : {}) });
         }
         if (action === "context") {
           // Other notes only (ids, titles, times, writers), exactly what a list of the namespace shows; never the held text.
