@@ -1,6 +1,8 @@
 // What `monomem review held` prints, built from plain data, so the local store and a server reached with --server
-// (held-remote.ts) print exactly the same. Held text may be hostile: every field goes through printable / printableBlock,
-// so no terminal control code reaches the screen.
+// (held-remote.ts) print the same. Held text may be hostile, and so may a server: EVERY field, whatever its type, goes
+// through printable / printableBlock (no terminal control code reaches the screen), and a field of the wrong type from a
+// server reads as empty instead of throwing. With --server the next-step hints carry `--server <url>` too, so copying
+// one acts on that server, never on this computer's own queue.
 
 import { describeFindings } from "../lint-describe.js";
 import type { LintFinding } from "../lint.js";
@@ -36,46 +38,64 @@ export const HELD_USAGE =
 /** Characters of each body the list shows. */
 export const LIST_PREVIEW = 200;
 
-export function printHeldList(items: HeldView[]): void {
+/** Any field as one printable piece of text (a long cap: local values print in full, as before). */
+const p = (v: unknown, max = 4000): string => printable(v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v), max);
+const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+/** The reasons a server sent, as the one line the local store prints; anything that is not a list of findings is left out. */
+const reasonsOf = (v: unknown): string =>
+  p(describeFindings((Array.isArray(v) ? v : []).filter((f): f is LintFinding => !!f && typeof f === "object").map((f) => ({ category: f.category, label: p(f.label, 200), field: p(f.field, 100) }))));
+/** ` --server <url>` after each command of a hint when the queue is a server's; "" for this computer's own queue. */
+const on = (server: string | undefined): string => (server ? ` --server ${p(server, 300)}` : "");
+
+export function printHeldList(items: HeldView[], server?: string): void {
   if (items.length === 0) {
     console.log("No held writes.");
     return;
   }
   for (const q of items) {
-    const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
-    console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}  (${q.created_at})`);
-    if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
-    console.log(`    reasons: ${describeFindings(q.reasons)}`);
-    if (q.body) {
-      const shown = printableBlock(q.body.slice(0, LIST_PREVIEW)); // held text may be hostile: no terminal codes
-      const preview = q.body.length > LIST_PREVIEW || q.body_cut ? shown + "…" : shown;
+    const what = q.op === "update" ? `update of #${p(q.target_id)}` : "new note";
+    const title = text(q.title);
+    console.log(`#${p(q.id)} [${p(q.namespace, 100)}] ${what}: ${title === null ? "(title unchanged)" : p(title, 120)}  (${p(q.created_at, 40)})`);
+    if (q.claimed_writer) console.log(`    the imported file says it was written by ${p(q.claimed_writer, 100)} (a claim)`);
+    console.log(`    reasons: ${reasonsOf(q.reasons)}`);
+    const body = text(q.body);
+    if (body) {
+      const shown = printableBlock(body.slice(0, LIST_PREVIEW)); // held text may be hostile: no terminal codes
+      const preview = body.length > LIST_PREVIEW || q.body_cut ? shown + "…" : shown;
       console.log(`    body: ${preview.replace(/\n/g, "\n          ")}`);
     }
   }
-  console.log("\nTo decide: monomem review held show <id>, then approve <id> | keep-history <id> | reject <id>  (in a terminal)");
+  const s = on(server);
+  console.log(`\nTo decide: monomem review held show <id>${s}, then approve <id>${s} | keep-history <id>${s} | reject <id>${s}  (in a terminal)`);
 }
 
 /** `review held show <id>`: the held write in full, plus what was saved in its namespace since it was held. */
-export function printHeldShow(q: HeldView, ctx: HeldContextView, diff: string[], casNote: string): void {
-  const id = q.id;
-  const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
-  console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}`);
-  console.log(`    written ${q.created_at}${q.written_by ? ` by ${printable(q.written_by, 100)}` : ""}`);
-  if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
-  console.log(`    reasons: ${describeFindings(q.reasons)}`);
-  if (q.body) console.log(`    body: ${printableBlock(q.body, Number.MAX_SAFE_INTEGER).replace(/\n/g, "\n          ")}`);
-  if (diff.length) console.log(`    Change, line by line (- note #${q.target_id} now, + held edit):\n${diff.map((l) => "      " + printable(l, Number.MAX_SAFE_INTEGER)).join("\n")}`);
-  if (ctx.target_changed) console.log(`    Note #${q.target_id} has changed since this edit was held, so approving it will fail.`);
-  if (ctx.clears) console.log(`    Approving it also clears the note's ${ctx.clears.map((c) => (c === "forget_after" ? "forget date" : c)).join(" and ")}.`);
-  const n = ctx.notes.length;
+export function printHeldShow(q: HeldView, ctx: HeldContextView, diff: string[], casNote: string, server?: string): void {
+  const id = p(q.id);
+  const what = q.op === "update" ? `update of #${p(q.target_id)}` : "new note";
+  const title = text(q.title);
+  console.log(`#${id} [${p(q.namespace, 100)}] ${what}: ${title === null ? "(title unchanged)" : p(title, 120)}`);
+  console.log(`    written ${p(q.created_at, 40)}${q.written_by ? ` by ${p(q.written_by, 100)}` : ""}`);
+  if (q.claimed_writer) console.log(`    the imported file says it was written by ${p(q.claimed_writer, 100)} (a claim)`);
+  console.log(`    reasons: ${reasonsOf(q.reasons)}`);
+  const body = text(q.body);
+  if (body) console.log(`    body: ${printableBlock(body, Number.MAX_SAFE_INTEGER).replace(/\n/g, "\n          ")}`);
+  const lines = Array.isArray(diff) ? diff : [];
+  if (lines.length) console.log(`    Change, line by line (- note #${p(q.target_id)} now, + held edit):\n${lines.map((l) => "      " + p(l, Number.MAX_SAFE_INTEGER)).join("\n")}`);
+  if (ctx.target_changed === true) console.log(`    Note #${p(q.target_id)} has changed since this edit was held, so approving it will fail.`);
+  const clears = Array.isArray(ctx.clears) ? ctx.clears : [];
+  if (clears.length) console.log(`    Approving it also clears the note's ${clears.map((c) => (c === "forget_after" ? "forget date" : p(c, 40))).join(" and ")}.`);
+  const notes = Array.isArray(ctx.notes) ? ctx.notes : [];
+  const n = notes.length;
   if (n === 0) {
-    console.log(`\nNothing on the same topic was saved in ${printable(q.namespace, 100)} since this was held.`);
+    console.log(`\nNothing on the same topic was saved in ${p(q.namespace, 100)} since this was held.`);
   } else {
-    console.log(`\nSince this was held, ${n} newer note${n === 1 ? "" : "s"} in ${printable(q.namespace, 100)}:`);
-    for (const c of ctx.notes) console.log(`    #${c.id} "${printable(c.title)}" (${c.written_by ? `agent ${printable(c.written_by, 100)}, ` : ""}${c.updated_at.slice(0, 10)})`);
+    console.log(`\nSince this was held, ${n} newer note${n === 1 ? "" : "s"} in ${p(q.namespace, 100)}:`);
+    for (const c of notes) console.log(`    #${p(c?.id)} "${p(c?.title, 120)}" (${c?.written_by ? `agent ${p(c.written_by, 100)}, ` : ""}${p(String(c?.updated_at ?? "").slice(0, 10))})`);
   }
-  console.log(`\n${casNote}`);
-  console.log(`Decide: monomem review held approve ${id}${n ? ` | keep-history ${id}` : ""} | reject ${id}`);
+  console.log(`\n${p(casNote, 1000)}`);
+  const s = on(server);
+  console.log(`Decide: monomem review held approve ${id}${s}${n ? ` | keep-history ${id}${s}` : ""} | reject ${id}${s}`);
 }
 
 /**
@@ -84,10 +104,11 @@ export function printHeldShow(q: HeldView, ctx: HeldContextView, diff: string[],
  */
 export function keepHistoryRefusal(id: number, ctx: HeldContextView | null, by: number | undefined): string {
   if (!ctx) return `no held write with id ${id}`;
-  if (!ctx.notes.length) {
-    return `held write #${id}: nothing newer on the same topic was saved in "${printable(ctx.namespace, 100)}" since it was held, so there is nothing to keep it as history of. Approve or reject it instead.`;
+  const notes = Array.isArray(ctx.notes) ? ctx.notes : [];
+  if (!notes.length) {
+    return `held write #${id}: nothing newer on the same topic was saved in "${p(ctx.namespace, 100)}" since it was held, so there is nothing to keep it as history of. Approve or reject it instead.`;
   }
-  if (by !== undefined && !ctx.notes.some((n) => n.id === by)) return `note ${by} is not one of the newer related notes saved since held write #${id} was held`;
+  if (by !== undefined && !notes.some((n) => n?.id === by)) return `note ${by} is not one of the newer related notes saved since held write #${id} was held`;
   return "";
 }
 
@@ -96,10 +117,10 @@ export function rejectedLine(id: number, why: { reason: string; cut: boolean }):
   return `Rejected held write #${id}. Reason saved${why.cut ? " (cut to 200 characters)" : ""}: "${printable(why.reason, 200)}"`;
 }
 
-export function approvedLine(id: number, noteId: number, title: string): string {
-  return `Approved #${id} -> note #${noteId} "${printable(title)}"`;
+export function approvedLine(id: number, noteId: unknown, title: string): string {
+  return `Approved #${id} -> note #${p(noteId)} "${printable(title)}"`;
 }
 
-export function keptLine(id: number, noteId: number, title: string, supersededBy: number): string {
-  return `Kept #${id} as history -> note #${noteId} "${printable(title)}", replaced by note #${supersededBy}.`;
+export function keptLine(id: number, noteId: unknown, title: string, supersededBy: unknown): string {
+  return `Kept #${id} as history -> note #${p(noteId)} "${printable(title)}", replaced by note #${p(supersededBy)}.`;
 }

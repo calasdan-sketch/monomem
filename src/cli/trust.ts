@@ -355,9 +355,16 @@ export async function tokenCmd(): Promise<void> {
 export async function quarantineCmd(): Promise<void> {
   const args = process.argv.slice(3);
   const view = await import("./held-view.js");
-  // The admin key for --server comes from the environment only: a flag would land in shell history. Refused before
-  // anything else, and the value is never printed back.
-  if (args.some((a) => /^--(admin-?)?(token|key)(=|$)|^--api-?key(=|$)/i.test(a))) {
+  // The admin key for --server comes from the environment only: a flag would land in shell history. Any option whose name
+  // looks like it carries a key (token, key, bearer, auth, secret, password, credential; any spelling, - or _) is refused
+  // before anything else, and its value is never printed back. The value after --by, --reason or --server is not an option.
+  const keyLike = (a: string): boolean => {
+    if (!a.startsWith("-")) return false;
+    const name = a.replace(/^-+/, "").split("=")[0].toLowerCase().replace(/_/g, "-");
+    return /token|bearer|secret|passw|credential|api-?key|^key$|-key$|^auth/.test(name);
+  };
+  const optionNames = args.filter((a, i) => !(i > 0 && ["--by", "--reason", "--server"].includes(args[i - 1])));
+  if (optionNames.some(keyLike)) {
     const { ADMIN_TOKEN_ENV } = await import("./held-remote.js");
     console.error(`The admin key is read from ${ADMIN_TOKEN_ENV} only, never from a command-line option (it would land in your shell history). Nothing was sent.`);
     process.exit(1);

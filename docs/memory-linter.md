@@ -357,7 +357,8 @@ logging in to it, add `--server <url>` to any of its commands:
 
 ```
 read -rs MONOMEM_ADMIN_TOKEN && export MONOMEM_ADMIN_TOKEN   # paste the server's admin key (not shown, not kept in history)
-#   PowerShell: $env:MONOMEM_ADMIN_TOKEN = Read-Host -MaskInput "Admin key"
+#   Windows PowerShell 5.1 and PowerShell 7 (paste the key at the prompt; it is not shown and not kept in history):
+#   $env:MONOMEM_ADMIN_TOKEN = (New-Object System.Net.NetworkCredential("", (Read-Host -AsSecureString "Admin key"))).Password
 monomem review held --server https://memory.example.net
 monomem review held show 3 --server https://memory.example.net
 monomem review held reject 3 --reason "duplicates #12" --server https://memory.example.net
@@ -367,9 +368,16 @@ monomem review held reject 3 --reason "duplicates #12" --server https://memory.e
   Do not type it in a command (`export MONOMEM_ADMIN_TOKEN=...` lands in history too): use a hidden prompt as above.
   Use the server's main key or a key made with `monomem keys add <name> --admin` on that server. It is sent to that
   server and nowhere else.
+- The key must be plain printable characters with no space or line break; anything else is refused before a request
+  is sent, without printing it.
 - `https://` only. Plain `http://` is refused unless the host is `localhost`, `127.0.0.1` or `::1`. A redirect is
-  refused too.
-- The output is the same as on the server itself. `approve` and `keep-history` still need you at a terminal to type yes.
+  refused too. The certificate is checked as for any https site.
+- The output is the same as on the server itself, except that the next-step hints add `--server <url>`, so a copied
+  command acts on that server and not on this computer. Everything the server sends is printed as plain text: no
+  terminal control code gets through. `approve` and `keep-history` still need you at a terminal to type yes.
+- A server that runs an older Monomem (without the routes this uses) is named as such: `show`, `approve` and
+  `keep-history` say so and change nothing. `reject --reason` still rejects there, and warns that the reason was not
+  confirmed (an older server does not keep it).
 - The server's REST rules apply: keeping outside content as history is refused over REST, so do that one on the server.
   A reason sent this way is recorded under the admin key's name.
 

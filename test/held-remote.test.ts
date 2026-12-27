@@ -13,7 +13,11 @@ import type { AddressInfo } from "node:net";
 import { Store, QuarantinedError } from "../src/store.js";
 import { createApiServer } from "../src/api.js";
 import { actorStore, setProcessWriter } from "../src/actor.js";
-import { ADMIN_TOKEN_ENV, serverBase } from "../src/cli/held-remote.js";
+import { ADMIN_TOKEN_ENV, adminKeyProblem, serverBase } from "../src/cli/held-remote.js";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { connect as netConnect } from "node:net";
+import { createServer as tlsServer } from "node:tls";
+import { writeFileSync } from "node:fs";
 
 const CLI = join(process.cwd(), "dist/src/cli.js");
 const TTY = "data:text/javascript,Object.assign(process.stdin,{isTTY:true});Object.assign(process.stdout,{isTTY:true})";
@@ -137,7 +141,7 @@ describe("B --server: where the key may go", () => {
 });
 
 describe("B --server: the same commands, the same output", () => {
-  test("list and show print exactly what the local command prints", async () => {
+  test("list and show print what the local command prints; their next-step hints add --server", async () => {
     const t = await twins();
     try {
       for (const args of [["review", "held"], ["review", "held", "list"], ["review", "held", "show", String(t.served.edit)], ["review", "held", "show", String(t.served.fresh)], ["review", "held", "show", String(t.served.price)]]) {
@@ -145,7 +149,11 @@ describe("B --server: the same commands, the same output", () => {
         const remote = await run([...args, "--server", t.base], t.remoteEnv);
         assert.equal(local.status, 0, local.stderr);
         assert.equal(remote.status, 0, remote.stderr);
-        assert.equal(remote.stdout, local.stdout, args.join(" "));
+        // The only difference: every command in the hints names the server, so copying one never acts on this computer.
+        const hint = remote.stdout.split("\n").filter((l) => /^(To decide|Decide): /.test(l));
+        assert.equal(hint.length, 1, remote.stdout);
+        assert.equal(hint[0].split(` --server ${t.base}`).length - 1, args[2] === "show" ? (hint[0].includes("keep-history") ? 3 : 2) : 4, hint[0]);
+        assert.equal(remote.stdout.split(` --server ${t.base}`).join(""), local.stdout, args.join(" "));
       }
       // What the comparison covers: the cut preview, the line-by-line change, and what was saved since.
       const list = await run(["review", "held", "--server", t.base], t.remoteEnv);
@@ -297,6 +305,194 @@ describe("B the routes it uses", () => {
       await closeHttp(http);
       f.s.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** A plain JSON server that answers by path, and counts what it was asked. */
+async function fakeServer(answer: (method: string, path: string) => [number, unknown]): Promise<{ base: string; asked: string[]; close: () => Promise<void> }> {
+  const asked: string[] = [];
+  const http = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    req.resume();
+    req.on("end", () => {
+      const [status, body] = answer(req.method ?? "", (req.url ?? "").split("?")[0]);
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  const base = await listen(http);
+  return { base, asked, close: () => closeHttp(http) };
+}
+
+/** A self-signed certificate for localhost and 127.0.0.1, made with node:crypto now (no dependency, no key in the repo). */
+function selfSigned(): { cert: string; key: string } {
+  const len = (n: number) => (n < 128 ? Buffer.from([n]) : n < 256 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 255]));
+  const tlv = (tag: number, body: Buffer) => Buffer.concat([Buffer.from([tag]), len(body.length), body]);
+  const seq = (...b: Buffer[]) => tlv(0x30, Buffer.concat(b));
+  const oid = (dotted: string) => {
+    const p = dotted.split(".").map(Number);
+    const out = [40 * p[0] + p[1]];
+    for (const v of p.slice(2)) {
+      const st: number[] = [];
+      let x = v;
+      do {
+        st.unshift(x & 127);
+        x >>= 7;
+      } while (x);
+      for (let i = 0; i < st.length - 1; i++) st[i] |= 128;
+      out.push(...st);
+    }
+    return tlv(0x06, Buffer.from(out));
+  };
+  const int = (b: Buffer) => tlv(0x02, b[0] & 0x80 ? Buffer.concat([Buffer.from([0]), b]) : b);
+  const utc = (d: Date) => tlv(0x17, Buffer.from(d.toISOString().replace(/[-:T]/g, "").slice(2, 14) + "Z"));
+  const name = seq(tlv(0x31, seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from("localhost")))));
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const alg = seq(oid("1.2.840.10045.4.3.2"));
+  const ext = (id: string, value: Buffer, critical = false) => seq(oid(id), ...(critical ? [tlv(0x01, Buffer.from([0xff]))] : []), tlv(0x04, value));
+  const tbs = seq(
+    tlv(0xa0, int(Buffer.from([2]))),
+    int(Buffer.from([1, 2, 3, 4])),
+    alg,
+    name,
+    seq(utc(new Date(Date.now() - 3_600_000)), utc(new Date(Date.now() + 86_400_000))),
+    name,
+    publicKey.export({ type: "spki", format: "der" }),
+    tlv(0xa3, seq(ext("2.5.29.17", seq(tlv(0x82, Buffer.from("localhost")), tlv(0x87, Buffer.from([127, 0, 0, 1])))), ext("2.5.29.19", seq(tlv(0x01, Buffer.from([0xff]))), true)))
+  );
+  const der = seq(tbs, alg, tlv(0x03, Buffer.concat([Buffer.from([0]), sign("sha256", tbs, privateKey)])));
+  return { cert: `-----BEGIN CERTIFICATE-----\n${der.toString("base64").match(/.{1,64}/g)!.join("\n")}\n-----END CERTIFICATE-----\n`, key: String(privateKey.export({ type: "pkcs8", format: "pem" })) };
+}
+
+describe("B review fixes", () => {
+  test("a malformed MONOMEM_ADMIN_TOKEN is refused before any request, and never printed", async () => {
+    const f = await fakeServer(() => [200, { quarantine: [] }]);
+    try {
+      assert.equal(adminKeyProblem("a".repeat(40)), "");
+      for (const k of ["FAKEKEY\u0000X", "FAKEKEY\nX", "FAKEKEY\rX", "FAKE KEY", "FAKE\tKEY", "FAKE\u00e9KEY"]) assert.notEqual(adminKeyProblem(k), "", JSON.stringify(k));
+      for (const k of ["FAKEKEY\r\nX-Injected: 1", "FAKE KEY", "FAKE\tKEY", "FAKE\u00e9KEY"]) {
+        const r = await run(["review", "held", "--server", f.base], { ...process.env, MONOMEM_HOME: tmpdir(), [ADMIN_TOKEN_ENV]: k });
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /^Error: MONOMEM_ADMIN_TOKEN holds a character an admin key cannot have/);
+        assert.ok(!(r.stdout + r.stderr).includes("FAKE"), `${JSON.stringify(k)}: ${r.stderr}`);
+      }
+      assert.deepEqual(f.asked, [], "nothing was sent");
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("every field a server sends reaches the terminal as data, and the hints name that server", async () => {
+    const ESC = "\u001b";
+    const evil = `${ESC}]0;owned\u0007${ESC}[2J`;
+    const held = { id: `3${evil}`, op: "update", target_id: `1${evil}`, namespace: `work${evil}`, title: null, body: `b${evil}`, written_by: `w${evil}`, reasons: [{ category: "injection", label: `lab${evil}`, field: `fld${evil}` }, "junk"], created_at: `2026${evil}` };
+    const f = await fakeServer((m, path) => {
+      if (path === "/quarantine") return [200, { quarantine: [held, 7, null] }];
+      if (path === "/quarantine/3") return [200, { quarantine: held }];
+      if (path === "/quarantine/3/context") return [200, { namespace: "work", target_changed: true, clears: [`confidence${evil}`], notes: [{ id: `9${evil}`, title: `t${evil}`, updated_at: `2026-12-20${evil}`, written_by: `x${evil}` }], diff: [`- a${evil}`], note: `cas${evil}` }];
+      return [404, { error: "no such route" }];
+    });
+    try {
+      for (const args of [["review", "held"], ["review", "held", "show", "3"]]) {
+        const r = await run([...args, "--server", f.base], { ...process.env, MONOMEM_HOME: tmpdir(), [ADMIN_TOKEN_ENV]: ADMIN });
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(!r.stdout.includes(ESC) && !r.stdout.includes("\u0007"), JSON.stringify(r.stdout));
+        assert.match(r.stdout, /lab\?\]0;owned\?\?\[2J in fld/, "shown, with the control codes made visible");
+        const hint = r.stdout.split("\n").find((l) => /^(To decide|Decide): /.test(l))!;
+        assert.ok(hint.includes(`reject ${args[2] === "show" ? "3?]0;owned??[2J" : "<id>"} --server ${f.base}`), hint);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("an older server (without the routes this command uses): show and approve say so and change nothing; reject warns about the reason", async () => {
+    const f = await fakeServer((m, path) => {
+      if (m === "GET" && path === "/quarantine") return [200, { quarantine: [] }];
+      if (m === "POST" && path === "/quarantine/3/reject") return [200, { rejected: 3 }]; // 1.13.0: the body is not read
+      return [404, { error: "no such route" }];
+    });
+    const env = { ...process.env, MONOMEM_HOME: tmpdir(), [ADMIN_TOKEN_ENV]: ADMIN };
+    try {
+      const show = await run(["review", "held", "show", "3", "--server", f.base], env);
+      assert.equal(show.status, 1);
+      assert.match(show.stderr, /does not have the route this command uses \(GET \/quarantine\/<id>\), so it probably runs an older Monomem than this command\. Nothing was changed/);
+      const approve = await run(["review", "held", "approve", "3", "--server", f.base], env, { tty: true, input: "yes\n" });
+      assert.equal(approve.status, 1);
+      assert.match(approve.stderr, /older Monomem/);
+      assert.ok(!f.asked.some((a) => a.startsWith("POST /quarantine/3/approve")), "nothing was approved");
+      const reject = await run(["review", "held", "reject", "3", "--reason", "duplicates note 12", "--server", f.base], env);
+      assert.equal(reject.status, 0, reject.stderr);
+      assert.equal(reject.stdout.trim(), "Rejected held write #3.");
+      assert.match(reject.stderr, /^Warning: the server did not confirm the reason, so it was probably not kept/);
+      // A server that has the route but not the write: the plain answer.
+      const t = await twins();
+      try {
+        const missing = await run(["review", "held", "show", "999", "--server", t.base], t.remoteEnv);
+        assert.equal(missing.stderr.trim(), "No held write with id 999");
+      } finally {
+        await t.done();
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("a key-like option of any spelling is refused without echoing its value; an unknown option prints only its name", async () => {
+    const env = { ...process.env, MONOMEM_HOME: tmpdir() };
+    for (const opt of [["--auth-token=SECRETVALUE"], ["--bearer=SECRETVALUE"], ["--admin_token=SECRETVALUE"], ["--api_key", "SECRETVALUE"], ["--password=SECRETVALUE"], ["--secret", "SECRETVALUE"], ["--token", "SECRETVALUE"]]) {
+      const r = await run(["review", "held", "--server", "https://memory.example.net", ...opt], env);
+      assert.equal(r.status, 1, opt.join(" "));
+      assert.match(r.stderr, /read from MONOMEM_ADMIN_TOKEN only, never from a command-line option/, opt.join(" "));
+      assert.ok(!(r.stdout + r.stderr).includes("SECRETVALUE"), opt.join(" "));
+    }
+    // A reason or a server that merely contains such a word is a value, not an option.
+    const dir = mkdtempSync(join(tmpdir(), "om-heldopt-"));
+    try {
+      const local = { ...env, MONOMEM_HOME: dir, MONOMEM_DB_PATH: join(dir, "state.db") };
+      const r = await run(["review", "held", "list", "--nope=SECRETVALUE"], local);
+      assert.equal(r.status, 1);
+      assert.equal(r.stderr.trim(), "Unknown option: --nope");
+      const ok = await run(["review", "held", "reject", "1", "--reason", "--token-like words are fine here"], local);
+      assert.doesNotMatch(ok.stderr, /never from a command-line option/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("https: an untrusted certificate is refused before any request; a trusted one works the same as http", async () => {
+    const t = await twins();
+    const { cert, key } = selfSigned();
+    const caFile = join(t.dir, "test-ca.pem");
+    writeFileSync(caFile, cert); // the certificate only; its private key never leaves this process
+    let carried = 0;
+    const apiPort = Number(new URL(t.base).port);
+    const tls = tlsServer({ cert, key }, (sock) => {
+      sock.once("data", () => carried++);
+      const up = netConnect(apiPort, "127.0.0.1");
+      sock.pipe(up).pipe(sock);
+      sock.on("error", () => up.destroy());
+      up.on("error", () => sock.destroy());
+    });
+    await new Promise<void>((r) => tls.listen(0, "127.0.0.1", () => r()));
+    const https = `https://localhost:${(tls.address() as AddressInfo).port}`;
+    try {
+      const plainEnv: NodeJS.ProcessEnv = { ...t.remoteEnv };
+      delete plainEnv.NODE_EXTRA_CA_CERTS;
+      const refused = await run(["review", "held", "--server", https], plainEnv);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /^Error: could not reach https:\/\/localhost:\d+ \([A-Z_]+\)$/m);
+      assert.ok(!(refused.stdout + refused.stderr).includes(ADMIN));
+      assert.equal(carried, 0, "no request was sent over a connection whose certificate was not trusted");
+      const viaHttps = await run(["review", "held", "--server", https], { ...plainEnv, NODE_EXTRA_CA_CERTS: caFile });
+      const viaHttp = await run(["review", "held", "--server", t.base], plainEnv);
+      assert.equal(viaHttps.status, 0, viaHttps.stderr);
+      assert.ok(carried > 0);
+      assert.equal(viaHttps.stdout.split(` --server ${https}`).join(""), viaHttp.stdout.split(` --server ${t.base}`).join(""));
+    } finally {
+      await new Promise<void>((r) => tls.close(() => r()));
+      await t.done();
     }
   });
 });
