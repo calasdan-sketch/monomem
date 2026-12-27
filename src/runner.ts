@@ -36,7 +36,7 @@
 
 import { execFile } from "node:child_process";
 import { createHmac, randomUUID, timingSafeEqual, createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { PROJECT_ROOT } from "./config.js";
 import { audit } from "./security.js";
@@ -46,19 +46,59 @@ import { heartbeatTitle, pruneStaleHeartbeats } from "./liveness.js";
 import { envRunnerId, envRunnerTaskNamespace } from "./task-core.js";
 
 // ---- Tunables (all overridable by env; defaults are the safe end) ----------
+/**
+ * The runner's number settings: the variable, its default, and the range it must be in (whole numbers only). A value that is
+ * not, such as "5min", used to become NaN, and a NaN freshness window switched the freshness check off. Now the default is
+ * used in its place and main() refuses to start, naming the variable (never its value).
+ */
+const NUMBER_SETTINGS = {
+  pollMs: ["MONOMEM_RUNNER_POLL_MS", 30_000, 1_000, 3_600_000],
+  freshnessMs: ["MONOMEM_RUNNER_FRESHNESS_MS", 300_000, 5_000, 3_600_000],
+  timeoutMs: ["MONOMEM_RUNNER_TIMEOUT_MS", 120_000, 1_000, 86_400_000],
+  heartbeatMs: ["MONOMEM_RUNNER_HEARTBEAT_MS", 180_000, 1_000, 86_400_000],
+  maxRejectsPerPoll: ["MONOMEM_RUNNER_MAX_REJECTS_PER_POLL", 200, 1, 100_000],
+  maxPerPoll: ["MONOMEM_RUNNER_MAX_PER_POLL", 10, 1, 10_000],
+  maxPerWindow: ["MONOMEM_RUNNER_MAX_PER_WINDOW", 60, 1, 1_000_000],
+  windowMs: ["MONOMEM_RUNNER_WINDOW_MS", 600_000, 1_000, 86_400_000],
+  retentionDays: ["MONOMEM_RUNNER_RETENTION_DAYS", 30, 0, 36_500],
+  pruneEveryMs: ["MONOMEM_RUNNER_PRUNE_EVERY_MS", 3_600_000, 1_000, 604_800_000],
+} as const;
+export type RunnerNumber = keyof typeof NUMBER_SETTINGS;
+
+/** The number settings read from `env`: each value (its default when unset or not valid), and one line per invalid one. */
+export function runnerNumbers(env: NodeJS.ProcessEnv): { values: Record<RunnerNumber, number>; errors: string[] } {
+  const values = {} as Record<RunnerNumber, number>;
+  const errors: string[] = [];
+  for (const [k, [name, def, min, max]] of Object.entries(NUMBER_SETTINGS) as Array<[RunnerNumber, readonly [string, number, number, number]]>) {
+    const raw = (env[name] ?? "").trim();
+    const n = raw === "" ? def : Number(raw);
+    if (Number.isInteger(n) && n >= min && n <= max) {
+      values[k] = n;
+      continue;
+    }
+    values[k] = def;
+    const unit = name.endsWith("_MS") ? " (milliseconds)" : name.endsWith("_DAYS") ? " (days)" : "";
+    errors.push(`${name} must be a whole number from ${min} to ${max}${unit}, and it is set to something else`);
+  }
+  return { values, errors };
+}
+const NUMBERS = runnerNumbers(process.env);
+/** What is wrong with the runner's number settings ([] when nothing): main() refuses to start until it is fixed. */
+export const RUNNER_SETTING_ERRORS: readonly string[] = NUMBERS.errors;
+
 export const RUNNER = {
   /** Namespace watched for inbound command notes. */
   namespace: process.env.MONOMEM_RUNNER_NAMESPACE || "commands",
   /** Namespace results are written to. */
   resultsNamespace: process.env.MONOMEM_RUNNER_RESULTS_NAMESPACE || "results",
-  /** Seconds between polls. */
-  pollMs: Number(process.env.MONOMEM_RUNNER_POLL_MS || 30_000),
+  /** Milliseconds between polls. */
+  pollMs: NUMBERS.values.pollMs,
   /** How old a signed command may be and still run. Replay defense. */
-  freshnessMs: Number(process.env.MONOMEM_RUNNER_FRESHNESS_MS || 300_000),
+  freshnessMs: NUMBERS.values.freshnessMs,
   /** Hard ceiling on any single command's runtime. */
-  timeoutMs: Number(process.env.MONOMEM_RUNNER_TIMEOUT_MS || 120_000),
+  timeoutMs: NUMBERS.values.timeoutMs,
   /** Heartbeat note refresh interval. */
-  heartbeatMs: Number(process.env.MONOMEM_RUNNER_HEARTBEAT_MS || 180_000),
+  heartbeatMs: NUMBERS.values.heartbeatMs,
   /** Max characters of stdout/stderr kept in a result note. */
   outputChars: 20_000,
   /** Max command ids remembered in the replay ledger. */
@@ -70,14 +110,14 @@ export const RUNNER = {
    * a ledger entry and a store write each, so it is bounded; it never counts
    * against the execution budget below.
    */
-  maxRejectsPerPoll: Number(process.env.MONOMEM_RUNNER_MAX_REJECTS_PER_POLL || 200),
+  maxRejectsPerPoll: NUMBERS.values.maxRejectsPerPoll,
   /** Most VERIFIED commands executed in a single poll pass. Overflow waits, not lost. */
-  maxPerPoll: Number(process.env.MONOMEM_RUNNER_MAX_PER_POLL || 10),
+  maxPerPoll: NUMBERS.values.maxPerPoll,
   /** Flood ceiling: most commands executed per rolling window. */
-  maxPerWindow: Number(process.env.MONOMEM_RUNNER_MAX_PER_WINDOW || 60),
-  windowMs: Number(process.env.MONOMEM_RUNNER_WINDOW_MS || 600_000),
+  maxPerWindow: NUMBERS.values.maxPerWindow,
+  windowMs: NUMBERS.values.windowMs,
   /** Delete handled commands and results older than this. 0 disables. */
-  retentionDays: Number(process.env.MONOMEM_RUNNER_RETENTION_DAYS || 30),
+  retentionDays: NUMBERS.values.retentionDays,
   /**
    * Namespace whose approved COMMAND TASKS this runner executes (see
    * runner-tasks.ts). Empty = command tasks are off (the default). Must be
@@ -86,15 +126,17 @@ export const RUNNER = {
    */
   taskNamespace: envRunnerTaskNamespace(),
   /** Minimum gap between prune sweeps, regardless of heartbeat rate. */
-  pruneEveryMs: Number(process.env.MONOMEM_RUNNER_PRUNE_EVERY_MS || 3_600_000),
+  pruneEveryMs: NUMBERS.values.pruneEveryMs,
 };
 
 /** How far ahead of this PC's clock a signed command may be dated and still verify (clocks differ a little). */
 export const FUTURE_SKEW_MS = 60_000;
 
 /**
- * How long after its issued time a command can still verify: the freshness window plus the future allowance. The replay
- * ledger keeps an executed command id at least this long after the command's issued time.
+ * How long after its issued time the replay ledger keeps a command id, and how long the lost-record guard lasts: the
+ * freshness window, plus one minute (FUTURE_SKEW_MS). A command passes the freshness check only until its issued time plus
+ * the freshness window; the extra minute is a safety margin for the ledger, and for the guard it covers commands issued in
+ * the minute after the restart, which it refuses (see Ledger).
  */
 export function validitySpanMs(freshnessMs: number = RUNNER.freshnessMs): number {
   return freshnessMs + FUTURE_SKEW_MS;
@@ -300,6 +342,8 @@ export function verifyCommand(
   freshnessMs: number = RUNNER.freshnessMs
 ): VerifyResult {
   const reject = (reason: string): VerifyResult => ({ ok: false, reason, authenticated: false });
+  // A freshness window that is not a positive number would let any old command through: refuse everything instead.
+  if (!(Number.isFinite(freshnessMs) && freshnessMs > 0)) return reject("the runner's freshness setting is not a valid number");
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -544,17 +588,26 @@ export function loadAllowlist(): Allowlist {
 // the note as a hint for people and for pruning, but a store writer setting
 // that tag can no longer stop a command running.
 //
-// How long a command id is kept: at least until the command can no longer verify (its issued time plus the validity span:
-// the freshness window and the future allowance), whatever the count. The count cap (max) only drops ids past that time,
-// oldest first; when every id it holds could still verify, the runner refuses new commands (refusal, "full") instead of
-// forgetting one. Only possible when MONOMEM_RUNNER_MAX_PER_WINDOW or the freshness window is raised a lot.
+// How long a command id is kept: a command passes the freshness check until its issued time plus the freshness window; the
+// ledger keeps its id one minute longer (validitySpanMs), as a safety margin. It stores each command's issued time and works
+// the end out with the settings of now, so a freshness window raised later keeps old ids longer too. The count cap (max) only
+// drops ids past their end, oldest first; when every id it holds could still pass, a new command note is refused (refusal,
+// "full") instead of forgetting one. That needs the flood limits loosened a lot (MONOMEM_RUNNER_MAX_PER_WINDOW or
+// MONOMEM_RUNNER_MAX_PER_POLL raised, MONOMEM_RUNNER_WINDOW_MS or MONOMEM_RUNNER_POLL_MS lowered) or the freshness window
+// raised a lot. Approved command tasks are recorded too; a task is single-use in the store already, so its id is kept even
+// past the cap rather than refused.
 //
 // A lost record: when the file is missing or unreadable at start, nothing says which commands already ran, and the store
-// cannot tell either (the runner never reads its result notes back, and a token holder can delete them). So for one
-// validity span after that start only commands issued at or after it run (refusal, "before"). In the first minute a
-// command dated ahead of this PC's clock is refused too ("ahead"): one run just before the restart could carry such a
-// time. The guard is written to the file, so a second restart inside the span keeps it. The very first start counts as a
-// lost record. The audit history is not here: it is in the audit log and the result notes.
+// cannot tell either (the runner never reads its result notes back, and a token holder can delete them). So for one span
+// after that start, every command issued before start + FUTURE_SKEW_MS is refused ("lost"): a command that ran before the
+// restart was issued before then (at most FUTURE_SKEW_MS ahead of the clock it ran by), and it is stale before the guard
+// ends. Refused ids are recorded, so a copy is refused too. The guard is written to the file, so a second restart inside the
+// span keeps it. A guard that ends more than one span from now (written while the clock was ahead) is replaced by one from
+// now, the safe side. The very first start counts as a lost record.
+//
+// Saving is atomic (a temp file, fsync, rename) and fails closed: when the record cannot be saved (a full disk, or on
+// Windows a sync tool or a virus scanner holding the file), the command is refused in a signed result note, never run. The
+// audit history is not here: it is in the audit log and the result notes.
 
 /** Why the ledger will not take a command now (see Ledger.refusal); `code` goes to the audit log. */
 export interface LedgerRefusal {
@@ -562,15 +615,40 @@ export interface LedgerRefusal {
   reason: string;
 }
 
+interface LedgerEntry {
+  /** The command's issued time (ms): its id is kept until this plus validitySpanMs(). */
+  issued: number;
+  /** Refused by the lost-record guard, never run. */
+  refused?: true;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** Flush a folder's entry for a renamed file to disk (POSIX; best effort). */
+function syncDir(dir: string): void {
+  if (process.platform === "win32") return;
+  try {
+    const fd = openSync(dir, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* best effort: the file itself was fsynced before the rename */
+  }
+}
+
 export class Ledger {
-  /** Executed command ids, oldest first, each with the time it may be forgotten (ms). */
-  private cmds: string[] = [];
-  private until = new Map<string, number>();
+  /** Executed (or guard-refused) command ids, oldest first. */
+  private cmds = new Map<string, LedgerEntry>();
   private notes: number[] = [];
   private noteSet = new Set<number>();
   private dirty = false;
-  /** Set when the file was missing or unreadable at start: commands issued before `from` are refused until `until`. */
+  /** Set when the file was missing or unreadable at start: see refusal(). */
   private lost: { from: number; until: number } | null = null;
+  /** The error code of the last save that failed ("" after a good one). */
+  lastWriteError = "";
   constructor(
     private path: string,
     private max = RUNNER.ledgerMax,
@@ -582,26 +660,30 @@ export class Ledger {
       if (existsSync(path)) {
         const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
         // Legacy format: a bare array of command ids.
-        const obj = Array.isArray(raw) ? { cmds: raw } : (raw as { cmds?: unknown; keep?: unknown; notes?: unknown; lost?: unknown } | null);
+        const obj = Array.isArray(raw) ? { cmds: raw } : (raw as { cmds?: unknown; issued?: unknown; refused?: unknown; notes?: unknown; lost?: unknown } | null);
         if (obj && typeof obj === "object" && Array.isArray(obj.cmds)) {
           readable = true;
-          // `keep` (the time each id may be forgotten) lines up with `cmds`. A file without it (an older runner wrote it)
-          // keeps every id one full span from now: the safe side.
-          const keep = Array.isArray(obj.keep) && obj.keep.length === obj.cmds.length ? obj.keep : null;
+          // A file without issued times (an older runner wrote it) keeps each id one full span from now: the safe side.
+          const issued = Array.isArray(obj.issued) && obj.issued.length === obj.cmds.length ? obj.issued : null;
+          const refused = new Set(Array.isArray(obj.refused) ? obj.refused.filter((x): x is string => typeof x === "string") : []);
           obj.cmds.forEach((id, i) => {
-            if (typeof id !== "string" || this.until.has(id)) return;
-            const t = keep ? Number(keep[i]) : NaN;
-            this.cmds.push(id);
-            this.until.set(id, Number.isFinite(t) && t > 0 ? t : now + validitySpanMs());
+            if (typeof id !== "string" || this.cmds.has(id)) return;
+            const t = issued ? Number(issued[i]) : NaN;
+            this.cmds.set(id, { issued: Number.isFinite(t) && t > 0 ? t : now, ...(refused.has(id) ? { refused: true as const } : {}) });
           });
           if (Array.isArray(obj.notes)) {
             this.notes = obj.notes.filter((x): x is number => Number.isInteger(x));
             this.noteSet = new Set(this.notes);
           }
-          // A guard an earlier start wrote, still running: it stays.
           const g = obj.lost as { from?: unknown; until?: unknown } | null | undefined;
-          if (g && typeof g === "object" && Number.isFinite(Number(g.from)) && Number.isFinite(Number(g.until)) && Number(g.until) > now) {
-            this.lost = { from: Number(g.from), until: Number(g.until) };
+          const from = Number(g?.from);
+          const until = Number(g?.until);
+          if (g && typeof g === "object" && Number.isFinite(from) && Number.isFinite(until) && until > now) {
+            if (until - now > validitySpanMs()) {
+              // Written while the clock was ahead: kept as it is, it would refuse commands for as long as the clock was off.
+              this.lost = { from: now, until: now + validitySpanMs() };
+              this.dirty = true;
+            } else this.lost = { from, until };
           }
         }
       }
@@ -611,11 +693,15 @@ export class Ledger {
     if (!readable) {
       this.lost = { from: now, until: now + validitySpanMs() };
       this.dirty = true;
-      this.flush(); // written now, so a second restart inside the span keeps the guard
     }
+    if (this.dirty) this.flush(); // written now, so a second restart inside the span keeps the guard
   }
   has(id: string): boolean {
-    return this.until.has(id);
+    return this.cmds.has(id);
+  }
+  /** Whether a recorded id was refused by the lost-record guard (it never ran). */
+  wasRefused(id: string): boolean {
+    return this.cmds.get(id)?.refused === true;
   }
   /** The start-up guard after a lost record (null when there is none, or it has run out: then it is dropped for good). */
   guard(now: number = Date.now()): { from: number; until: number } | null {
@@ -625,52 +711,44 @@ export class Ledger {
     }
     return this.lost;
   }
+  /** When an id may go: its command's issued time plus the span, with the settings of now. */
+  private endOf(e: LedgerEntry): number {
+    return e.issued + validitySpanMs();
+  }
   /** Forget ids that can no longer verify, oldest first, only while over the cap. One that still can is never dropped. */
   private trim(now: number): void {
-    if (this.cmds.length < this.max) return;
-    const keep: string[] = [];
-    let over = this.cmds.length - this.max + 1; // room for one more
-    for (const id of this.cmds) {
-      if (over > 0 && (this.until.get(id) ?? 0) <= now) {
-        this.until.delete(id);
+    let over = this.cmds.size - this.max + 1; // room for one more
+    if (over <= 0) return;
+    for (const [id, e] of this.cmds) {
+      if (over <= 0) break;
+      if (this.endOf(e) <= now) {
+        this.cmds.delete(id);
         over--;
         this.dirty = true;
-      } else keep.push(id);
+      }
     }
-    this.cmds = keep;
   }
   /**
-   * Why a command issued at `issuedMs` may not run now, or null when it may. "full": every id the ledger holds could still
-   * verify, so taking one more would mean forgetting one. "lost": the record was missing or unreadable at start (see above).
+   * Why a command issued at `issuedMs` may not run now, or null when it may. "lost": the record was missing or unreadable at
+   * start (see above). "full": every id the ledger holds could still verify, so taking one more would mean forgetting one.
    */
   refusal(issuedMs: number, now: number = Date.now()): LedgerRefusal | null {
     const g = this.guard(now);
-    if (g) {
-      const after = new Date(g.until).toISOString();
-      if (!Number.isFinite(issuedMs) || issuedMs < g.from) {
-        return {
-          code: "ledger-lost",
-          reason:
-            `this PC's record of the commands it has run was missing or unreadable when the runner started (${new Date(g.from).toISOString()}), ` +
-            `so a command sent before that cannot be told apart from one it already ran. It was not run. If you sent it before the restart, ` +
-            `look for an earlier result for this command; otherwise send it again (commands sent from now on run; this rule ends at ${after}).`,
-        };
-      }
-      if (issuedMs > now && issuedMs < g.from + FUTURE_SKEW_MS) {
-        return {
-          code: "ledger-lost",
-          reason:
-            `this command is dated ahead of this PC's clock, in the first minute after the runner started without its record of the commands it ` +
-            `has run, and one it ran just before could carry such a time. It was not run: send it again in a minute.`,
-        };
-      }
+    if (g && (!Number.isFinite(issuedMs) || issuedMs < g.from + FUTURE_SKEW_MS)) {
+      return {
+        code: "ledger-lost",
+        reason:
+          `this PC's record of the commands it has run was missing or unreadable when the runner started (${iso(g.from)}), so a command sent ` +
+          `before then, or within a minute after, cannot be told apart from one it already ran. It was not run. If you sent it before the ` +
+          `restart, look for an earlier result for this command; otherwise send it again after ${iso(g.from + FUTURE_SKEW_MS)} (this rule ends at ${iso(g.until)}).`,
+      };
     }
     this.trim(now);
-    if (this.cmds.length >= this.max) {
+    if (this.cmds.size >= this.max) {
       return {
         code: "ledger-full",
         reason:
-          `the runner's replay record is full: all ${this.cmds.length} command ids it holds could still be replayed (each is kept until ` +
+          `the runner's replay record is full: all ${this.cmds.size} command ids it holds could still be replayed (each is kept until ` +
           `${Math.round(validitySpanMs() / 1000)} s after its issued time), and it will not forget one. The command was not run. Send it again in a ` +
           `few minutes, or lower MONOMEM_RUNNER_MAX_PER_WINDOW or MONOMEM_RUNNER_FRESHNESS_MS.`,
       };
@@ -678,19 +756,23 @@ export class Ledger {
     return null;
   }
   /**
-   * Record an executed command id and persist immediately (before running). Kept at least until `issuedMs` plus the validity
-   * span. Over the cap it drops only ids that can no longer verify; if none can go, it keeps them all (the command-note path
-   * asks refusal() first, so only the task path, single-use in the store already, can take it over the cap).
+   * Record a command id before it runs (`refused`: one the lost-record guard refused) and save at once. Kept until `issuedMs`
+   * plus the span. Over the cap it drops only ids that can no longer verify. Returns false when the record could not be
+   * saved (lastWriteError says why): the command must not run then, and the id is forgotten again (it did not run). A
+   * refused id is kept in memory either way: the safe side.
    */
-  add(id: string, issuedMs?: number, now: number = Date.now()): void {
-    const keepUntil = (Number.isFinite(issuedMs) ? (issuedMs as number) : now) + validitySpanMs();
-    if (!this.until.has(id)) {
-      this.trim(now);
-      this.cmds.push(id);
-    }
-    this.until.set(id, Math.max(this.until.get(id) ?? 0, keepUntil));
+  add(id: string, issuedMs?: number, now: number = Date.now(), refused = false): boolean {
+    const issued = issuedMs !== undefined && Number.isFinite(issuedMs) ? issuedMs : now;
+    const before = this.cmds.get(id);
+    if (!before) this.trim(now);
+    this.cmds.set(id, { issued: Math.max(before?.issued ?? 0, issued), ...((before ? before.refused : refused) ? { refused: true as const } : {}) });
     this.dirty = true;
-    this.flush();
+    if (this.flush()) return true;
+    if (!refused) {
+      if (before) this.cmds.set(id, before);
+      else this.cmds.delete(id);
+    }
+    return false;
   }
   hasNote(id: number): boolean {
     return this.noteSet.has(id);
@@ -703,16 +785,41 @@ export class Ledger {
     while (this.notes.length > this.noteMax) this.noteSet.delete(this.notes.shift()!);
     this.dirty = true;
   }
-  flush(): void {
-    if (!this.dirty) return;
+  /** Save the record if it changed: a temp file, fsync, then a rename over the old one (atomic). false when that failed. */
+  flush(): boolean {
+    if (!this.dirty) return true;
+    const ids = [...this.cmds.keys()];
+    const data = JSON.stringify({
+      cmds: ids,
+      issued: ids.map((id) => this.cmds.get(id)!.issued),
+      refused: ids.filter((id) => this.cmds.get(id)!.refused),
+      notes: this.notes,
+      ...(this.lost ? { lost: this.lost } : {}),
+    });
+    const tmp = `${this.path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      const keep = this.cmds.map((id) => this.until.get(id) ?? 0);
-      writeFileSync(this.path, JSON.stringify({ cmds: this.cmds, keep, notes: this.notes, ...(this.lost ? { lost: this.lost } : {}) }));
-      this.dirty = false;
-    } catch {
-      /* best effort */
+      const fd = openSync(tmp, "w", 0o600);
+      try {
+        writeFileSync(fd, data);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, this.path);
+    } catch (e) {
+      this.lastWriteError = String((e as NodeJS.ErrnoException).code ?? "error").replace(/[^A-Z0-9_]/gi, "").slice(0, 20) || "error";
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* nothing was written */
+      }
+      return false;
     }
+    this.lastWriteError = "";
+    this.dirty = false;
+    syncDir(dirname(this.path));
+    return true;
   }
 }
 
@@ -1044,27 +1151,40 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
   if (deps.ledger.has(cmd.cmd_id)) {
     deps.ledger.flush();
     claimNote(deps.store, note);
-    audit({ op: "runner.replay", id: note.id });
+    const refusedBefore = deps.ledger.wasRefused(cmd.cmd_id);
+    audit({ op: "runner.replay", id: note.id, ...(refusedBefore ? { detail: "refused before" } : {}) });
     writeResult(deps.store, deps.secret, cmd.cmd_id, {
       status: "rejected",
-      reason: "this command id has already been executed",
+      reason: refusedBefore
+        ? "this command id was refused before, when this PC could not tell whether it had already run; it does not run. Send the command again."
+        : "this command id has already been executed",
     });
     return "rejected: replay";
   }
   // The ledger cannot vouch for it: its record was lost at start (a command sent before then may already have run), or it
-  // is full of ids that can still verify (it would have to forget one). Refused in writing, never run.
+  // is full of ids that can still verify (it would have to forget one). Refused in writing, never run. A command the
+  // lost-record rule refuses is recorded as refused, so a copy of it is refused too.
   const issuedMs = Date.parse(cmd.issued_at);
   const refusal = deps.ledger.refusal(issuedMs, now());
   if (refusal) {
-    deps.ledger.flush();
+    if (refusal.code === "ledger-lost") deps.ledger.add(cmd.cmd_id, issuedMs, now(), true);
+    else deps.ledger.flush();
     claimNote(deps.store, note);
     audit({ op: "runner.refuse", id: note.id, detail: refusal.code });
     writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: refusal.reason });
     return `refused: ${refusal.reason}`;
   }
-  // Record BEFORE running (add() persists): if the machine dies mid-command
-  // we would rather not run it a second time on restart. Kept until the command can no longer verify.
-  deps.ledger.add(cmd.cmd_id, issuedMs, now());
+  // Record BEFORE running (add() saves at once): if the machine dies mid-command we would rather not run it a second time on
+  // restart. Kept until the command can no longer verify. A record that cannot be saved refuses the command (fail closed).
+  if (!deps.ledger.add(cmd.cmd_id, issuedMs, now())) {
+    const why =
+      `this PC could not save its record of the commands it has run (${deps.ledger.lastWriteError || "error"}), so it will not run a command it ` +
+      "might not remember having run. Nothing ran. Check the runner's data folder (a full disk, or a program holding data/runner-seen.json open), then send the command again.";
+    claimNote(deps.store, note);
+    audit({ op: "runner.refuse", id: note.id, detail: "ledger-write" });
+    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: why });
+    return `refused: ${why}`;
+  }
   claimNote(deps.store, note);
 
   const done = await executeCommand(deps, cmd, note.id, note.namespace);
@@ -1342,6 +1462,10 @@ export function main(): void {
     );
     process.exit(1);
   }
+  if (RUNNER_SETTING_ERRORS.length) {
+    for (const e of RUNNER_SETTING_ERRORS) console.error(`[monomem:runner] refusing to start: ${e}.`);
+    process.exit(1);
+  }
   const allow = loadAllowlist();
   if (Object.keys(allow).length === 0) {
     console.error(
@@ -1361,7 +1485,8 @@ export function main(): void {
   if (guard) {
     console.error(
       `[monomem:runner] data/runner-seen.json was missing or unreadable, so this PC cannot tell which recent commands already ran. ` +
-        `Until ${new Date(guard.until).toISOString()} only commands sent after this start run; older ones are refused in writing.`
+        `Until ${new Date(guard.until).toISOString()}, a command sent before ${new Date(guard.from + FUTURE_SKEW_MS).toISOString()} ` +
+        `(this start plus one minute) is refused in writing; send it again after that.`
     );
   }
   const handle = startRunner({ store, secret, allow, ledger });

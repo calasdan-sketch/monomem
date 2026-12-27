@@ -107,6 +107,11 @@ npm run runner
 To have it running all the time, use `scripts\install-runner-task.ps1`
 (above). Only one copy can run at once — a second one sees the lock and exits.
 
+The first start has no record of past commands, so for six minutes it
+refuses any command sent before it started or in the minute after. Wait a
+minute before you send the first one. See
+[Which commands have been handled](#which-commands-have-been-handled).
+
 ## Sending a command from your phone
 
 Open `https://<your-tunnel>/sign` on the phone. The API serves this page
@@ -300,27 +305,43 @@ what is new, not anything in the store, so someone with a store token cannot
 stop a command by marking it `claimed`. (The `claimed` tag is still added as
 a hint for you and for cleanup.)
 
-**How long a command id is kept.** At least until the command can no longer
-pass the freshness check: its issued time, plus the freshness window
-(`MONOMEM_RUNNER_FRESHNESS_MS`, five minutes), plus the one minute a command
-may be dated ahead of this PC's clock. Until then a copy of the command still
-checks out, so forgetting its id would let it run twice. The record holds
-5,000 ids. Past that it drops ids that can no longer pass the check, oldest
-first. If every id it holds could still pass (only possible when
-`MONOMEM_RUNNER_MAX_PER_WINDOW` or the freshness window is raised a lot), the
-runner refuses new commands and says why in their result note. It never
-forgets an id early.
+**How long a command id is kept.** A command passes the freshness check
+until its issued time plus the freshness window
+(`MONOMEM_RUNNER_FRESHNESS_MS`, five minutes). Until then a copy of it still
+checks out, so forgetting its id would let it run twice. The record keeps
+each id one minute longer than that, as a safety margin. It stores each
+command's issued time and works the end out with the settings in force, so
+raising the freshness window later keeps old ids longer too.
+
+The record holds 5,000 ids. Past that it drops ids whose time is up, oldest
+first. If every id it holds could still pass the check, the runner refuses
+new commands and says why in their result note. It never forgets an id
+early. That only happens when the flood limits are loosened a lot
+(`MONOMEM_RUNNER_MAX_PER_WINDOW` or `MONOMEM_RUNNER_MAX_PER_POLL` raised,
+`MONOMEM_RUNNER_WINDOW_MS` or `MONOMEM_RUNNER_POLL_MS` lowered) or the
+freshness window is raised a lot. Approved command tasks are recorded too.
+A task is already single-use in the store, so the record keeps a task's id
+even past 5,000 instead of refusing the task.
+
+**If the record cannot be saved.** The record is written to a new file, flushed
+to disk, then put in place of the old one, so a crash never leaves half a
+file. If that fails (a full disk, or on Windows a sync tool or virus scanner
+holding `data/runner-seen.json`), the command is not run: its result note
+says why. Send it again once the folder can be written.
 
 **If the record is lost.** The result notes in the store do not stop a
 re-run: the runner never reads them back, and a store token can delete them.
 So when `data/runner-seen.json` is missing or cannot be read at start, the
-runner runs only commands sent after it started, for six minutes (one
-freshness window plus that minute). In the first minute it also refuses a
-command dated ahead of this PC's clock, because one it ran just before the
-restart could carry such a time. Each refused command gets a result note that
-says why: send it again. The rule is written into the new record, so a second
-restart within those six minutes keeps it. The very first start has no record
-either, so it begins the same way.
+runner refuses, for six minutes (one freshness window plus a minute), every
+command sent before it started or within a minute after. A command that ran
+just before the restart was sent before then, even one dated a minute ahead
+of this PC's clock, and it is too old to run by the time the six minutes end.
+Each refused command gets a result note that says why and when to send it
+again, and its id is kept, so a copy of it is refused too. The rule is
+written into the new record, so a second restart within those six minutes
+keeps it. If the clock was wrong when the rule was written (it ends more than
+six minutes from now), the rule starts again from now instead. The very
+first start has no record either, so it begins the same way.
 
 **Where the history is.** The record only stops a command from running twice.
 It is not a history. What ran, and when, is in the audit log (`audit.log`:
@@ -350,23 +371,27 @@ do not grow forever. Unclaimed commands are never pruned, however old.
 
 ## Settings
 
+A number setting must be a whole number in its range (milliseconds where the
+name ends in `_MS`). A value such as `5min` stops the runner at start, with
+the name of the setting; it is never used.
+
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `MONOMEM_RUNNER_SECRET` | *(required)* | Signing secret. No secret, no start. |
 | `MONOMEM_RUNNER_ALLOW` | *(file)* | Allowlist as JSON, instead of the file. |
 | `MONOMEM_RUNNER_NAMESPACE` | `commands` | Where it looks for commands. |
 | `MONOMEM_RUNNER_RESULTS_NAMESPACE` | `results` | Where answers are written. |
-| `MONOMEM_RUNNER_POLL_MS` | `30000` | How often it checks. |
-| `MONOMEM_RUNNER_FRESHNESS_MS` | `300000` | How old a command may be. |
-| `MONOMEM_RUNNER_TIMEOUT_MS` | `120000` | Hard limit on any one command. |
-| `MONOMEM_RUNNER_HEARTBEAT_MS` | `180000` | Heartbeat refresh. |
-| `MONOMEM_RUNNER_MAX_PER_POLL` | `10` | Commands run per poll; the rest wait. |
-| `MONOMEM_RUNNER_MAX_PER_WINDOW` | `60` | Flood ceiling per window. |
-| `MONOMEM_RUNNER_WINDOW_MS` | `600000` | Length of that window. |
-| `MONOMEM_RUNNER_MAX_REJECTS_PER_POLL` | `200` | Unverified notes examined per poll. |
+| `MONOMEM_RUNNER_POLL_MS` | `30000` | How often it checks (1000 - 3600000). |
+| `MONOMEM_RUNNER_FRESHNESS_MS` | `300000` | How old a command may be (5000 - 3600000). |
+| `MONOMEM_RUNNER_TIMEOUT_MS` | `120000` | Hard limit on any one command (1000 - 86400000). |
+| `MONOMEM_RUNNER_HEARTBEAT_MS` | `180000` | Heartbeat refresh (1000 - 86400000). |
+| `MONOMEM_RUNNER_MAX_PER_POLL` | `10` | Commands run per poll; the rest wait (1 - 10000). |
+| `MONOMEM_RUNNER_MAX_PER_WINDOW` | `60` | Flood ceiling per window (1 - 1000000). |
+| `MONOMEM_RUNNER_WINDOW_MS` | `600000` | Length of that window (1000 - 86400000). |
+| `MONOMEM_RUNNER_MAX_REJECTS_PER_POLL` | `200` | Unverified notes examined per poll (1 - 100000). |
 | `MONOMEM_ENABLE_SIGN_PAGE` | *(off)* | Set to `1` on the **API** process to serve `/sign`. |
-| `MONOMEM_RUNNER_RETENTION_DAYS` | `30` | Delete handled notes older than this. `0` keeps everything. |
-| `MONOMEM_RUNNER_PRUNE_EVERY_MS` | `3600000` | Minimum gap between cleanup sweeps. |
+| `MONOMEM_RUNNER_RETENTION_DAYS` | `30` | Delete handled notes older than this. `0` keeps everything (0 - 36500). |
+| `MONOMEM_RUNNER_PRUNE_EVERY_MS` | `3600000` | Minimum gap between cleanup sweeps (1000 - 604800000). |
 | `MONOMEM_RUNNER_STALE_SECONDS` | `600` | Heartbeat age after which `memory_tasks` action `runner` reports the runner stale (30 s - 7 d, and never less than three beat intervals). Set on the **API/MCP** process. |
 | `MONOMEM_RUNNER_ID` | machine name | This runner's name, matched against a command's `target`. |
 
@@ -384,11 +409,15 @@ do not grow forever. Unclaimed commands are never pruned, however old.
   [Is the PC asleep? Commands waiting](#is-the-pc-asleep-commands-waiting).
 - It runs commands as whatever user starts it. Do not start it as an
   administrator unless an allowlisted action genuinely needs that.
-- After a lost record, one case is left: a command the runner ran in the last
-  seconds before the restart, dated ahead of this PC's clock by more than the
-  restart took, can run again if a store-token holder posts a copy of it after
-  the first minute. That needs the record lost, the clocks apart and a copied
-  command. Keep the PC's clock set automatically.
+- After a lost record, commands sent in the first minute after the restart are
+  refused too (one that ran just before it could carry such a time), so send
+  them again after that minute.
+- One case is left after a lost record. If this PC's clock was also set back
+  by more than a minute at the restart, a command it ran by the old time is
+  not refused. Once the clock reaches the time on that command, a copy of it
+  posted by a store-token holder can run again. That needs the record lost,
+  the clock moved back and a copied command. Keep the PC's clock set
+  automatically.
 - The child's environment is trimmed (variables whose names look like secrets, tokens, passwords,
   `_AUTH`, DSNs, connection strings, `SSH_AUTH_SOCK`, `GPG_AGENT*`, `MONOMEM_HOME` / `ONEMEMORY_HOME`, and
   any value of the form `scheme://user:pass@...` are removed), but that is not a sandbox: a command runs
