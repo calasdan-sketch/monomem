@@ -88,11 +88,13 @@ export class QuarantinedError extends ValidationError {
   constructor(
     readonly quarantineId: number,
     readonly findings: LintFinding[],
-    /** Set when this exact change was rejected by a person before (store/rejections.ts): when, and the reason. */
+    /** Set when this exact change was rejected before (store/rejections.ts): when, by whom, and the reason (a field only). */
     readonly rejectedBefore?: RejectedBeforeInfo
   ) {
+    // The reason is not in the message: it is someone's words, kept to the structured field.
     super(
-      `a person must approve it before it is saved (held write #${quarantineId}: ${describeFindings(findings)})` + (rejectedBefore ? `; ${rejectedBefore.text}` : "")
+      `a person must approve it before it is saved (held write #${quarantineId}: ${describeFindings(findings)})` +
+        (rejectedBefore ? `; this exact change was rejected before (${rejectedBefore.at.slice(0, 10)})` : "")
     );
   }
 }

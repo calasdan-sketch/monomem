@@ -3710,7 +3710,7 @@ export class Store {
       }
     }
     this.sweepCaptureEvents(now, namespaces);
-    if (!namespaces) this.sweepAccessLog(now); // retention is store-wide: only the unscoped (hourly) sweep runs it
+    if (!namespaces) { this.sweepAccessLog(now); rejectionOps.pruneRejections(this, now); } // store-wide retention: only the unscoped (hourly) sweep runs these
     this.sweepDecay(now, namespaces);
     this.dropArchivedVectors();
     return n;
@@ -4454,6 +4454,7 @@ export class Store {
       this.sealHistory(key);
       this.sealCaptureEvents(key);
       this.sealAccessLog(key, true);
+      rejectionOps.sealRejections(this, key, true); // rejection reasons and their hash key (store/rejections.ts)
       scrubPassages(this); // pooling never runs with a key: drop its plain passage index (store/passages.ts)
       this.commitTx();
     } catch (e) {
@@ -4637,6 +4638,7 @@ export class Store {
       this.unsealHistory(key);
       this.unsealCaptureEvents(key);
       this.sealAccessLog(key, false);
+      rejectionOps.sealRejections(this, key, false); // opened before the key file goes: none is left sealed without it
       hooks.beforeCommit?.();
       this.commitTx();
     } catch (e) {

@@ -7,7 +7,7 @@ import type { Sensitivity } from "../sensitivity.js";
 import { z } from "zod";
 import { Store, ValidationError, QuarantinedError, type NoteRecord } from "../store.js";
 import type { LintFinding } from "../lint.js";
-import { REJECTED_BEFORE_FINDING } from "../store/rejections.js";
+import { REJECTED_BEFORE_FINDING, rejectedBeforeMessage } from "../store/rejections.js";
 import { ReadTaint } from "../taint.js";
 import { factFeedback, type FactFeedback } from "../facts.js";
 import { UNTRUSTED_BANNER, provenanceBanner } from "../security.js";
@@ -176,9 +176,10 @@ export function noteWriterArgs(note_written_by?: string, not_note_written_by?: s
 export function quarantinedResult(e: QuarantinedError, extra?: Record<string, unknown>) {
   // Lead with what the linter saw: under approve-first an injected instruction used to be reported only as "waiting for
   // approval", and the agent then told the person it was routine. The labels are the linter's own words, never note text.
-  // A change a person already rejected (store/rejections.ts): said first, with the date and the reason (a person's text, in
-  // quotes, after the name of who wrote it). Its hold reason is not a linter finding, so it is left out of the words below.
-  const again = e.rejectedBefore ? `${e.rejectedBefore.text[0].toUpperCase()}${e.rejectedBefore.text.slice(1)}. It is held again, not stored: do not send it again; tell the user. ` : "";
+  // A change that was rejected before (store/rejections.ts): said first, with the date and who rejected it. The reason is
+  // someone's own words, so it stays in the rejected_before.reason field, never in this message. Its hold reason is not a
+  // linter finding, so it is left out of the words below.
+  const again = e.rejectedBefore ? `${rejectedBeforeMessage(e.rejectedBefore)} ` : "";
   const others = e.findings.filter((f) => !(f.category === REJECTED_BEFORE_FINDING.category && f.label === REJECTED_BEFORE_FINDING.label));
   const approval = others.some((f) => f.category === "approval");
   const injected = [...new Set(others.filter((f) => f.category === "injection" || f.category === "directive").map((f) => f.label))];

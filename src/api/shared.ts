@@ -4,6 +4,7 @@
 import { ServerResponse } from "node:http";
 import { Store, ValidationError, QuarantinedError, StaleWriteError, WriterPausedError, NoteUnreadableError } from "../store.js";
 import { RECEIPT_CHECK, type WriteReceipt } from "../store/write-receipt.js";
+import { rejectedBeforeMessage } from "../store/rejections.js";
 import { LIMITS, printable } from "../security.js";
 import { type Scope, PROJECT_ROOT } from "../config.js";
 import { assetsRoot } from "../self.js";
@@ -149,8 +150,8 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
       quarantined: {
         id: e.quarantineId,
         reasons: e.findings,
-        // A change a person already rejected: when, and why (a person's text, after the name of who wrote it). Held again.
-        ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore, message: `${e.rejectedBefore.text[0].toUpperCase()}${e.rejectedBefore.text.slice(1)}. It is held again, not stored.` } : {}),
+        // A change that was rejected before: when and by whom in the message; the reason only in rejected_before.reason.
+        ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore, message: rejectedBeforeMessage(e.rejectedBefore) } : {}),
         next: "The write was held, not lost. An administrator can approve or reject it in the dashboard, or with: monomem review held list",
       },
       ...r,

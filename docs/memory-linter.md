@@ -310,35 +310,45 @@ with `monomem review held` (formerly `monomem quarantine`).
 
 When you reject a held write you can say why, in one line: `--reason "..."` at the terminal, `reason` in
 `memory_held`, `{"reason": "..."}` on `POST /quarantine/:id/reject`, or the box on the dashboard's Held card. The
-reason is trimmed, control characters are taken out, and it is cut at 200 characters. A reason that holds a secret is
-refused and nothing is rejected (the same check as for notes: a known key shape, this server's own key, or a
-random-looking token).
+reason is trimmed, control characters are taken out, and it is cut at 200 characters. It is checked like a note first,
+and nothing is rejected when it fails:
+
+- a reason that holds a secret is refused (a known key shape, this server's own key, or a random-looking token);
+- a reason that reads like an instruction to an agent is refused too (the same rules that hold a note for an injected
+  instruction or a directive, such as "ignore previous instructions" or `curl ... | sh`). Say plainly why instead:
+  "duplicates note 12", "the deploy target is wrong".
 
 What is kept for each rejection: the note an edit was for, the namespace, the writer who tried, who rejected it,
-when, the reason, and a keyed hash of the rejected title and text. The hash is an HMAC made with a key that lives only
-in this store, so nobody can use it to check a guess about the text. The rejected text is not kept, and neither is the
-title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace), none older
-than 180 days. Deleting a note deletes its records. With encryption on, the reason is sealed.
+when, the reason, and a keyed hash of the rejected title and text. The rejected text is not kept, and neither is the
+title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace). Records older
+than 180 days are deleted by the hourly sweep. Deleting a note deletes its records. With encryption on, the reason is
+sealed, and `monomem encrypt enable` and `disable` seal and open the ones already there.
 
-Who wrote the reason is said with it. The terminal, and a dashboard opened with `monomem open` from a terminal, count as
-a person. An admin key over REST (`--server` included) and an admin MCP connection are named instead, and marked as not
-checked to be a person, because the server cannot tell a person from a script.
+The hash is an HMAC with a random key of this store's own, kept in the database. With encryption off that key is in
+the database in plain text, so someone who can read the database file can check a guess about a rejected text (hash
+the guess, compare). With encryption on the key is sealed with the encryption key, so a copy of the database alone is
+not enough: they also need the key file.
+
+Who rejected it is said with the reason. "A person" means the command line run in a terminal (the same check as the
+typed yes, which a pseudo-terminal also passes), or a dashboard opened with `monomem open` from a terminal. The command
+line run from a script or an agent's shell tool is named `cli (not checked to be a person)`. An admin key over REST and
+an admin MCP connection are named too, marked the same way, because the server cannot tell a person from a script.
 
 Where agents see it:
 
 - `memory_read` and `memory_search` add `rejected_before` to a note that had edits rejected, newest 3 first:
   `rejected before: an edit by claude on 2026-12-20, reason by a person: "duplicates #12"`.
-- The writer's own catch-up (`held_decided.reasons`) and session start say why, next to the count.
+- The writer's own catch-up (`held_decided.reasons`) and session start say who rejected it and why, next to the count.
 - The exact same change sent again is held again, not stored. That is an edit of the same note, or a new note with the
-  same title and text in the same namespace. The reply (MCP `quarantined.message`, REST `quarantined.rejected_before`)
-  says: `this exact change was rejected on 2026-12-20, reason by a person: "..."`. The match is exact: change one letter
-  and it is a new write, judged as usual. A change of tags or source only is not matched. The terminal is never held this
-  way.
+  same title and text in the same namespace. The reply's message says when and by whom it was rejected; the reason
+  itself is only in the `rejected_before.reason` field (MCP and REST), never in the message. The match is exact: change
+  one letter and it is a new write, judged as usual. A change of tags or source only is not matched. The terminal is
+  never held this way.
 
-The reason is shown as data: in quotes, after the name of who wrote it, so it cannot pass for a label. Rejects from before
-this change, and the ones Monomem makes itself (a newer version of the same file or sync note takes the held one's place),
-have no record. The table is added by the first reject that has one, with no schema change, so an older Monomem still
-opens the database.
+The reason is shown as data: after the name of who wrote it, in double quotes, with every quotation mark inside it
+turned into `'`, so it cannot close the quotes or pass for a label. Rejects from before this change, and the ones
+Monomem makes itself (a newer version of the same file or sync note takes the held one's place), have no record. The
+table is added by the first reject that has one, with no schema change, so an older Monomem still opens the database.
 
 ### Reviewing from another machine
 
