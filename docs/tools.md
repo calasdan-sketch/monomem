@@ -81,7 +81,7 @@ monomem export --format md --dir ~/memory     monomem import --dir ~/memory
 monomem export --format json [--attest] --out a.json     monomem import --file a.json [--require-attestation]
 monomem replace --old 12 --title "..." --body "..."   # replace a note: shows what you would lose, asks you to type the count
 monomem replace undo <id>     monomem history <id>     monomem history restore <id> <version>     monomem history purge <id>
-monomem review held [list | approve <id> | reject <id> [--reason "..."]]     monomem review [duplicates | conflicts | code | facts]
+monomem review held [list | approve <id> | reject <id> [--reason "..."]] [--server <url>]     monomem review [duplicates | conflicts | code | facts]
 monomem approve-first [<namespace> on|off | --all on|off]   # hold every agent write (one namespace, or all) for your approval
 monomem pin [<id>]     monomem unpin <id>     # agents can read a pinned note; only this command line can change it
 monomem rollback --writer stdio:cursor --since 2h [--include-conflicts]   # undo one writer's changes (preview, then confirm)

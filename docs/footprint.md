@@ -122,6 +122,7 @@ leaves it running. On Windows the task is found by its `monomem-task.xml` in the
 | Second opinion on a note from a local model (`src/lint-model.ts`) | `MONOMEM_LINT_MODEL=on` with `MONOMEM_LINT_MODEL_URL` and `MONOMEM_LINT_MODEL_NAME` | a loopback address only, unless `MONOMEM_LINT_MODEL_ALLOW_REMOTE=1`; redirects refused; never in the write itself |
 | Session summary by a local model (`src/llm.ts`) | `MONOMEM_LLM_URL` and `MONOMEM_LLM_MODEL` | a loopback address only, unless `MONOMEM_LLM_ALLOW_REMOTE=1`; redirects refused |
 | Capture hook posting to a server (`src/hook.ts`) | `MONOMEM_HOOK_URL` and `MONOMEM_HOOK_TOKEN` | your own Monomem server |
+| `monomem review held --server <url>` (`src/cli/held-remote.ts`) | the `--server` address and `MONOMEM_ADMIN_TOKEN` | your own Monomem server |
 | Runner `--post` (`src/runner-sign.ts`) | `MONOMEM_URL` and `MONOMEM_TOKEN` | your own Monomem server |
 | Dashboard page (`src/ui/js-core.ts`, served by `src/dashboard.ts`) | opening the dashboard | the Monomem server that served the page (API calls, and the one-time sign-in code that `monomem open` hands over). Its Settings "Check for updates" and "Update now" buttons run `monomem update` only when pressed |
 | `monomem stop` (`src/cli/stop.ts`) | running the command | `http://127.0.0.1:<port>/health` on the port `monomem open` recorded, to be sure it is still your server before stopping it |

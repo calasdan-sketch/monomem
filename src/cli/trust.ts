@@ -2,9 +2,8 @@
 // unchanged. Untrusted text goes through printable(), as it did in cli.ts once main() had loaded security.js.
 
 import { requireOperator } from "../operator-gate.js";
-import { describeFindings } from "../lint-describe.js"; // not lint.js: that loads config.js before bench moves MONOMEM_HOME
 import { parseFlags, str } from "./shared.js";
-import { printable, printableBlock } from "../security.js";
+import { printable } from "../security.js";
 
 function trustHelp(): void {
   console.log(
@@ -350,75 +349,66 @@ export async function tokenCmd(): Promise<void> {
   }
 }
 
-const HELD_USAGE = 'Usage: monomem review held [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id> [--reason "why"]]';
-
-/** What `review held reject` prints: the same words over --server. */
-function rejectedLine(id: number, why: { reason: string; cut: boolean }): string {
-  if (!why.reason) return `Rejected held write #${id}.`;
-  return `Rejected held write #${id}. Reason saved${why.cut ? " (cut to 200 characters)" : ""}: "${printable(why.reason, 200)}"`;
-}
-
-// `monomem quarantine [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id> [--reason "..."]]`.
+// `monomem quarantine [list | show <id> | approve <id> | keep-history <id> [--by <note id>] | reject <id> [--reason "..."]]
+// [--server <url>]`. With --server the same commands run against that server's REST routes (held-remote.ts); the output is
+// the same either way (held-view.ts).
 export async function quarantineCmd(): Promise<void> {
-  const { flags, rest } = parseFlags(process.argv.slice(3), { values: ["by", "reason"], bools: [] });
+  const args = process.argv.slice(3);
+  const view = await import("./held-view.js");
+  // The admin key for --server comes from the environment only: a flag would land in shell history. Refused before
+  // anything else, and the value is never printed back.
+  if (args.some((a) => /^--(admin-?)?(token|key)(=|$)|^--api-?key(=|$)/i.test(a))) {
+    const { ADMIN_TOKEN_ENV } = await import("./held-remote.js");
+    console.error(`The admin key is read from ${ADMIN_TOKEN_ENV} only, never from a command-line option (it would land in your shell history). Nothing was sent.`);
+    process.exit(1);
+  }
+  const { flags, rest } = parseFlags(args, { values: ["by", "reason", "server"], bools: [] });
   const [action = "list", idRaw] = rest;
+  const id = Number(idRaw);
+  const usage = (): never => {
+    console.error(view.HELD_USAGE);
+    process.exit(1);
+  };
+  if (action !== "list" && (!["show", "approve", "keep-history", "reject"].includes(action) || !Number.isInteger(id) || rest.length > 2)) usage();
+  if ((flags.by !== undefined && action !== "keep-history") || (flags.reason !== undefined && action !== "reject")) usage();
+  const by = typeof flags.by === "string" ? Number(flags.by) : undefined;
+  if (by !== undefined && !Number.isInteger(by)) {
+    console.error("--by takes a note id");
+    process.exit(1);
+  }
+  if (typeof flags.server === "string") {
+    await (await import("./held-remote.js")).remoteHeldCmd(flags.server, action, id, { by, reason: typeof flags.reason === "string" ? flags.reason : undefined });
+    return;
+  }
   const { DB_PATH } = await import("../config.js");
   const { Store, ValidationError, quarantineCasNote } = await import("../store.js");
   const { maybeEmbed } = await import("../search-service.js");
   const store = new Store(DB_PATH);
   try {
     if (action === "list") {
-      const items = store.listQuarantine({ limit: 500 });
-      if (items.length === 0) {
-        console.log("No held writes.");
-        return;
-      }
-      for (const q of items) {
-        const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
-        console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}  (${q.created_at})`);
-        if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
-        console.log(`    reasons: ${describeFindings(q.reasons)}`);
-        if (q.body) {
-          const shown = printableBlock(q.body.slice(0, 200)); // held text may be hostile: no terminal codes
-          const preview = q.body.length > 200 ? shown + "…" : shown;
-          console.log(`    body: ${preview.replace(/\n/g, "\n          ")}`);
-        }
-      }
-      console.log("\nTo decide: monomem review held show <id>, then approve <id> | keep-history <id> | reject <id>  (in a terminal)");
+      view.printHeldList(store.listQuarantine({ limit: 500 }));
       return;
     }
-    const id = Number(idRaw);
-    if (!["show", "approve", "keep-history", "reject"].includes(action) || !Number.isInteger(id) || rest.length > 2 || (flags.by !== undefined && action !== "keep-history") || (flags.reason !== undefined && action !== "reject")) {
-      console.error(HELD_USAGE);
-      process.exit(1);
-    }
     if (action === "show") {
-      showHeld(store, id, quarantineCasNote, (await import("../line-diff.js")).heldEditDiff);
+      const q = store.getQuarantine(id);
+      const ctx = store.quarantineContext(id);
+      if (!q || !ctx) {
+        console.error(`No held write with id ${id}`);
+        process.exit(1);
+      }
+      view.printHeldShow(q, ctx, (await import("../line-diff.js")).heldEditDiff(store, q), quarantineCasNote(q.op));
       return;
     }
     if (action === "keep-history") {
-      const by = typeof flags.by === "string" ? Number(flags.by) : undefined;
-      if (by !== undefined && !Number.isInteger(by)) {
-        console.error("--by takes a note id");
-        process.exit(1);
-      }
       await requireOperator(`review held keep-history ${id}`, () => {
-        // Same checks keepQuarantineAsHistory makes, run before the typed yes: nobody confirms what cannot happen.
-        const ctx = store.quarantineContext(id);
-        const why = !ctx
-          ? `no held write with id ${id}`
-          : !ctx.notes.length
-            ? `held write #${id}: nothing newer on the same topic was saved in "${printable(ctx.namespace, 100)}" since it was held, so there is nothing to keep it as history of. Approve or reject it instead.`
-            : by !== undefined && !ctx.notes.some((n) => n.id === by)
-              ? `note ${by} is not one of the newer related notes saved since held write #${id} was held`
-              : "";
+        const why = view.keepHistoryRefusal(id, store.quarantineContext(id), by);
         if (!why) return;
         console.error(`Error: ${why}`);
         process.exit(1);
       });
       const kept = store.keepQuarantineAsHistory(id, by);
       await maybeEmbed(store, kept.note);
-      console.log(`Kept #${id} as history -> note #${kept.note.id} "${printable(kept.note.title)}", replaced by note #${kept.superseded_by}.`);
+      console.log(view.keptLine(id, kept.note.id, kept.note.title, kept.superseded_by));
       return;
     }
     if (action === "reject") {
@@ -428,7 +418,7 @@ export async function quarantineCmd(): Promise<void> {
         console.error(`No held write with id ${id}`);
         process.exit(1);
       }
-      console.log(rejectedLine(id, why));
+      console.log(view.rejectedLine(id, why));
       return;
     }
     await requireOperator(`review held approve ${id}`, () => {
@@ -438,7 +428,7 @@ export async function quarantineCmd(): Promise<void> {
     });
     const note = store.approveQuarantine(id);
     await maybeEmbed(store, note);
-    console.log(`Approved #${id} -> note #${note.id} "${printable(note.title)}"`);
+    console.log(view.approvedLine(id, note.id, note.title));
   } catch (e) {
     if (e instanceof ValidationError) {
       console.error(`Error: ${e.message}`);
@@ -448,35 +438,6 @@ export async function quarantineCmd(): Promise<void> {
   } finally {
     store.close();
   }
-}
-
-/** `monomem quarantine show <id>`: the held write in full, plus what was saved in its namespace since it was held. */
-function showHeld(store: import("../store.js").Store, id: number, casNote: (op: "create" | "update") => string, heldEditDiff: typeof import("../line-diff.js").heldEditDiff): void {
-  const q = store.getQuarantine(id);
-  const ctx = store.quarantineContext(id);
-  if (!q || !ctx) {
-    console.error(`No held write with id ${id}`);
-    process.exit(1);
-  }
-  const what = q.op === "update" ? `update of #${q.target_id}` : "new note";
-  console.log(`#${q.id} [${printable(q.namespace, 100)}] ${what}: ${q.title == null ? "(title unchanged)" : printable(q.title)}`);
-  console.log(`    written ${q.created_at}${q.written_by ? ` by ${printable(q.written_by, 100)}` : ""}`);
-  if (q.claimed_writer) console.log(`    the imported file says it was written by ${printable(q.claimed_writer, 100)} (a claim)`);
-  console.log(`    reasons: ${describeFindings(q.reasons)}`);
-  if (q.body) console.log(`    body: ${printableBlock(q.body, Number.MAX_SAFE_INTEGER).replace(/\n/g, "\n          ")}`);
-  const diff = heldEditDiff(store, q);
-  if (diff.length) console.log(`    Change, line by line (- note #${q.target_id} now, + held edit):\n${diff.map((l) => "      " + printable(l, Number.MAX_SAFE_INTEGER)).join("\n")}`);
-  if (ctx.target_changed) console.log(`    Note #${q.target_id} has changed since this edit was held, so approving it will fail.`);
-  if (ctx.clears) console.log(`    Approving it also clears the note's ${ctx.clears.map((c) => (c === "forget_after" ? "forget date" : c)).join(" and ")}.`);
-  const n = ctx.notes.length;
-  if (n === 0) {
-    console.log(`\nNothing on the same topic was saved in ${printable(q.namespace, 100)} since this was held.`);
-  } else {
-    console.log(`\nSince this was held, ${n} newer note${n === 1 ? "" : "s"} in ${printable(q.namespace, 100)}:`);
-    for (const c of ctx.notes) console.log(`    #${c.id} "${printable(c.title)}" (${c.written_by ? `agent ${printable(c.written_by, 100)}, ` : ""}${c.updated_at.slice(0, 10)})`);
-  }
-  console.log(`\n${casNote(q.op)}`);
-  console.log(`Decide: monomem review held approve ${id}${n ? ` | keep-history ${id}` : ""} | reject ${id}`);
 }
 
 // `monomem approve-first [<namespace> on|off]`: operator-only switch (no MCP tool sets it).

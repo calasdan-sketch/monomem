@@ -260,10 +260,37 @@ export async function adminRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
   }
 
   // GET /quarantine -> the held writes with their reasons, for the dashboard's Held view (admin; a namespace-pinned admin sees its own).
+  // ?limit= (1-500, default 200) and ?preview=N (each body cut to N characters, marked body_cut) are for `monomem review held
+  // --server`, which shows a short preview of each and must not hit the response size cap on a long queue.
   if (req.method === "GET" && path === "/quarantine") {
     const namespace = url.searchParams.get("namespace") || undefined;
     const namespaces = nsCtx.active ? [nsCtx.ownNamespace] : namespace ? [namespace] : undefined;
-    sendJson(res, 200, { quarantine: store.listQuarantine({ namespaces, limit: 200 }) });
+    try {
+      const limit = intParam(url, "limit", 1) ?? 200;
+      const preview = intParam(url, "preview", 1);
+      const held = store.listQuarantine({ namespaces, limit: Math.min(limit, 500) });
+      sendJson(res, 200, { quarantine: preview === undefined ? held : held.map((q) => (q.body !== null && q.body.length > preview ? { ...q, body: q.body.slice(0, preview), body_cut: true } : q)) });
+    } catch (e) {
+      sendError(res, e);
+    }
+    return true;
+  }
+
+  // GET /quarantine/:id -> one held write in full (admin), for `monomem review held show|approve|keep-history --server`.
+  const qOneMatch = /^\/quarantine\/(\d+)$/.exec(path);
+  if (req.method === "GET" && qOneMatch) {
+    const id = Number(qOneMatch[1]);
+    try {
+      const entry = store.getQuarantine(id);
+      // Uniform "not found" for another namespace's entry: no existence oracle.
+      if (!entry || (nsCtx.active && entry.namespace !== nsCtx.ownNamespace)) {
+        sendJson(res, 404, { error: `no quarantined write with id ${id}` });
+        return true;
+      }
+      sendJson(res, 200, { quarantine: entry });
+    } catch (e) {
+      sendError(res, e); // a held write that does not open says so (400), with the command that throws it away
+    }
     return true;
   }
 

@@ -248,6 +248,9 @@ GET  /quarantine/3/context         # admin key
 POST /quarantine/3/approve | /quarantine/3/keep-history | /quarantine/3/reject   # reject takes {"reason": "..."}
 ```
 
+Every `monomem review held` command also works on a server on another machine: add `--server <url>` (see
+[Reviewing from another machine](#reviewing-from-another-machine)).
+
 The `memory_held` MCP tool (formerly `memory_quarantine`; not shown by default, turn it on with
 `MONOMEM_TOOLS=memory_held`) never returns the held text. `list`
 gives id, reasons, namespace and time only, `context` lists only other
@@ -318,8 +321,8 @@ title of a rejected new note. At most 20 records per note (for a new note: 20 pe
 than 180 days. Deleting a note deletes its records. With encryption on, the reason is sealed.
 
 Who wrote the reason is said with it. The terminal, and a dashboard opened with `monomem open` from a terminal, count as
-a person. An admin key over REST and an admin MCP connection are named instead, and marked as not checked to be a
-person, because the server cannot tell a person from a script.
+a person. An admin key over REST (`--server` included) and an admin MCP connection are named instead, and marked as not
+checked to be a person, because the server cannot tell a person from a script.
 
 Where agents see it:
 
@@ -336,6 +339,29 @@ The reason is shown as data: in quotes, after the name of who wrote it, so it ca
 this change, and the ones Monomem makes itself (a newer version of the same file or sync note takes the held one's place),
 have no record. The table is added by the first reject that has one, with no schema change, so an older Monomem still
 opens the database.
+
+### Reviewing from another machine
+
+`monomem review held` works on the database of the computer it runs on. To review a server somewhere else without
+logging in to it, add `--server <url>` to any of its commands:
+
+```
+read -rs MONOMEM_ADMIN_TOKEN && export MONOMEM_ADMIN_TOKEN   # paste the server's admin key (not shown, not kept in history)
+#   PowerShell: $env:MONOMEM_ADMIN_TOKEN = Read-Host -MaskInput "Admin key"
+monomem review held --server https://memory.example.net
+monomem review held show 3 --server https://memory.example.net
+monomem review held reject 3 --reason "duplicates #12" --server https://memory.example.net
+```
+
+- The key is read from `MONOMEM_ADMIN_TOKEN` only, never from the command line, so it stays out of your shell history.
+  Do not type it in a command (`export MONOMEM_ADMIN_TOKEN=...` lands in history too): use a hidden prompt as above.
+  Use the server's main key or a key made with `monomem keys add <name> --admin` on that server. It is sent to that
+  server and nowhere else.
+- `https://` only. Plain `http://` is refused unless the host is `localhost`, `127.0.0.1` or `::1`. A redirect is
+  refused too.
+- The output is the same as on the server itself. `approve` and `keep-history` still need you at a terminal to type yes.
+- The server's REST rules apply: keeping outside content as history is refused over REST, so do that one on the server.
+  A reason sent this way is recorded under the admin key's name.
 
 ### Approve-first namespaces
 
