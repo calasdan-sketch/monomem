@@ -77,6 +77,7 @@ const REST_EXEMPT: Record<string, string> = {
   "POST /rollback": "admin",
   "GET /quarantine": "admin",
   "GET /quarantine/:id/context": "admin",
+  "GET /quarantine/:id": "admin",
   "POST /quarantine/:id": "admin",
   "GET /stats": "counts only",
   "GET /sessions": "session rows, no note text",
@@ -127,6 +128,7 @@ function restRoutesInSource(): string[] {
     sessMatch: "/sessions/:id",
     qCtxMatch: "/quarantine/:id/context",
     qMatch: "/quarantine/:id",
+    qOneMatch: "/quarantine/:id",
     del: "/tokens/:label",
     keep: "/ui/review/:id/keep",
   };

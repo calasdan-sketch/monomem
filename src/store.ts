@@ -2543,8 +2543,7 @@ export class Store {
     const agentWrite = opts.holdForApproval || !isOperatorWrite(opts.lint ?? "full");
     if (agentWrite && this.isApproveFirst(input.namespace?.trim() || DEFAULT_NAMESPACE)) findings.push(APPROVAL_FINDING);
     // A new note a person already rejected (same namespace, same keyed hash of title and text) is held again, with the reason.
-    const before = agentWrite ? rejectionOps.rejectedBefore(this, { op: "create", namespace: input.namespace?.trim() || DEFAULT_NAMESPACE, title: input.title, body: input.body ?? "" }) : null;
-    if (before) findings.push(rejectionOps.REJECTED_BEFORE_FINDING);
+    const before = rejectionOps.holdIfRejected(this, agentWrite, { op: "create", namespace: input.namespace?.trim() || DEFAULT_NAMESPACE, title: input.title, body: input.body ?? "" }, findings);
     if (linted === "quarantine" || findings.includes(APPROVAL_FINDING) || before) {
       const qid = this.quarantineWrite({
         op: "create",
@@ -2567,7 +2566,7 @@ export class Store {
           names: [...(opts.mergedFromWriters ?? []), ...(opts.attestedWriter && opts.attestedBy ? [opts.attestedWriter, `${opts.attestedBy}/${opts.attestedWriter}`] : [])],
         },
       });
-      throw new QuarantinedError(qid, findings, before ? rejectionOps.rejectedBeforeInfo(before) : undefined);
+      throw new QuarantinedError(qid, findings, before ?? undefined);
     }
     const now = new Date().toISOString();
     // Backdate support (consolidation + import/restore): honor an explicit
@@ -3390,13 +3389,8 @@ export class Store {
     ) {
       findings.push(APPROVAL_FINDING);
     }
-    // An edit of this note that a person already rejected (the same keyed hash of the title and text it changes) is held
-    // again, with the reason. What counts is what the edit changes, as for the linter.
-    const before =
-      agentWrite && (changed.title !== undefined || changed.body !== undefined)
-        ? rejectionOps.rejectedBefore(this, { op: "update", targetId: id, title: changed.title ?? null, body: changed.body ?? null })
-        : null;
-    if (before) findings.push(rejectionOps.REJECTED_BEFORE_FINDING);
+    // An edit a person already rejected (the same keyed hash of the title and text it changes, as the linter counts) is held again.
+    const before = rejectionOps.holdIfRejected(this, agentWrite, { op: "update", targetId: id, title: changed.title ?? null, body: changed.body ?? null }, findings);
     if (linted === "quarantine" || findings.includes(APPROVAL_FINDING) || before) {
       const nsTrimQ = patch.namespace?.trim();
       const qid = this.quarantineWrite({
@@ -3420,7 +3414,7 @@ export class Store {
         syncIdentity: opts.syncIdentity,
         claims: { names: opts.alsoTouchedBy },
       });
-      throw new QuarantinedError(qid, findings, before ? rejectionOps.rejectedBeforeInfo(before) : undefined);
+      throw new QuarantinedError(qid, findings, before ?? undefined);
     }
 
     const nsTrim = patch.namespace?.trim();
@@ -8098,11 +8092,7 @@ export class Store {
     return quarantineOps.keepQuarantineAsHistory(this, id, byId);
   }
 
-  /**
-   * Discard a quarantined write. Returns false when no such entry. A person's reject (the CLI, MCP and REST paths) passes a
-   * `decision`: the reason and a keyed hash of the change are recorded so the next agent is told (store/rejections.ts). A bad
-   * reason (one that holds a secret) throws ValidationError and the write stays queued.
-   */
+  /** Discard a quarantined write (false: no such entry). A person's reject passes `decision`: see store/rejections.ts. */
   rejectQuarantine(id: number, decision?: rejectionOps.RejectDecision): boolean {
     return quarantineOps.rejectQuarantine(this, id, decision);
   }

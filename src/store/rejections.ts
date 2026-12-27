@@ -267,6 +267,24 @@ export function rejectedBefore(s: Store, w: { op: "create" | "update"; targetId?
 /** The hold reason a write gets when it is a change a person already rejected (not a linter finding: it is not counted against the writer). */
 export const REJECTED_BEFORE_FINDING: LintFinding = { category: "approval", label: "this exact change was rejected before", field: "title and text" };
 
+/**
+ * The write-time half (Store.create / update). An agent's write that is exactly a change a person rejected gets the hold
+ * reason (added to `findings`), so it is held again, and what to tell its writer. The local CLI (the operator) is never held
+ * this way, and an edit that changes neither the title nor the text is never matched. null when it is not such a change.
+ */
+export function holdIfRejected(
+  s: Store,
+  agentWrite: boolean,
+  w: { op: "create" | "update"; targetId?: number; namespace?: string; title: string | null | undefined; body: string | null | undefined },
+  findings: LintFinding[]
+): RejectedBeforeInfo | null {
+  if (!agentWrite) return null;
+  const r = rejectedBefore(s, { ...w, title: w.title ?? null, body: w.body ?? null });
+  if (!r) return null;
+  findings.push(REJECTED_BEFORE_FINDING);
+  return rejectedBeforeInfo(r);
+}
+
 /** One printable line with nothing invisible, no line breaks, and no quote or bracket that could close the text around it. */
 const neutral = (v: string, max: number): string =>
   Array.from(v.replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim().replace(/"/g, "'").replace(/\[/g, "(").replace(/\]/g, ")")).slice(0, max).join("");

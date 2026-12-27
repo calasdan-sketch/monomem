@@ -330,8 +330,8 @@ Where agents see it:
   `rejected before: an edit by claude on 2026-12-20, reason by a person: "duplicates #12"`.
 - The writer's own catch-up (`held_decided.reasons`) and session start say why, next to the count.
 - The exact same change sent again is held again, not stored. That is an edit of the same note, or a new note with the
-  same title and text in the same namespace. The reply says `this exact change was rejected on 2026-12-20, reason by a
-  person: "..."` (MCP `quarantined.message`, REST `quarantined.rejected_before`). The match is exact: change one letter
+  same title and text in the same namespace. The reply (MCP `quarantined.message`, REST `quarantined.rejected_before`)
+  says: `this exact change was rejected on 2026-12-20, reason by a person: "..."`. The match is exact: change one letter
   and it is a new write, judged as usual. A change of tags or source only is not matched. The terminal is never held this
   way.
 
