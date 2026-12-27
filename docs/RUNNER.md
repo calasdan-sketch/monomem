@@ -300,6 +300,35 @@ what is new, not anything in the store, so someone with a store token cannot
 stop a command by marking it `claimed`. (The `claimed` tag is still added as
 a hint for you and for cleanup.)
 
+**How long a command id is kept.** At least until the command can no longer
+pass the freshness check: its issued time, plus the freshness window
+(`MONOMEM_RUNNER_FRESHNESS_MS`, five minutes), plus the one minute a command
+may be dated ahead of this PC's clock. Until then a copy of the command still
+checks out, so forgetting its id would let it run twice. The record holds
+5,000 ids. Past that it drops ids that can no longer pass the check, oldest
+first. If every id it holds could still pass (only possible when
+`MONOMEM_RUNNER_MAX_PER_WINDOW` or the freshness window is raised a lot), the
+runner refuses new commands and says why in their result note. It never
+forgets an id early.
+
+**If the record is lost.** The result notes in the store do not stop a
+re-run: the runner never reads them back, and a store token can delete them.
+So when `data/runner-seen.json` is missing or cannot be read at start, the
+runner runs only commands sent after it started, for six minutes (one
+freshness window plus that minute). In the first minute it also refuses a
+command dated ahead of this PC's clock, because one it ran just before the
+restart could carry such a time. Each refused command gets a result note that
+says why: send it again. The rule is written into the new record, so a second
+restart within those six minutes keeps it. The very first start has no record
+either, so it begins the same way.
+
+**Where the history is.** The record only stops a command from running twice.
+It is not a history. What ran, and when, is in the audit log (`audit.log`:
+`runner.exec`, `runner.refuse`, `runner.replay`, `runner.reject`; rotated by
+size, `MONOMEM_AUDIT_MAX_BYTES` and `MONOMEM_AUDIT_KEEP`) and in the result
+notes in the `results` namespace, kept 30 days by default
+(`MONOMEM_RUNNER_RETENTION_DAYS`).
+
 If you run more than one runner against the same store, address commands
 with `--target` / the page's "Target machine" field. An untargeted command
 may be run by every runner that sees it.
@@ -355,6 +384,11 @@ do not grow forever. Unclaimed commands are never pruned, however old.
   [Is the PC asleep? Commands waiting](#is-the-pc-asleep-commands-waiting).
 - It runs commands as whatever user starts it. Do not start it as an
   administrator unless an allowlisted action genuinely needs that.
+- After a lost record, one case is left: a command the runner ran in the last
+  seconds before the restart, dated ahead of this PC's clock by more than the
+  restart took, can run again if a store-token holder posts a copy of it after
+  the first minute. That needs the record lost, the clocks apart and a copied
+  command. Keep the PC's clock set automatically.
 - The child's environment is trimmed (variables whose names look like secrets, tokens, passwords,
   `_AUTH`, DSNs, connection strings, `SSH_AUTH_SOCK`, `GPG_AGENT*`, `MONOMEM_HOME` / `ONEMEMORY_HOME`, and
   any value of the form `scheme://user:pass@...` are removed), but that is not a sandbox: a command runs
