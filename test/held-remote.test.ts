@@ -1,4 +1,4 @@
-// Unreleased (B): `monomem review held ... --server <url>` reviews the held writes of a server on another machine through its
+// 1.13.0 (B): `monomem review held ... --server <url>` reviews the held writes of a server on another machine through its
 // REST routes, with the admin key from MONOMEM_ADMIN_TOKEN (never a command-line option), https:// only (plain http:// for
 // this computer only), no redirect followed, and the same output as the local command.
 import "./setup-env.js";

@@ -237,7 +237,7 @@ def make_favicon(root: Path) -> None:
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     if "--favicon" in sys.argv:
-        print("the favicon comes from scripts/stamp-calas-mark.py (the official Calas mark)")
+        print("the favicon comes from scripts/stamp-brand-marks.py (the Monomem mark on navy)")
         return
     for target in TARGETS:
         redraw(root / target["path"], target["size"], target["ink_xy"], target["clear"])
@@ -245,9 +245,9 @@ def main() -> None:
         redraw_claim(root / claim["path"], claim)
     for line in TAGLINES:
         redraw_tagline(root / line["path"], line)
-    # The diagonal stroke is part of the Calas logo, not an artifact: never erase it. The official mark is stamped by
-    # scripts/stamp-calas-mark.py from calas-vault Brand/dc-logo (it also makes the marks and the favicon).
-    print("now run scripts/stamp-calas-mark.py <dc-logo-2048.png> to place the official Calas mark")
+    # The diagonal stroke is part of the Calas logo, not an artifact: never erase it. The Monomem mark and the Calas
+    # by-line are stamped by scripts/stamp-brand-marks.py (it also makes the marks, the favicon and the app icons).
+    print("now run scripts/stamp-brand-marks.py <dc-logo-2048.png> to place the Monomem mark and the Calas by-line")
 
 
 if __name__ == "__main__":

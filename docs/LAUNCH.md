@@ -9,14 +9,14 @@ can be prepared in the repository are marked **done** (they exist and are checke
 |---|---|
 | `server.json` for the official MCP Registry | done (not yet validated against the registry: run `mcp-publisher validate`, needs the maintainer) |
 | `mcpName` in `package.json` | done. The registry's quickstart says an npm package must carry `mcpName` equal to the server name, and that GitHub sign-in needs it to start with `io.github.<your GitHub name>/` (source: the registry's own docs, `docs/modelcontextprotocol-io/quickstart.mdx` in github.com/modelcontextprotocol/registry, read when this was prepared) |
-| Social-preview picture | done: `docs/brand/social-preview.svg` (1280 x 640). GitHub wants a PNG or JPG for the repository setting: export it first (any browser can save it as an image) |
+| Social-preview picture | done: `docs/brand/social-preview.png` (1280 x 640, a PNG as GitHub wants), in the new look: the Monomem mark, with the Calas mark beside "by Calas Automations". `docs/brand/social-preview.svg` is its vector copy, without the Calas mark (a picture file, which the SVG does not hold) |
 | README badges | done: CI, npm version, license and Node badges sit under the demo GIF, near the top of the README |
 
 ## Repository settings (needs the maintainer)
 
 - Description: `One memory, shared by all your AI apps. Self-hosted, one SQLite file, every note says who wrote it.`
 - Topics to add: `mcp`, `model-context-protocol`, `memory`, `ai-agents`, `claude`, `cursor`, `sqlite`, `self-hosted`, `llm`, `local-first`
-- Upload the social-preview image: Settings, General, Social preview. **needs the maintainer**
+- Upload the social-preview image (`docs/brand/social-preview.png`): Settings, General, Social preview. **needs the maintainer**
 
 ## Listings
 

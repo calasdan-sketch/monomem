@@ -1,4 +1,4 @@
-// Unreleased: a file made by another system can name that system's own ids for itself in its header (receipt, attempt_id,
+// 1.13.0: a file made by another system can name that system's own ids for itself in its header (receipt, attempt_id,
 // task_id, run_id, trace_id, request_id, revision), instead of a writer. Every file import keeps them on the note as an
 // unverified claim, "references from the file": shown where provenance is (memory_read, WHO WROTE THIS, why, blame) as
 // "the import file said ... (not checked by Monomem)", never used for trust or matching, sealed at rest with a key, carried

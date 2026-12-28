@@ -212,6 +212,7 @@ kbd{font:600 .75rem var(--mono);border:1px solid var(--separator);border-bottom-
 .gcard{background:var(--surface);border:1px solid var(--separator);border-radius:20px;overflow:hidden;box-shadow:var(--shadow)}
 .ghead{background:var(--navy);border-bottom:2px solid var(--gold);color:#fff;text-align:center;padding:var(--s6) var(--s5) var(--s5)}
 .ghead img{width:64px;height:64px;border-radius:14px}
+.ghead img.calas{width:12px;height:17px;border-radius:0;vertical-align:-3px;margin-right:6px}
 .ghead h1{font-size:1.75rem;margin-top:var(--s2)}
 .ghead p{margin:var(--s1) 0 0;color:#A9BFCF;font-size:.8125rem}
 .gbody{padding:var(--s5)}

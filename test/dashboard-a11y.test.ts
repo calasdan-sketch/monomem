@@ -3,7 +3,9 @@ import "./setup-env.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { readFileSync } from "node:fs";
 import { DASHBOARD_HTML, DASHBOARD_JS, FAVICON_PNG } from "../src/dashboard.js";
+import { CALAS_MARK_WHITE, ICON_SVG, MARK_WHITE } from "../src/ui/assets.js";
 
 function page(json: (path: string) => unknown) {
   const els = new Map<string, any>();
@@ -106,6 +108,16 @@ describe("dashboard polish", () => {
     assert.match(DASHBOARD_HTML, /role="group" aria-label="Filters">[\s\S]*id="ns"[\s\S]*id="lvlf"[\s\S]*id="inc"/);
     assert.match(DASHBOARD_HTML, /<img src="\/icon\.svg" alt=""/);
     assert.equal(FAVICON_PNG.readUInt32BE(16), FAVICON_PNG.readUInt32BE(20));
+  });
+  test("brand: the icon is the Monomem mark (two arms, one dot) on navy; the Calas mark sits beside the by-line", () => {
+    assert.match(MARK_WHITE, /^<g [^>]*><path d="M[^"M]+M[^"M]+"\/><circle [^>]*\/><\/g>$/, "one path with two arms, and one dot");
+    assert.ok(ICON_SVG.startsWith("<svg ") && ICON_SVG.includes('fill="#0B2E45"') && ICON_SVG.includes(MARK_WHITE));
+    assert.ok(!ICON_SVG.includes("#F0C171"), "the gold crescent is gone");
+    // The tab icon is the picture the installer turns into the Start menu / Applications icon.
+    assert.deepEqual(FAVICON_PNG, readFileSync("docs/brand/favicon-64.png"));
+    // The Calas mark is the official file, byte for byte: it is never redrawn.
+    assert.equal(CALAS_MARK_WHITE, "data:image/png;base64," + readFileSync("docs/brand/mark-white-96.png").toString("base64"));
+    assert.match(DASHBOARD_HTML, /<p><img class="calas" src="data:image\/png;base64,[A-Za-z0-9+/=]+" alt="" width="12" height="17">by Calas Automations<\/p>/);
   });
   test("who-line: the main key gets no repeated owner sentence or 'primary' tag; a limited key is told what it can see", async () => {
     const who = (w: unknown) => page((path) => (path === "/whoami" ? w : path === "/ui/state" ? { welcome_done: true } : { notes: [], count: 0, items: [] }));

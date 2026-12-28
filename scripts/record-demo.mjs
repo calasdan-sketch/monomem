@@ -6,10 +6,14 @@
 //   2. makes the real REST calls as three labelled writers (+ admin),
 //   3. writes the responses to docs/brand/demo-transcript.txt,
 //   4. records the real dashboard with Playwright (Held tab, then Reject + confirm),
-//   5. composes the terminal panes + captions with ffmpeg drawtext, GIF via palettegen/paletteuse.
+//   5. composes the terminal panes + captions with ffmpeg drawtext, GIF via palettegen/paletteuse. The end card's two
+//      marks are drawn by the browser from the official files, never redrawn: the Monomem mark (docs/brand/monomem-mark.svg,
+//      white on navy) and the Calas mark (docs/brand/mark-white-96.png) beside "BY CALAS AUTOMATIONS".
 // Needs: npm run build first, ffmpeg, Chrome or Edge. Playwright is installed into build/pw
 // (not package.json). Run: npm run demo-gif
-// Env: DEMO_TMP (temp parent dir), DEMO_PORT (default 18877), DEMO_BROWSER (chrome|msedge), DEMO_EXE (path to a Chromium to use instead).
+// Env: DEMO_TMP (temp parent dir), DEMO_PORT (default 18877), DEMO_BROWSER (chrome|msedge), DEMO_EXE (path to a Chromium to use instead),
+// DEMO_FONT_MONO / DEMO_FONT_UI (a .ttf or .otf for the panes / the captions instead of the system fonts below; the 1.13.0
+// recording used IBM Plex Mono Regular and IBM Plex Sans Bold, the Calas house fonts).
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, existsSync, copyFileSync, statSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -131,6 +135,9 @@ try {
     rmSync(dir, { recursive: true, force: true });
     const ctx = await browser.newContext({ colorScheme: "dark", viewport: { width: W, height: DASH_H }, recordVideo: { dir, size: { width: W, height: DASH_H } } });
     await ctx.addInitScript((t) => { try { sessionStorage.setItem("om_tok", t); } catch {} }, T.admin);
+    // Filmed at 88%, like a browser zoomed out a step: the held card, with its reason box (1.13.0), its buttons and the
+    // "1 held" count, then fits under the top bar. At 100% clicking Reject scrolled the top bar out of the frame.
+    await ctx.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.zoom = "0.88"; }));
     const page = await ctx.newPage();
     const t0 = Date.now();
     await page.goto(BASE + "/");
@@ -151,6 +158,26 @@ try {
     await page.waitForSelector("article.card:has(.stamp)", { state: "detached" });
     await sleep(1700);
   });
+
+  // The end card's marks, drawn by the browser so they are sharp at their size, on a clear background for ffmpeg to lay
+  // over the navy: the Monomem mark from its official file (Calas blue there, white on navy here) and the official Calas
+  // mark beside "BY CALAS AUTOMATIONS", as on the banner. Neither is redrawn.
+  const markFile = readFileSync("docs/brand/monomem-mark.svg", "utf8");
+  const markInner = /^<svg [^>]*viewBox="0 0 64 64"[^>]*>(.+)<\/svg>\s*$/s.exec(markFile)?.[1];
+  if (!markInner || !markInner.includes("#155F87")) throw new Error("docs/brand/monomem-mark.svg changed shape or colour: update this script");
+  const calasMark = "data:image/png;base64," + readFileSync("docs/brand/mark-white-96.png").toString("base64");
+  async function still(name, html) {
+    const pg = await browser.newPage({ viewport: { width: W, height: 300 } });
+    await pg.setContent(`<!doctype html><body style="margin:0;background:transparent">${html}</body>`);
+    await pg.evaluate(() => document.fonts.ready);
+    const file = join(BUILD, name);
+    await pg.locator("#still").screenshot({ path: file, omitBackground: true });
+    await pg.close();
+    return file;
+  }
+  // 99 px for the mark's 64-unit box puts 64 px of ink in it (the ink is 41.5 units tall), the height the old mark had.
+  const markPng = await still("end-mark.png", `<svg id="still" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="99" height="99" style="display:block">${markInner.replaceAll("#155F87", "#FFFFFF")}</svg>`);
+  const bylinePng = await still("end-byline.png", `<div id="still" style="display:inline-flex;align-items:center;gap:13px;padding:2px;color:#9FB3C4;font:600 22px/1 'IBM Plex Sans','Segoe UI Semibold','Segoe UI',system-ui,sans-serif;letter-spacing:.12em"><img src="${calasMark}" alt="" style="height:34px;width:auto;display:block"><span style="margin-right:-.12em">BY CALAS AUTOMATIONS</span></div>`);
   await browser.close();
   const heldAfter = (await call(T.admin, "GET", "/quarantine")).json.quarantine.length;
   if (heldAfter !== 0) throw new Error("reject did not clear the held list");
@@ -164,8 +191,8 @@ try {
     copyFileSync(src, dst);
     return dst;
   };
-  const MONO = fontFile("mono.ttf", ["C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf", "/System/Library/Fonts/Menlo.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]);
-  const UI = fontFile("ui.ttf", ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]);
+  const MONO = fontFile("mono.ttf", [process.env.DEMO_FONT_MONO, "C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf", "/System/Library/Fonts/Menlo.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"].filter(Boolean));
+  const UI = fontFile("ui.ttf", [process.env.DEMO_FONT_UI, "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"].filter(Boolean));
 
   const END = 16, S = { a: 1.8, t1: 5.0, t2: 8.5, b: 12.5 };
   const esc = (s) => String(s).replace(/[^\x20-\x7e]/g, "-").replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\u2019").replace(/%/g, "\\%");
@@ -220,19 +247,22 @@ try {
     `${seg(0, clipA.ready, S.a)}[a]`,
     `color=c=${C.page}:s=${W}x${H}:r=${FPS}:d=${dur(S.a, S.t2)}[t]`,
     `${seg(1, clipB.ready, S.b - S.t2)}[b]`,
-    `color=c=${C.page}:s=${W}x${H}:r=${FPS}:d=${dur(S.b, END)}[e]`,
+    `color=c=${C.page}:s=${W}x${H}:r=${FPS}:d=${dur(S.b, END + 1)}[e]`, // a spare second: -t cuts at END, so the length does not depend on how an ffmpeg rounds 52.5 frames
     `[a][t][b][e]concat=n=4:v=1:a=0[v0]`,
     `[v0]${layers.join(",")}[v1]`,
-    `[2:v]scale=-1:64[mk]`,
-    `[v1][mk]overlay=(W-w)/2:140:enable='between(t,${S.b},${END})'[v]`,
+    // End card: the mark's 99 px box has 19 px above its ink, so the ink starts at y = 140; the by-line sits under the tagline.
+    `[v1][2:v]overlay=(W-w)/2:121:enable='between(t,${S.b},${END})'[v2]`,
+    `[v2][3:v]overlay=(W-w)/2:440:enable='between(t,${S.b},${END})'[v]`,
   ].join(";");
   const GRAPH = join(BUILD, "graph.txt").replaceAll("\\", "/");
   writeFileSync(GRAPH, graph);
-  const MARK = "docs/brand/mark-gold-48.png";
   const ff = (args) => execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...args], { stdio: ["ignore", "inherit", "inherit"] });
-  ff(["-i", clipA.file, "-i", clipB.file, "-i", MARK, "-/filter_complex", GRAPH, "-map", "[v]", "-t", String(END),
+  ff(["-i", clipA.file, "-i", clipB.file, "-i", markPng, "-i", bylinePng, "-/filter_complex", GRAPH, "-map", "[v]", "-t", String(END),
     "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT_MP4]);
-  ff(["-i", OUT_MP4, "-vf", "palettegen=max_colors=48:stats_mode=diff", join(BUILD, "palette.png")]);
+  // One palette for the whole GIF, seeded with the colours the panes and captions use. Picked from the moving pixels alone,
+  // its 48 colours left out the gold, green and red text (they came out beige and grey). The swatch only feeds palettegen.
+  const swatch = [C.gold, C.sky, C.ok, C.bad, C.text, C.dim].map((c, i) => `color=c=${c}:s=${W / 6}x${H}:r=${FPS}:d=2[s${i}]`).join(";");
+  ff(["-i", OUT_MP4, "-filter_complex", `${swatch};[s0][s1][s2][s3][s4][s5]hstack=inputs=6[sw];[0:v][sw]concat=n=2:v=1:a=0,palettegen=max_colors=48:stats_mode=full`, join(BUILD, "palette.png")]);
   // -loop 2: two passes then rest on the end card (an endless loop is a WCAG 2.2.2 problem)
   ff(["-i", OUT_MP4, "-i", join(BUILD, "palette.png"), "-lavfi", "paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", "-loop", "2", OUT_GIF]);
 

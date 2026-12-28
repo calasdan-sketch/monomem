@@ -84,13 +84,21 @@ test("L2: hybrid search runs the keyword query while the embedding request is in
     const n = s.create({ title: "kiwi harvest", body: "the kiwi harvest is in March" }, { skipEdges: true, lint: "none" });
     s.setVector(n.id, Float32Array.from([1, 0, 0]), "t");
     const events: string[] = [];
+    let keywordStarted!: () => void;
+    const keywordRan = new Promise<void>((r) => (keywordStarted = r));
     const orig = s.searchRanked.bind(s);
-    s.searchRanked = ((q: string, o: never) => (events.push("keyword"), orig(q, o))) as never;
+    s.searchRanked = ((q: string, o: never) => (events.push("keyword"), keywordStarted(), orig(q, o))) as never;
     let fail = false;
     globalThis.fetch = (async (url: unknown, init?: unknown) => {
       if (!String(url).includes("/v1/embeddings")) return realFetch(url as string, init as never);
       events.push("embed-start");
-      await new Promise((r) => setTimeout(r, 30));
+      // The embedding answers once the keyword query has started, not after a fixed delay: on a slow runner a stall of 30 ms
+      // or more between the request and the keyword query let a fixed 30 ms timer fire first and flipped the order. A
+      // runSearch that waits for the embedding before its keyword query never gets there, so after the 2 s safety limit
+      // "embed-done" comes first and the order check below fails.
+      let safety: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([keywordRan, new Promise<void>((r) => (safety = setTimeout(r, 2000)))]);
+      clearTimeout(safety);
       events.push("embed-done");
       if (fail) return { ok: false, status: 500, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => ({ data: [{ embedding: [1, 0, 0] }] }) };

@@ -1,6 +1,6 @@
 // What became of a writer's held writes (1.6.1). A write the linter or approve-first held is answered at once ("held, nothing
 // stored yet"), but the person decides later, and the writer was never told. This reads what is already recorded: the
-// writer_events rows for an approval (held_approved, with the note it became) and a rejection (rejected), and (Unreleased)
+// writer_events rows for an approval (held_approved, with the note it became) and a rejection (rejected), and (1.13.0)
 // who rejected it and why (store/rejections.ts). Never anything the held write said: ids, counts, dates and the rejecter's
 // own reason, so a rejected injected instruction never reaches the agent again. Who decided is said as it is known: an
 // approval records no one, and a rejection says "a person" only for the CLI at a terminal or a dashboard opened from one.

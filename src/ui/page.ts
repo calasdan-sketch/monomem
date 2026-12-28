@@ -1,6 +1,7 @@
 // The dashboard page: sign-in, Welcome (first run), and the app (4 tabs + the Settings sheet). No data in the page; every
 // fetch carries the key. The script is /dashboard.js (src/ui/js-*.ts).
 import { CSS } from "./css.js";
+import { CALAS_MARK_WHITE } from "./assets.js";
 
 const TAB = (id: string, view: string, label: string, badge = ""): string =>
   `<button id="tab_${id}" data-do="${view}">${label}${badge ? `<span id="${badge}"></span>` : ""}</button>`;
@@ -67,7 +68,7 @@ export const PAGE_HTML = `<!doctype html>
 
 <div id="gate" class="gate" role="main" hidden>
   <div class="gcard">
-    <div class="ghead"><img src="/icon.svg" alt="" width="64" height="64"><h1>Monomem</h1><p>by Calas Automations</p></div>
+    <div class="ghead"><img src="/icon.svg" alt="" width="64" height="64"><h1>Monomem</h1><p><img class="calas" src="${CALAS_MARK_WHITE}" alt="" width="12" height="17">by Calas Automations</p></div>
     <div class="gbody">
       <p>Open Monomem from <span id="gate_where">its Start menu entry</span>, or run <code>monomem open</code> on this computer. It signs you in here.</p>
       <details>
