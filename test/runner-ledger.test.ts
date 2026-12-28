@@ -361,6 +361,42 @@ describe("C3 a record that cannot be saved refuses the command", () => {
     assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "no temp file is left");
   });
 
+  test("within one poll, after a save failed for about a second, the next saves fail at once; a new poll tries again", async () => {
+    const p = join(dir, "seen.json");
+    const ledger = goodLedger(p);
+    const busy = (): Error => Object.assign(new Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" });
+    let calls = 0;
+    try {
+      setLedgerRename(() => {
+        calls++;
+        throw busy();
+      });
+      assert.equal(ledger.add("a"), false);
+      assert.equal(calls, 6, "the first save in a poll tries for about a second");
+      const quick = Date.now();
+      assert.equal(ledger.add("b"), false, "still fail closed");
+      assert.equal(calls, 7, "the next one tries once");
+      assert.ok(Date.now() - quick < 300, `no wait (${Date.now() - quick} ms)`);
+      ledger.startPoll();
+      assert.equal(ledger.add("c"), false);
+      assert.equal(calls, 13, "a new poll tries for about a second again");
+      // Through a poll: two commands cost about one second of waiting, not two (before: two retry rounds, more with the
+      // end-of-poll save), and neither runs.
+      calls = 0;
+      post(JSON.stringify(buildCommand(SECRET, "tick", {})));
+      post(JSON.stringify(buildCommand(SECRET, "tick", {})));
+      const started = Date.now();
+      await pollOnce({ store, secret: SECRET, allow, ledger });
+      assert.equal(runs(), 0);
+      assert.ok(calls >= 7 && calls <= 8, `one retry round, then single tries (${calls})`);
+      assert.ok(Date.now() - started < 2000, `about one second (${Date.now() - started} ms)`);
+    } finally {
+      setLedgerRename(undefined);
+    }
+    // A save that works clears it: the next failure gets its full second again.
+    assert.equal(ledger.add("d"), true);
+  });
+
   test("the record is replaced in one step: a temp file next to it, then a rename", () => {
     const p = join(dir, "seen.json");
     const l = goodLedger(p);

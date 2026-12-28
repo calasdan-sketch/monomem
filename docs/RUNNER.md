@@ -378,7 +378,8 @@ even past 5,000 instead of refusing the task.
 to disk, then put in place of the old one, so a crash never leaves half a
 file. When a virus scanner, an indexer or a sync tool holds
 `data/runner-seen.json` for a moment, the runner tries again for about a
-second. If the save still fails (the file stays held, or the disk is full),
+second (once per poll: if that fails, the rest of the poll does not wait
+again). If the save still fails (the file stays held, or the disk is full),
 the command is not run, and neither is an approved command task: the result
 says why. The command's id is kept as refused, so a copy of it does not run,
 and it is written down with the next save that works. Until then only the

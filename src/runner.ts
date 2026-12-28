@@ -639,14 +639,15 @@ export function setLedgerRename(f: ((from: string, to: string) => void) | undefi
 const RENAME_WAITS = [50, 100, 150, 250, 450];
 /**
  * Put the saved record in place. On Windows a virus scanner, an indexer or a sync tool can hold the file for a moment, and
- * the rename fails with EPERM, EACCES or EBUSY: try again for about a second before the save counts as failed.
+ * the rename fails with EPERM, EACCES or EBUSY: try again for about a second before the save counts as failed. `retry:
+ * false` tries once (the record's saves after one failed like that, in the same poll: Ledger.flush).
  */
-function renameRetry(from: string, to: string): void {
+function renameRetry(from: string, to: string, retry: boolean): void {
   for (let i = 0; ; i++) {
     try {
       return renameFile(from, to);
     } catch (e) {
-      if (i >= RENAME_WAITS.length || !/^(?:EPERM|EACCES|EBUSY)$/.test(String((e as NodeJS.ErrnoException).code ?? ""))) throw e;
+      if (!retry || i >= RENAME_WAITS.length || !/^(?:EPERM|EACCES|EBUSY)$/.test(String((e as NodeJS.ErrnoException).code ?? ""))) throw e;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS[i]);
     }
   }
@@ -677,6 +678,11 @@ export class Ledger {
   private lost: { from: number; until: number } | null = null;
   /** The error code of the last save that failed ("" after a good one). */
   lastWriteError = "";
+  /**
+   * A save failed in this poll (after its retries): the next saves try once, so a held file costs about a second per poll,
+   * not per save. Still fail closed: a save that fails refuses its command. startPoll() clears it.
+   */
+  private failedThisPoll = false;
   constructor(
     private path: string,
     private max = RUNNER.ledgerMax,
@@ -726,6 +732,10 @@ export class Ledger {
   }
   has(id: string): boolean {
     return this.cmds.has(id);
+  }
+  /** A new poll begins (pollOnce): a save tries again for about a second if the file is held. */
+  startPoll(): void {
+    this.failedThisPoll = false;
   }
   /** Whether a recorded id was refused by the lost-record guard (it never ran). */
   wasRefused(id: string): boolean {
@@ -840,8 +850,9 @@ export class Ledger {
       } finally {
         closeSync(fd);
       }
-      renameRetry(tmp, this.path);
+      renameRetry(tmp, this.path, !this.failedThisPoll);
     } catch (e) {
+      this.failedThisPoll = true;
       this.lastWriteError = String((e as NodeJS.ErrnoException).code ?? "error").replace(/[^A-Z0-9_]/gi, "").slice(0, 20) || "error";
       try {
         unlinkSync(tmp);
@@ -851,6 +862,7 @@ export class Ledger {
       return false;
     }
     this.lastWriteError = "";
+    this.failedThisPoll = false;
     this.dirty = false;
     syncDir(dirname(this.path));
     return true;
@@ -1366,6 +1378,7 @@ function isRunnable(deps: RunnerDeps, note: NoteRecord, now: number): boolean {
  * oldest-first, in the order they were sent.
  */
 export async function pollOnce(deps: RunnerDeps): Promise<number> {
+  deps.ledger.startPoll();
   // Page through the namespace rather than reading one window: handled notes
   // stay until pruned, so a single window could hide pending ones forever.
   const pageSize = 100;
