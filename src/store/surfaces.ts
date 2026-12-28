@@ -11,6 +11,7 @@ import { passageCount } from "./passages.js";
 import { rejectionReasonCounts } from "./rejections.js";
 import { flagReasonCounts } from "./flags.js";
 import { evidenceCounts } from "./evidence.js";
+import { fileRefCounts } from "./file-refs.js";
 
 export interface EncryptionSurface {
   surface: string;
@@ -79,7 +80,7 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
   const copies = (s.constructor as typeof Store).preMigrationBackups(o.dbPath).length;
   // ponytail: an access-log preview is counted as sealed by its envelope prefix; a plain preview that happens to start "v2:" counts as sealed.
   const accessSealed = n("SELECT COUNT(*) AS c FROM access_log WHERE query <> '' AND (query LIKE 'v1:%' OR query LIKE 'v2:%')");
-  const [evidence, flags, rejections] = [evidenceCounts(s), flagReasonCounts(s), rejectionReasonCounts(s)];
+  const [evidence, flags, rejections, fileRefs] = [evidenceCounts(s), flagReasonCounts(s), rejectionReasonCounts(s), fileRefCounts(s)];
   return [
     counted("note bodies", s.encryptedCount(), plainBodies, key ? (plainBodies ? "some bodies were written before the key: monomem encrypt enable seals them" : "sealed with the key beside the database") : "no key: monomem encrypt enable"),
     never("note titles", notes, "never encrypted: search, listings and namespaces read them"),
@@ -102,6 +103,8 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     never("claim checks", s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'code_claims'").get() ? n("SELECT COUNT(*) AS c FROM code_claims") : 0, "checks a note carries (memory_save claims): repository path, file paths, check text and line hashes, never encrypted"),
     // 1.6 (PLAN D): memory_save evidence (store/evidence.ts); its side table exists only once a note was saved with evidence.
     ...(evidence ? [counted("observed evidence", evidence[0], evidence[1], "what a writer said it observed (memory_save evidence): sealed with the key; encrypt enable and disable seal and open the ones already there")] : []),
+    // Unreleased: the ids an import file named (receipt, task_id ...; store/file-refs.ts); its table exists once an import had any.
+    ...(fileRefs ? [counted("file references", fileRefs[0], fileRefs[1], "ids another system's file named for a note (receipt, task_id, request_id ...), an unverified claim: sealed with the key; encrypt enable and disable seal and open the ones already there")] : []),
     counted("flag reasons", flags[0], flags[1], "the one line an agent wrote when it flagged a note as looking wrong (or the linter label of a check --rescan hold): sealed with the key; encrypt enable and disable seal and open the ones already there"),
     // Unreleased: why a person rejected a held write (store/rejections.ts); its side table exists only after the first such reject.
     ...(rejections

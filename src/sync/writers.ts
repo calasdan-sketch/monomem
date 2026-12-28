@@ -5,6 +5,7 @@ import { cleanWriter } from "../actor.js";
 import { nameHoldsSecret, printable } from "../security.js";
 import { MAX_TAINT_NAMES, parseWriterRef } from "../trust.js";
 import type { NoteRecord } from "../store.js";
+import { isRefField } from "../store/file-refs.js";
 
 /** What a file (its header, its folder, its git history or the person importing it) says about its writers. */
 export interface WriterClaim {
@@ -94,6 +95,8 @@ function fieldIsUsed(key: string, v: unknown): boolean {
   if ([...DATE_FIELDS.created, ...DATE_FIELDS.updated].some((f) => f === key)) return typeof v === "string" && !Number.isNaN(Date.parse(v));
   if (key === "title") return (typeof v === "string" && v.trim() !== "") || typeof v === "number";
   if (key === "namespace" || key === "source") return typeof v === "string" && v.trim() !== "";
+  // receipt, task_id and the other reference ids: kept as the note's references (store/file-refs.ts), or left out as a secret.
+  if (isRefField(key, v)) return true;
   return key === "tags" || key === "sensitivity";
 }
 

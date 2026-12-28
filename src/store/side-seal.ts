@@ -1,6 +1,6 @@
 // `monomem encrypt enable` and `disable` for the side tables whose text is sealed at rest: the reasons given when a held
-// write was rejected (and the key of their hashes), the reasons agents gave when they flagged a note, and the evidence a
-// writer cited. Called by Store.encryptAll / decryptAll inside their write transaction, so it all happens with the note
+// write was rejected (and the key of their hashes), the reasons agents gave when they flagged a note, the evidence a
+// writer cited, and the reference ids an import file named (store/file-refs.ts). Called by Store.encryptAll / decryptAll inside their write transaction, so it all happens with the note
 // bodies or not at all.
 //
 // A value that does not open with the key at `disable` (damaged, or sealed with another key) would be lost for good once
@@ -14,10 +14,11 @@ import { ValidationError } from "../errors.js";
 import { sealRejections } from "./rejections.js";
 import { sealFlagReasons } from "./flags.js";
 import { sealEvidence } from "./evidence.js";
+import { sealFileRefs } from "./file-refs.js";
 
 /** A sealed value that did not open at `disable`: what it is, and how to replace it with `lost` (--drop-unreadable). */
 export interface Unopened {
-  what: "rejection reason" | "rejection hash key" | "flag reason" | "evidence list";
+  what: "rejection reason" | "rejection hash key" | "flag reason" | "evidence list" | "file reference list";
   drop: (lost: string) => void;
 }
 
@@ -36,6 +37,7 @@ export function sealSideTables(s: Store, key: Buffer, on: boolean, dropUnreadabl
   sealRejections(s, key, on, unopened);
   sealFlagReasons(s, key, on, unopened);
   sealEvidence(s, key, on, unopened);
+  sealFileRefs(s, key, on, unopened);
   if (!unopened.length) return;
   if (!dropUnreadable) {
     throw new ValidationError(

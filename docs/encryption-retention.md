@@ -20,10 +20,10 @@ monomem encrypt disable    # decrypt bodies and remove the key
 
 `encrypt disable` stops and changes nothing when something sealed does not open with the key
 (damaged, or sealed with another key), because it would be lost for good once the key is gone.
-For a note body the only way on is the right key. For a rejection reason, a flag reason or an
-evidence list you can also run `monomem encrypt disable --drop-unreadable`: each one that does not
-open is replaced with a line saying it was lost, and the audit log records how many. A note's text
-is never dropped.
+For a note body the only way on is the right key. For a rejection reason, a flag reason, an
+evidence list or a note's file references you can also run `monomem encrypt disable
+--drop-unreadable`: each one that does not open is replaced with a line saying it was lost (file
+references are removed), and the audit log records how many. A note's text is never dropped.
 
 ### What is protected, and what is not
 
@@ -56,6 +56,7 @@ name below is one line of that report:
 | **Passage index** (`passages_fts`, 1.6, off by default) | No — and never built with a key | With `passage_pooling` on, the words of each plain note body, cut into passages, for search. Pooling never runs on a store with a key, and `encrypt enable` drops this index in the same transaction that seals the bodies. Built with FTS5 secure-delete, so a deleted note's words leave it at once; `monomem scrub` rebuilds it |
 | **Change feed log** (`change_log`) | No | The titles of recent changes, kept for the change feed (`monomem activity`) and pruned after its retention period |
 | **Observed evidence** (`note_evidence`, 1.6) | Yes, when a key exists | What a writer said it observed for a note (`evidence` on `memory_save`): kinds and references such as `src/a.ts:12`, a command or a URL, after the secret redactor. `encrypt enable` / `disable` seal and open the ones already there. Removed when its note is deleted |
+| **File references** (`note_file_refs`, Unreleased) | Yes, when a key exists | The ids another system's file named for a note in its header (`receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision`), an unverified claim ([provenance.md](./provenance.md#import-and-export)). `encrypt enable` / `disable` seal and open the ones already there. Removed when its note is deleted |
 | **Flag reasons** (`note_flags`) | Yes, when a key exists | The one line an agent wrote when it flagged a note as looking wrong (`memory_review` action `flag`), or the linter label of a `check --rescan` hold, sealed and bound to its flag. `encrypt enable` / `disable` seal and open the ones already there. Who flagged it and when stay plain |
 | **Access log** | Yes, when a key exists | The redacted, 120-character preview of what each read asked for ([access-log.md](./access-log.md)) |
 | **Audit log** (`audit.log`) | No note text | Operations, ids, namespaces and byte counts only, by design |

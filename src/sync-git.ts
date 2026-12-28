@@ -430,6 +430,8 @@ export async function mergeVault(io: GitSyncIO, v: VaultRun): Promise<Buffer | n
   }
   const { Store } = await import("./store.js");
   const { importMarkdown, exportMarkdown } = await import("./sync.js");
+  const { refsLeftOutLine } = await import("./store/file-refs.js");
+  const { printable } = await import("./security.js");
   if (v.encrypt) mkdirSync(v.dataDir, { recursive: true, mode: 0o700 });
   const work = v.encrypt ? mkdtempSync(join(v.dataDir, ".sync-work-")) : v.vault;
   try {
@@ -463,6 +465,8 @@ export async function mergeVault(io: GitSyncIO, v: VaultRun): Promise<Buffer | n
       if (imp.disputes > 0) io.out(`  ${imp.disputes} of them: the newer text is live and the other one is held for you to pick (monomem review).`);
       for (const l of archiveLines(imp.archive)) io.out(`  ${l}`);
       if (imp.foreignHeld > 0) io.out(`  ${imp.foreignHeld} note(s) from other machines held for review (monomem review held list).`);
+      const refsLine = refsLeftOutLine(imp.refsLeftOut, printable);
+      if (refsLine) io.out(`  ${refsLine}`);
       if (c.rejected > 0) io.err(`  ${c.rejected} file(s) were rejected (see \`monomem import --dir\` for details).`);
     } finally {
       store.close();

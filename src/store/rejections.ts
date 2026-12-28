@@ -124,8 +124,8 @@ export function cleanReason(raw: unknown): { reason: string; cut: boolean } {
   }
   if (text) {
     const found = lintContent({ body: text, writer: REASON_WRITER });
-    const secret = found.find((f) => f.category === "secret" || f.category === "entropy");
-    if (secret) throw new ValidationError(`the reason looks like it holds a secret (${secret.label}), so nothing was rejected. Write the reason again without it.`);
+    const secret = secretOf(found);
+    if (secret) throw new ValidationError(`the reason looks like it holds a secret (${secret}), so nothing was rejected. Write the reason again without it.`);
     const order = found.find((f) => f.category === "injection" || f.category === "directive");
     if (order) {
       throw new ValidationError(
@@ -136,6 +136,15 @@ export function cleanReason(raw: unknown): { reason: string; cut: boolean } {
   const chars = Array.from(text);
   if (chars.length <= MAX_REJECT_REASON) return { reason: text, cut: false };
   return { reason: chars.slice(0, MAX_REJECT_REASON).join("").trimEnd(), cut: true };
+}
+
+const secretOf = (found: LintFinding[]): string | null => found.find((f) => f.category === "secret" || f.category === "entropy")?.label ?? null;
+/**
+ * The secret check a reason gets (a known key shape, this server's own key, a random-looking token): the finding's label,
+ * or null. Also used for the reference ids an import file carries (store/file-refs.ts).
+ */
+export function secretIn(text: string): string | null {
+  return secretOf(lintContent({ body: text, writer: REASON_WRITER }));
 }
 
 /** Whether this reject is a person's: the CLI at a real terminal (the typed-yes rule), or a dashboard opened from one. */

@@ -132,6 +132,7 @@ import * as conflictLinkOps from "./store/conflict-links.js";
 import * as evidenceOps from "./store/evidence.js";
 import * as rejectionOps from "./store/rejections.js";
 import * as sideSeal from "./store/side-seal.js";
+import * as fileRefOps from "./store/file-refs.js";
 import type { CodeChange, CodeChangedItem } from "./store/code-anchors.js";
 export type { CodeChange, CodeChangedItem };
 import type { FlaggedItem, NoteFlag } from "./store/flags.js";
@@ -837,6 +838,8 @@ export interface NoteRecord {
   basis?: "observed" | "inferred";
   evidence?: evidenceOps.EvidenceItem[];
   evidence_label?: string;
+  /** Unreleased: the ids its import file named (receipt, task_id ...; store/file-refs.ts), an unverified claim; with its label. */
+  file_refs?: fileRefOps.FileRefs; file_refs_label?: string;
 }
 
 /** The re-confirmation expiry settings (_meta; Store.confirmSettings). `set_at`: when the mode was last changed. */
@@ -2945,7 +2948,7 @@ export class Store {
       r.access_count += p.n;
       if (!r.last_accessed || p.at > r.last_accessed) r.last_accessed = p.at;
     }
-    return guardRecord(this.seal, row as never, evidenceOps.annotateEvidence(this, row, probationOps.annotateProbation(this, row, claimOps.annotateClaims(this, row, codeAnchorOps.annotateCodeChanged(this, row, flagOps.annotateFlags(this, row, this.annotateConfirmRules(row, annotateRetention(row, r))))))));
+    return guardRecord(this.seal, row as never, fileRefOps.annotateFileRefs(this, row, evidenceOps.annotateEvidence(this, row, probationOps.annotateProbation(this, row, claimOps.annotateClaims(this, row, codeAnchorOps.annotateCodeChanged(this, row, flagOps.annotateFlags(this, row, this.annotateConfirmRules(row, annotateRetention(row, r)))))))));
   }
 
   /**
@@ -5319,6 +5322,7 @@ export class Store {
                 }
               );
             this.restoreCaptureLinks(madeNote, note.files);
+            fileRefOps.keepFileRefs(this, madeNote.id, fileRefOps.fileRefsFrom((note as { file_refs?: unknown }).file_refs).refs); // an export's file_refs come back (a claim)
             created.push(madeNote);
             if (typeof note.id === "number") idMap.set(note.id, madeNote.id);
             if (typeof safe.superseded_by === "number" && note.archived_at) {

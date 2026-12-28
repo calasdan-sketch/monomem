@@ -19,6 +19,7 @@ whole truth: who sets each, when it changes, and whether a distrust rule or `not
 | `imported_written_by`, `imported_created_by` | what a file or payload **claimed** (for a folder of notes: its header, its folder, its git history or `--writer`) | the import (unverified) | only by a later folder import of the same file, which may fill in or correct it (the earlier name stays in the writer set) | adds to the writer set at import time (copied into `merged_from_writers`); the field itself is display only |
 | `source` | what the client says it is | the client (free text) | any edit | no (a claim) |
 | `imported_unverified` | did this note arrive **without** a verified attestation? (`true` or absent) | an import whose attestation was missing or failed (OneMemory 1.4.2) | never | no (a display flag; the claimed names are in the writer set) |
+| `file_refs`, `file_refs_label` | which ids did the **import file** give for itself? `receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision` (Unreleased) | a file import, from the file's header (unverified) | a later import of a file that has any (a file without them leaves them) | no: never used for trust, matching or search |
 
 ### Fields added in Monomem 1.4.0
 
@@ -117,6 +118,10 @@ can know.
   (who holds the note now). The dashboard shows `written_by`.
 - The "WHO WROTE THIS" block JSON-quotes every writer-controlled string in it (`source`, a token
   `created_by`, `imported_written_by`), so a claim cannot read as the server's own wording.
+- **References from the import file** (Unreleased): a note brought in from a file that names
+  another system's ids for it (see below) says so on `memory_read`, in the "WHO WROTE THIS" line,
+  in `monomem why` and in `monomem blame`:
+  `the import file said receipt "rcpt-9f31", attempt_id "attempt-003" (not checked by Monomem)`.
 
 ## Filtering: ignore yourself, distrust a client
 
@@ -147,6 +152,31 @@ A note made by merging duplicates is written by whoever ran the merge. Restoring
 unsigned backup flattens history: every note becomes the importer's, and the payload's claims are kept only as
 `imported_written_by`, so `not_written_by` hygiene is not meaningful on it. Restoring the database **file**
 (`monomem backup`) keeps everything.
+
+**References from the import file.** A file made by another system, such as an agent orchestrator,
+may name that system's own ids for it in its header instead of a writer:
+
+```
+---
+title: Draft prepared
+receipt: rcpt-9f31
+attempt_id: attempt-003
+task_id: task-2026-001
+revision: 2
+---
+```
+
+The other system keeps those ids in its own ledger, so they trace the note back there. A file
+import (`monomem import --dir`, with or without `--keep-files` or a writer option, and
+`sync --git`) keeps them on the note as `file_refs`: a claim of the file, which Monomem does not
+check, and never uses for trust, matching or search. Only these names are taken: `receipt`,
+`attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id` and `revision`; each a text or a whole
+number of at most 100 printable characters. A value that looks like a secret (the check a rejection
+reason gets: a receipt or a request id can be a real token) is left out, and the import report says
+which. An export carries them (header lines in Markdown, `file_refs` in JSON), and an import reads
+them back. They are sealed at rest when encryption is on. A file with references replaces the note's
+set; a file with none leaves it as it is. A file that was held for review gets them on the first
+import after you approve it.
 
 ## Limits (read these)
 
