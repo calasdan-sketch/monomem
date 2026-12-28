@@ -236,17 +236,20 @@ memory_held({ action: "list" })                 # admin scope
 memory_held({ action: "context", id: 3 })
 memory_held({ action: "approve", id: 3 })
 memory_held({ action: "keep_history", id: 3 })  # optional: by: <note id>
-memory_held({ action: "reject",  id: 3 })
+memory_held({ action: "reject",  id: 3 })       # optional: reason: "duplicates #12"
 
 monomem review held                # list (with a body preview)
 monomem review held show 3         # the held write, plus what was saved since
 monomem review held approve 3
 monomem review held keep-history 3 # optional: --by <note id>
-monomem review held reject 3
+monomem review held reject 3       # optional: --reason "duplicates #12"
 
 GET  /quarantine/3/context         # admin key
-POST /quarantine/3/approve | /quarantine/3/keep-history | /quarantine/3/reject
+POST /quarantine/3/approve | /quarantine/3/keep-history | /quarantine/3/reject   # reject takes {"reason": "..."}
 ```
+
+Every `monomem review held` command also works on a server on another machine: add `--server <url>` (see
+[Reviewing from another machine](#reviewing-from-another-machine)).
 
 The `memory_held` MCP tool (formerly `memory_quarantine`; not shown by default, turn it on with
 `MONOMEM_TOOLS=memory_held`) never returns the held text. `list`
@@ -302,6 +305,87 @@ with `monomem review held` (formerly `monomem quarantine`).
   existence oracle).
 - Approve, reject and hold decisions are written to the audit log (ids and
   namespaces only, never content).
+
+### Why it was rejected
+
+When you reject a held write you can say why, in one line: `--reason "..."` at the terminal, `reason` in
+`memory_held`, `{"reason": "..."}` on `POST /quarantine/:id/reject`, or the box on the dashboard's Held card. The
+reason is trimmed, control characters are taken out, and it is cut at 200 characters. It is checked like a note first,
+and nothing is rejected when it fails:
+
+- a reason that holds a secret is refused (a known key shape, this server's own key, or a random-looking token);
+- a reason that reads like an instruction to an agent is refused too (the same rules that hold a note for an injected
+  instruction or a directive, such as "ignore previous instructions" or `curl ... | sh`). Say plainly why instead:
+  "duplicates note 12", "the deploy target is wrong";
+- a reason that starts with `v3:` is refused (sealed text starts that way). Write "version 3: ..." instead.
+
+What is kept for each rejection: the note an edit was for, the namespace, the writer who tried, who rejected it,
+when, the reason, and a keyed hash of the rejected title and text. The rejected text is not kept, and neither is the
+title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace). Records older
+than 180 days are deleted by the hourly sweep. Deleting a note deletes its records. With encryption on, the reason is
+sealed (a column says so, never the first letters), and `monomem encrypt enable` and `disable` seal and open the ones
+already there. If one does not open at `disable`, nothing changes and you are told the choices: keep encryption on, or
+run `monomem encrypt disable --drop-unreadable` in a terminal ([encryption-retention.md](./encryption-retention.md)).
+
+The hash is an HMAC with a random key of this store's own, kept in the database. With encryption off that key is in
+the database in plain text, so someone who can read the database file can check a guess about a rejected text (hash
+the guess, compare). With encryption on the key is sealed with the encryption key, so a copy of the database alone is
+not enough: they also need the key file. A change whose title or text holds a secret or a password (the linter's secret
+rules) is never hashed, so no record lets anyone test guesses at one. Such a change sent again is not matched; the
+linter finds the same secret in it and holds or refuses it as its policy says (by default it refuses it).
+
+Who rejected it is said with the reason. "A person" means the command line run in a terminal (the same check as the
+typed yes, which a pseudo-terminal also passes), or a dashboard opened with `monomem open` from a terminal. The command
+line run from a script or an agent's shell tool is named `cli (not checked to be a person)`. An admin key over REST and
+an admin MCP connection are named too, marked the same way, because the server cannot tell a person from a script.
+
+Where agents see it:
+
+- `memory_read` and `memory_search` add `rejected_before` to a note that had edits rejected, newest 3 first:
+  `rejected before: an edit by claude on 2026-12-20, reason by a person: "duplicates #12"`.
+- The writer's own catch-up (`held_decided.reasons`) and session start say who rejected it and why, next to the count.
+- The exact same change sent again is held again, not stored. That is an edit of the same note, or a new note with the
+  same title and text in the same namespace. The reply's message says when and by whom it was rejected; the reason
+  itself is only in the `rejected_before.reason` field (MCP and REST), never in the message. The match is exact: change
+  one letter and it is a new write, judged as usual. A change of tags or source only is not matched. A write from the
+  command line (any `monomem` command, also one a script runs) is never held this way. A reply that carries a reason
+  starts with the untrusted-content notice (MCP), or has `security_notice` (REST), as a read of a note does.
+
+The reason is shown as data: after the name of who wrote it, in double quotes, with every quotation mark inside it
+turned into `'`, so it cannot close the quotes or pass for a label. Rejects from before this change, and the ones
+Monomem makes itself (a newer version of the same file or sync note takes the held one's place), have no record. The
+table is added by the first reject that has one, with no schema change, so an older Monomem still opens the database.
+
+### Reviewing from another machine
+
+`monomem review held` works on the database of the computer it runs on. To review a server somewhere else without
+logging in to it, add `--server <url>` to any of its commands:
+
+```
+read -rs MONOMEM_ADMIN_TOKEN && export MONOMEM_ADMIN_TOKEN   # paste the server's admin key (not shown, not kept in history)
+#   Windows PowerShell 5.1 and PowerShell 7 (paste the key at the prompt; it is not shown and not kept in history):
+#   $env:MONOMEM_ADMIN_TOKEN = (New-Object System.Net.NetworkCredential("", (Read-Host -AsSecureString "Admin key"))).Password
+monomem review held --server https://memory.example.net
+monomem review held show 3 --server https://memory.example.net
+monomem review held reject 3 --reason "duplicates #12" --server https://memory.example.net
+```
+
+- The key is read from `MONOMEM_ADMIN_TOKEN` only, never from the command line, so it stays out of your shell history.
+  Do not type it in a command (`export MONOMEM_ADMIN_TOKEN=...` lands in history too): use a hidden prompt as above.
+  Use the server's main key or a key made with `monomem keys add <name> --admin` on that server. It is sent to that
+  server and nowhere else.
+- The key must be plain printable characters with no space or line break; anything else is refused before a request
+  is sent, without printing it.
+- `https://` only. Plain `http://` is refused unless the host is `localhost`, `127.0.0.1` or `::1`. A redirect is
+  refused too. The certificate is checked as for any https site.
+- The output is the same as on the server itself, except that the next-step hints add `--server <url>`, so a copied
+  command acts on that server and not on this computer. Everything the server sends is printed as plain text: no
+  terminal control code gets through. `approve` and `keep-history` still need you at a terminal to type yes.
+- A server that runs an older Monomem (without the routes this uses) is named as such: `show`, `approve` and
+  `keep-history` say so and change nothing. `reject --reason` still rejects there, and warns that the reason was not
+  confirmed (an older server does not keep it).
+- The server's REST rules apply: keeping outside content as history is refused over REST, so do that one on the server.
+  A reason sent this way is recorded under the admin key's name.
 
 ### Approve-first namespaces
 

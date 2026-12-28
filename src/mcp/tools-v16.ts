@@ -219,6 +219,7 @@ function specs(nsActive: boolean): Spec[] {
       shape: {
         action: z.enum(["list", "context", "approve", "keep_history", "reject"]).optional().describe("list (default), context, approve, keep_history or reject."),
         id: num().optional().describe("Held write id; every action but list needs it."),
+        reason: z.string().optional().describe("reject: why, one line; agents that read the note see it."),
       },
     },
     {

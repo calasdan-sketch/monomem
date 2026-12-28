@@ -43,6 +43,8 @@ export interface BlameRow {
   created_at: string;
   created_by: string;
   created_by_kind: string;
+  /** What its import file said about it (receipt, task_id ...): a claim Monomem did not check. */
+  file_refs?: string;
   written_by: string;
   updated_at: string;
   source: string;
@@ -108,6 +110,8 @@ export function blameRow(store: Store, raw: NoteRecord, shown: ReadonlySet<numbe
     created_at: n.created_at,
     created_by: printable(creator, 100),
     created_by_kind: writerKind(creator, claimed),
+    // The ids its import file named (store/file-refs.ts): a claim, "the import file said ... (not checked by Monomem)".
+    ...(n.file_refs_label ? { file_refs: printable(n.file_refs_label, 900) } : {}),
     written_by: printable(n.written_by, 100),
     updated_at: n.updated_at,
     source: printable(n.source || "", 100),
@@ -154,7 +158,7 @@ export function renderBlame(b: Blame, query: string): string {
   for (const r of b.rows) {
     const lc = r.last_change ? `${day(r.last_change.at)} ${r.last_change.by}${r.last_change.reason ? ` (${r.last_change.reason})` : ""}` : "none recorded";
     const by = r.created_by === r.written_by ? r.created_by || "unknown" : `${r.created_by || "unknown"}, last ${r.written_by || "unknown"}`;
-    lines.push(`#${r.id} ${r.title} | ${day(r.created_at)} | ${by}${r.source ? ` via ${r.source}` : ""}${r.session_id ? ` (session ${r.session_id})` : ""} | ${r.versions} (${r.versions_kept} kept) | ${lc} | ${stateWords(r)}`);
+    lines.push(`#${r.id} ${r.title} | ${day(r.created_at)} | ${by}${r.source ? ` via ${r.source}` : ""}${r.session_id ? ` (session ${r.session_id})` : ""}${r.file_refs ? `; ${r.file_refs}` : ""} | ${r.versions} (${r.versions_kept} kept) | ${lc} | ${stateWords(r)}`);
   }
   lines.push(b.note);
   return lines.join("\n");

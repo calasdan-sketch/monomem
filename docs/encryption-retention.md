@@ -18,6 +18,15 @@ monomem encrypt status     # on/off, key path, encrypted note count
 monomem encrypt disable    # decrypt bodies and remove the key
 ```
 
+`encrypt disable` stops and changes nothing when something sealed does not open with the key
+(damaged, or sealed with another key), because it would be lost for good once the key is gone.
+For a note body the only way on is the right key. A rejection reason, a flag reason, an evidence
+list or a note's file references that does not open cannot be saved by another key file either,
+because one key file has to open them together with the notes. So the choices are: keep encryption
+on (they stay as they are), or run `monomem encrypt disable --drop-unreadable` in a terminal and
+type yes. Each one that does not open is then replaced with a line saying it was lost (file
+references are removed), and the audit log records how many. A note's text is never dropped.
+
 ### What is protected, and what is not
 
 This is the part most tools omit, so read it before enabling. `monomem encrypt status --surfaces` (1.5.0) prints this
@@ -34,6 +43,7 @@ name below is one line of that report:
 | Access counters | No | Ranking input; not sensitive |
 | **Old versions** (`note_history`) | Body: yes, when a key exists | Earlier versions of an edited note. The body is sealed like a note body; the old title and tags stay plain |
 | **Held writes** (table `quarantine`) | Yes, when a key exists | Title, body and tags of a write waiting for approval are all sealed, bound to their queue row |
+| **Rejection reasons** (`held_rejections`) | Yes, when a key exists | The one line written when a held write was rejected, sealed and bound to its row; `encrypt enable` / `disable` seal and open the ones already there (a column says which are sealed, so a plain reason is never taken for a sealed one). Kept with it, plain: the note an edit was for, the namespace, who wrote the held write, who rejected it, when, and a keyed hash of the rejected title and text (the rejected text itself is not kept, and no hash is made of a title or text that holds a secret or a password). The hash key is this store's own: in plain text in the database without a key, so a reader of the file can check a guess; sealed with the key when encryption is on. At most 20 per note, deleted after 180 days and with the note ([memory-linter.md](./memory-linter.md#why-it-was-rejected)) |
 | **Embeddings** (`note_vectors`) | No | Vectors are stored unencrypted, and with `MONOMEM_EMBEDDINGS=on` the **decrypted body is sent to your embeddings endpoint** when a note is embedded. Leave semantic search off if that matters |
 | **Captured prompts and tool output** (`capture_events`) | Yes, when a key exists | The raw events the capture hooks record (kept 7 days). Events recorded before the key existed are sealed by `encrypt enable` |
 | **Captured titles and tags** (automatic capture) | Kept out of them (1.5.0) | With a key present, a captured note gets a fixed title ("Decision (sealed)", "Session 2026-11-14"), the sentence it was built from goes into the sealed body, and no `obs.concept:<word>` tags are made. Notes captured **before** the key existed, or by a version before 1.5.0, keep their old titles and tags: `encrypt enable` seals bodies, it does not rewrite titles |
@@ -47,7 +57,9 @@ name below is one line of that report:
 | **Body search index** (in memory, 1.5.0) | Not on disk | While encryption is on, each Monomem process that searches (the servers build it at start) holds an index of every body's words, decrypted, in RAM only. Monomem never writes it to the database, the WAL or a temp file. The operating system **can** page it to swap or a hibernation file, and a crash dump can contain it. The session-start hook never builds the body index; it uses a running Monomem server's index for this store if there is one, else it matches titles and tags. `MONOMEM_BODY_INDEX=off` turns it off. See below |
 | **Passage index** (`passages_fts`, 1.6, off by default) | No — and never built with a key | With `passage_pooling` on, the words of each plain note body, cut into passages, for search. Pooling never runs on a store with a key, and `encrypt enable` drops this index in the same transaction that seals the bodies. Built with FTS5 secure-delete, so a deleted note's words leave it at once; `monomem scrub` rebuilds it |
 | **Change feed log** (`change_log`) | No | The titles of recent changes, kept for the change feed (`monomem activity`) and pruned after its retention period |
-| **Observed evidence** (`note_evidence`, 1.6) | Yes, when a key exists | What a writer said it observed for a note (`evidence` on `memory_save`): kinds and references such as `src/a.ts:12`, a command or a URL, after the secret redactor. Evidence saved before the key stays plain. Removed when its note is deleted |
+| **Observed evidence** (`note_evidence`, 1.6) | Yes, when a key exists | What a writer said it observed for a note (`evidence` on `memory_save`): kinds and references such as `src/a.ts:12`, a command or a URL, after the secret redactor. `encrypt enable` / `disable` seal and open the ones already there. Removed when its note is deleted |
+| **File references** (`note_file_refs`, Unreleased) | Yes, when a key exists | The ids another system's file named for a note in its header (`receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision`), an unverified claim ([provenance.md](./provenance.md#import-and-export)). `encrypt enable` / `disable` seal and open the ones already there. Removed when its note is deleted |
+| **Flag reasons** (`note_flags`) | Yes, when a key exists | The one line an agent wrote when it flagged a note as looking wrong (`memory_review` action `flag`), or the linter label of a `check --rescan` hold, sealed and bound to its flag. `encrypt enable` / `disable` seal and open the ones already there. Who flagged it and when stay plain |
 | **Access log** | Yes, when a key exists | The redacted, 120-character preview of what each read asked for ([access-log.md](./access-log.md)) |
 | **Audit log** (`audit.log`) | No note text | Operations, ids, namespaces and byte counts only, by design |
 | **Server log** (`server.log`, `start --log`) | No note text | Paths, ports and error messages; Monomem writes no note text there, but the file itself is plain |

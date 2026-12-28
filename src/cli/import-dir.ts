@@ -117,6 +117,9 @@ async function vault(store: import("../store.js").Store, dir: string, flags: Fla
   }
   if (deeper > 0) console.log(`${plural(deeper, ".md file")} in deeper folders ${deeper === 1 ? "was" : "were"} not read: this command reads the folder and one level below it. --keep-files reads every level.`);
   if (r.foreignHeld > 0) console.log(`${r.foreignHeld} note(s) from other machines held for review (monomem review held list).`);
+  const { refsLeftOutLine } = await import("../store/file-refs.js");
+  const refsLine = refsLeftOutLine(r.refsLeftOut, printable);
+  if (refsLine) console.log(refsLine);
   if (r.disputes > 0) console.log(`${r.disputes} note(s) had two different edits: the newer text is live and the other one is held for you to pick (monomem review).`);
   const { archiveLines } = await import("../sync-git.js");
   for (const l of archiveLines(r.archive)) console.log(l);
@@ -161,6 +164,9 @@ async function folder(store: import("../store.js").Store, dir: string, flags: Fl
   if (r.writersLeftOut > 0) console.log(`${plural(r.writersLeftOut, "file")} had more writers than a note keeps; the oldest were left out (never one on your distrust list).`);
   if (r.writersAdded > 0) console.log(`${plural(r.writersAdded, "note")} already here ${dry ? "would get" : "got"} a writer's name or a corrected one.`);
   if (r.tagsLeftOut > 0) console.log(`${plural(r.tagsLeftOut, "tag")} left out: "reviewed", "task" and the like are marks that only you or Monomem set.`);
+  const { refsLeftOutLine } = await import("../store/file-refs.js");
+  const refsLine = refsLeftOutLine(r.refsLeftOut, printable);
+  if (refsLine) console.log(refsLine);
   if (r.shallowHistory) console.log("This git clone has only part of its history (a shallow clone), so older files may carry the wrong name. `git fetch --unshallow` gets the rest.");
   const no = r.notRead;
   if (no.files > 0) console.log(`${plural(no.files, "other file")} not read: only .md files are.`);

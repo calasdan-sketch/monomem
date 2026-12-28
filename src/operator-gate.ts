@@ -33,10 +33,12 @@ export async function gateOutside(store: import("./store.js").Store, ids: number
  * a pseudo-terminal can pass it (SECURITY.md).
  */
 /** Why the gate asks (R1-22 L2): most commands lower protection; a confirm is a person vouching for a note. */
-export type GateReason = "lowers-protection" | "person-confirm";
+export type GateReason = "lowers-protection" | "person-confirm" | "replaces-data" | "setup-step";
 const REASON: Record<GateReason, { refused: string; prompt: string }> = {
   "lowers-protection": { refused: "lowers this store's protection", prompt: "lowers protection" },
   "person-confirm": { refused: "is recorded as a person's confirm", prompt: "is recorded as your confirm" },
+  "replaces-data": { refused: "replaces data for good", prompt: "replaces data for good" },
+  "setup-step": { refused: "is a setup step for a person", prompt: "is a setup step" },
 };
 
 export async function requireOperator(what: string, precheck?: () => void, reason: GateReason = "lowers-protection"): Promise<void> {

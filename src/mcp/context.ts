@@ -17,6 +17,7 @@ import { withWhenBase, WriterFilterArgs, splitIgnored, ignoredRefusal, withField
 import { toolProfile, readOnlyMode, READ_ONLY_TOOLS, newName, NEW_TOOLS, withToolHints, type ToolProfile } from "./tool-names.js";
 import { SERVER_INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from "./instructions.js";
 import { withComputer } from "../sync/marks.js";
+import { withRejectedBefore } from "../store/rejections.js";
 import { SEEN_TOOLS, collectSeenRevs } from "./seen-revs.js";
 import { buildInstructions } from "./briefing.js";
 import { inboxLine, markCaughtUp, newInboxState } from "./inbox.js";
@@ -53,7 +54,8 @@ export function mcpContext(store: Store, scope: Scope, opts: ServerNamespaceOpts
   const has = (name: string): boolean => oldCallable(name);
   /** A note for a read reply: staleness, a readable date and (R2-01) the dispute marker, computed inside the caller's request. */
   // Device sync: a note that came from another computer says which one (from_computer), on every MCP read.
-  const withWhen = (n: NoteRecord) => withComputer(store, withDisputes(store, withWhenBase(n) as NoteRecord));
+  // An edit of the note that a person rejected adds `rejected_before` lines (store/rejections.ts): who tried, when, the reason.
+  const withWhen = (n: NoteRecord) => withRejectedBefore(store, withComputer(store, withDisputes(store, withWhenBase(n) as NoteRecord)));
   const registerRaw = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (name: unknown, cfg: unknown, handler: unknown) => {
     // Every registered tool's name and description is sent to the model on

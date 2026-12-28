@@ -81,6 +81,7 @@ import {
   type NoteRecord,
 } from "./store.js";
 import { HEADER_LINE, claimNames, fieldKey, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
+import { FILE_REF_KEYS, fileRefsFrom, keepFileRefs, leftOutOf, type FileRefKey, type RefLeftOut } from "./store/file-refs.js";
 import { folderMapKey, readFolderMap } from "./sync/folder-map.js";
 import { printable } from "./security.js";
 import { addWriterClaims } from "./store/writer-claims.js";
@@ -305,6 +306,8 @@ export function renderNoteFile(
   // note with such a name has the line, so other files are byte-identical to before.
   const touched = touchedNames(note, String(fm.origin_writer), extra.foreign === true, d ? touchedBy(d) : []);
   if (touched.length) lines.push(`touched_by: ${JSON.stringify(touched)}`);
+  // The ids an import file named (store/file-refs.ts), so they come back with the file. Only a note with them has the lines.
+  for (const k of FILE_REF_KEYS) if (note.file_refs?.[k] !== undefined) lines.push(`${k}: ${JSON.stringify(note.file_refs[k])}`);
   // Written only for a note the trust policy hides from agents (export --include-distrusted).
   if (extra.distrusted) lines.push("distrusted: true");
   // Written only by the daily plain copy (plain-copy.ts): a note from outside content that no person confirmed.
@@ -715,6 +718,8 @@ export interface ImportResult {
   headerAdded: number;
   /** Those among them that name no writer (stamped with the importer, nothing else known). */
   noWriter: number;
+  /** Reference ids (receipt, request_id ...) left out of a file's references: not an id, or looked like a secret. */
+  refsLeftOut: Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }>;
 }
 
 /**
@@ -736,6 +741,7 @@ export async function importMarkdown(
   let foreignHeld = 0;
   let headerAdded = 0;
   let noWriter = 0;
+  const refsLeftOut: ImportResult["refsLeftOut"] = [];
   const conflictsDir = join(dir, ".conflicts");
   const saveConflict = (name: string, text: string): string => {
     const p = join(conflictsDir, name);
@@ -787,6 +793,9 @@ export async function importMarkdown(
       continue;
     }
     const { fm } = parsed;
+    // The ids the file names for itself (receipt, task_id ...): a claim, kept with the note it becomes or already is.
+    const fileRefs = fileRefsFrom(fm);
+    refsLeftOut.push(...leftOutOf(rel, fileRefs));
     if (!isOurFile(parsed)) {
       const kept = keptAsIs[rel.split(sep).join("/")];
       if (kept) {
@@ -875,6 +884,7 @@ export async function importMarkdown(
           return;
         }
         const replaced = dropStale();
+        keepFileRefs(store, n.id, fileRefs.refs);
         await maybeEmbed(store, n);
         remember(n.id, contentHash(n));
         carryPin(n);
@@ -925,10 +935,13 @@ export async function importMarkdown(
         }
       );
       store.restoreCaptureLinks(n, fm.files);
+      // Kept before the file is written back below, which then carries them (a header without them would read as none).
+      keepFileRefs(store, n.id, fileRefs.refs);
       // A hand-written file, or one restoring a note deleted here (which
       // got a new id), gets the note's identity written back, so the next
       // import updates this note instead of creating it again. A note from another origin was linked above, atomically with it.
-      if (!(hasIdentity && origin !== self)) safeWrite(dir, file, renderNoteFile(n, { origin: self, id: n.id }, { files: store.noteFiles([n.id]).get(n.id) }));
+      const withRefs = Object.keys(fileRefs.refs).length ? { ...n, file_refs: fileRefs.refs } : n;
+      if (!(hasIdentity && origin !== self)) safeWrite(dir, file, renderNoteFile(withRefs, { origin: self, id: n.id }, { files: store.noteFiles([n.id]).get(n.id) }));
       return n;
     };
 
@@ -967,6 +980,7 @@ export async function importMarkdown(
       carryPin(local); // metadata, not content: applies whichever side's text wins below
       if (localHash === fileHash) {
         remember(local.id, localHash);
+        if (!dry) keepFileRefs(store, local.id, fileRefs.refs); // the same text: the file may still give (other) references
         // Same text, but the other computer may know another name behind it. A pinned note is left as the person pinned it.
         // So is a note of this store: whoever changed its text elsewhere is learned with that text (applyFile).
         if (!dry && foreign && !local.pinned && claim?.names.length) addWriterClaims(store, local.id, { names: claim.names });
@@ -1043,5 +1057,5 @@ export async function importMarkdown(
   } as Record<ImportAction, number>;
   for (const e of entries) counts[e.action]++;
   if (!dry && JSON.stringify([...handled]) !== handledBefore) writeHandled(store, handled);
-  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter };
+  return { dir, entries, counts, foreignHeld, archive, disputes, headerAdded, noWriter, refsLeftOut };
 }

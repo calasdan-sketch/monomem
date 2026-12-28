@@ -97,15 +97,36 @@ setx MONOMEM_RUNNER_SECRET "a-long-random-string-you-keep-private"
 `data/runner-allow.json` and edit it. Start with one harmless action and add
 more once you trust it. An empty file means nothing is allowed.
 
-**3. Start it** (from your clone of the repo).
+**3. Make its record** (from your clone of the repo, in a terminal; you can
+skip this step).
 
 ```
 npm run build
+npm run runner -- init
+```
+
+This writes an empty `data/runner-seen.json`. Type `yes` when it asks. The
+runner cannot know what ran before the record existed, so for six minutes
+from then it refuses any command sent before then or in the minute after
+(the same rule as after a lost record: see
+[Which commands have been handled](#which-commands-have-been-handled)). Do
+it a few minutes before the first start and the first start refuses
+nothing. It is safe to run at any time, also after a record was lost. It
+does nothing if the record is there, and it refuses while the runner is
+running.
+
+**4. Start it.**
+
+```
 npm run runner
 ```
 
 To have it running all the time, use `scripts\install-runner-task.ps1`
 (above). Only one copy can run at once — a second one sees the lock and exits.
+
+If you skip step 3, the first start has no record of past commands, so for
+six minutes it refuses any command sent before it started or in the minute
+after. Wait a minute before you send the first one.
 
 ## Sending a command from your phone
 
@@ -205,6 +226,41 @@ This matters more than it sounds. If the PC loses power halfway through, the
 note stays on `running` forever — so you can tell "it is still working" from
 "it died mid-job" from "it never heard me", all from your phone.
 
+## Did it run?
+
+Every signed result also says it plainly, for a phone or a script to read
+without parsing the reason: `ran` is `yes`, `no` or `maybe`.
+
+- `yes`: it ran to its end (whatever its exit code).
+- `no`: it did not run, and this command id never will on this PC. A copy of
+  the same command is refused.
+- `maybe`: anything else. It may have run part way, or before a restart, or
+  it may still run once. Do not just send it again: look at its first result,
+  or at the PC.
+
+When a new command would be refused for the same reason until some time,
+`resend_after` gives that time. Every field a result had before is still
+there, so an older phone page reads it as before.
+
+| `status` | When | `ran` | `resend_after` |
+| --- | --- | --- | --- |
+| `running` | It has started and not finished. If it stays the last word, the PC stopped while it ran. | `maybe` | |
+| `ok` | It ended with exit code 0. `__actions` answered. | `yes` | |
+| `failed` | It ended with another exit code. | `yes` | |
+| `failed` | The program could not be started (missing, not runnable). | `no` | |
+| `timed_out` | It was stopped at its time limit. | `maybe` | |
+| `error` | Its result could not be stored (for example its output looked like a key): `ran` says what that result said. | as the result | |
+| `refused` | The allowlist does not allow it, or not with these values. | `no` | |
+| `refused` | The record of what ran is full. Its id is kept, so it takes a slot too. | `no` | when an id makes room for one more |
+| `refused` | The record was lost at start. It may have run just before the restart. | `maybe` | the start plus one minute |
+| `refused` | The record could not be saved. A restart before a save works could still run it once. | `maybe` | when it can no longer run |
+| `rejected` | It is too old, or its time is not a time. | `no` | |
+| `rejected` | It is dated more than a minute ahead of this PC's clock. Its id is kept (up to a day ahead), so a copy is refused, but if the record is later lost a copy could run once its time comes. | `maybe` | when it can no longer run |
+| `rejected` | A copy of a command id this PC has already handled. Its first result says what happened. | `maybe` | |
+
+A note that fails the signature check gets no result at all: answering it
+would let anyone with a store token plant results.
+
 ## Knowing it's actually listening
 
 Each runner keeps its own note in the `runner` namespace called **runner
@@ -300,6 +356,63 @@ what is new, not anything in the store, so someone with a store token cannot
 stop a command by marking it `claimed`. (The `claimed` tag is still added as
 a hint for you and for cleanup.)
 
+**How long a command id is kept.** A command passes the freshness check
+until its issued time plus the freshness window
+(`MONOMEM_RUNNER_FRESHNESS_MS`, five minutes). Until then a copy of it still
+checks out, so forgetting its id would let it run twice. The record keeps
+each id one minute longer than that, as a safety margin. It stores each
+command's issued time and works the end out with the settings in force, so
+raising the freshness window later keeps old ids longer too.
+
+The record holds 5,000 ids. Past that it drops ids whose time is up, oldest
+first. If every id it holds could still pass the check, the runner refuses
+new commands and says why in their result note. It never forgets an id
+early. That only happens when the flood limits are loosened a lot
+(`MONOMEM_RUNNER_MAX_PER_WINDOW` or `MONOMEM_RUNNER_MAX_PER_POLL` raised,
+`MONOMEM_RUNNER_WINDOW_MS` or `MONOMEM_RUNNER_POLL_MS` lowered) or the
+freshness window is raised a lot. Approved command tasks are recorded too.
+A task is already single-use in the store, so the record keeps a task's id
+even past 5,000 instead of refusing the task.
+
+**If the record cannot be saved.** The record is written to a new file, flushed
+to disk, then put in place of the old one, so a crash never leaves half a
+file. When a virus scanner, an indexer or a sync tool holds
+`data/runner-seen.json` for a moment, the runner tries again for about a
+second (once per poll: if that fails, the rest of the poll does not wait
+again). If the save still fails (the file stays held, or the disk is full),
+the command is not run, and neither is an approved command task: the result
+says why. The command's id is kept as refused, so a copy of it does not run,
+and it is written down with the next save that works. Until then only the
+running runner knows it, so a restart could still run that command once
+while it is fresh. That is why its result says to send it again only after
+the time it names (by default six minutes after it was sent), when it can no
+longer run. A refused task must be queued and approved again.
+
+**If the record is lost.** The result notes in the store do not stop a
+re-run: the runner never reads them back, and a store token can delete them.
+So when `data/runner-seen.json` is missing or cannot be read at start, the
+runner refuses, for six minutes (one freshness window plus a minute), every
+command sent before it started or within a minute after. A command that ran
+just before the restart was sent before then, even one dated a minute ahead
+of this PC's clock, and it is too old to run by the time the six minutes end.
+Each refused command gets a result note that says why and when to send it
+again, and its id is kept, so a copy of it is refused too. The rule is
+written into the new record, so a second restart within those six minutes
+keeps it. If the clock was wrong when the rule was written (it ends more than
+six minutes from now), the rule starts again from now instead. A first
+start has no record either, so it begins the same way.
+`npm run runner -- init` writes a record that starts the same rule at the
+moment it runs, so it cannot switch the rule off. Nothing in the store can
+stand in for the record: a store token can delete notes, so a store with no
+note about a command proves nothing.
+
+**Where the history is.** The record only stops a command from running twice.
+It is not a history. What ran, and when, is in the audit log (`audit.log`:
+`runner.exec`, `runner.refuse`, `runner.replay`, `runner.reject`; rotated by
+size, `MONOMEM_AUDIT_MAX_BYTES` and `MONOMEM_AUDIT_KEEP`) and in the result
+notes in the `results` namespace, kept 30 days by default
+(`MONOMEM_RUNNER_RETENTION_DAYS`).
+
 If you run more than one runner against the same store, address commands
 with `--target` / the page's "Target machine" field. An untargeted command
 may be run by every runner that sees it.
@@ -321,23 +434,27 @@ do not grow forever. Unclaimed commands are never pruned, however old.
 
 ## Settings
 
+A number setting must be a whole number in its range (milliseconds where the
+name ends in `_MS`). A value such as `5min` stops the runner at start, with
+the name of the setting; it is never used.
+
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `MONOMEM_RUNNER_SECRET` | *(required)* | Signing secret. No secret, no start. |
 | `MONOMEM_RUNNER_ALLOW` | *(file)* | Allowlist as JSON, instead of the file. |
 | `MONOMEM_RUNNER_NAMESPACE` | `commands` | Where it looks for commands. |
 | `MONOMEM_RUNNER_RESULTS_NAMESPACE` | `results` | Where answers are written. |
-| `MONOMEM_RUNNER_POLL_MS` | `30000` | How often it checks. |
-| `MONOMEM_RUNNER_FRESHNESS_MS` | `300000` | How old a command may be. |
-| `MONOMEM_RUNNER_TIMEOUT_MS` | `120000` | Hard limit on any one command. |
-| `MONOMEM_RUNNER_HEARTBEAT_MS` | `180000` | Heartbeat refresh. |
-| `MONOMEM_RUNNER_MAX_PER_POLL` | `10` | Commands run per poll; the rest wait. |
-| `MONOMEM_RUNNER_MAX_PER_WINDOW` | `60` | Flood ceiling per window. |
-| `MONOMEM_RUNNER_WINDOW_MS` | `600000` | Length of that window. |
-| `MONOMEM_RUNNER_MAX_REJECTS_PER_POLL` | `200` | Unverified notes examined per poll. |
+| `MONOMEM_RUNNER_POLL_MS` | `30000` | How often it checks (1000 - 3600000). |
+| `MONOMEM_RUNNER_FRESHNESS_MS` | `300000` | How old a command may be (5000 - 3600000). |
+| `MONOMEM_RUNNER_TIMEOUT_MS` | `120000` | Hard limit on any one command (1000 - 86400000). |
+| `MONOMEM_RUNNER_HEARTBEAT_MS` | `180000` | Heartbeat refresh (1000 - 86400000). |
+| `MONOMEM_RUNNER_MAX_PER_POLL` | `10` | Commands run per poll; the rest wait (1 - 10000). |
+| `MONOMEM_RUNNER_MAX_PER_WINDOW` | `60` | Flood ceiling per window (1 - 1000000). |
+| `MONOMEM_RUNNER_WINDOW_MS` | `600000` | Length of that window (1000 - 86400000). |
+| `MONOMEM_RUNNER_MAX_REJECTS_PER_POLL` | `200` | Unverified notes examined per poll (1 - 100000). |
 | `MONOMEM_ENABLE_SIGN_PAGE` | *(off)* | Set to `1` on the **API** process to serve `/sign`. |
-| `MONOMEM_RUNNER_RETENTION_DAYS` | `30` | Delete handled notes older than this. `0` keeps everything. |
-| `MONOMEM_RUNNER_PRUNE_EVERY_MS` | `3600000` | Minimum gap between cleanup sweeps. |
+| `MONOMEM_RUNNER_RETENTION_DAYS` | `30` | Delete handled notes older than this. `0` keeps everything (0 - 36500). |
+| `MONOMEM_RUNNER_PRUNE_EVERY_MS` | `3600000` | Minimum gap between cleanup sweeps (1000 - 604800000). |
 | `MONOMEM_RUNNER_STALE_SECONDS` | `600` | Heartbeat age after which `memory_tasks` action `runner` reports the runner stale (30 s - 7 d, and never less than three beat intervals). Set on the **API/MCP** process. |
 | `MONOMEM_RUNNER_ID` | machine name | This runner's name, matched against a command's `target`. |
 
@@ -355,6 +472,15 @@ do not grow forever. Unclaimed commands are never pruned, however old.
   [Is the PC asleep? Commands waiting](#is-the-pc-asleep-commands-waiting).
 - It runs commands as whatever user starts it. Do not start it as an
   administrator unless an allowlisted action genuinely needs that.
+- After a lost record, commands sent in the first minute after the restart are
+  refused too (one that ran just before it could carry such a time), so send
+  them again after that minute.
+- One case is left after a lost record. If this PC's clock was also set back
+  by more than a minute at the restart, a command it ran by the old time is
+  not refused. Once the clock reaches the time on that command, a copy of it
+  posted by a store-token holder can run again. That needs the record lost,
+  the clock moved back and a copied command. Keep the PC's clock set
+  automatically.
 - The child's environment is trimmed (variables whose names look like secrets, tokens, passwords,
   `_AUTH`, DSNs, connection strings, `SSH_AUTH_SOCK`, `GPG_AGENT*`, `MONOMEM_HOME` / `ONEMEMORY_HOME`, and
   any value of the form `scheme://user:pass@...` are removed), but that is not a sandbox: a command runs

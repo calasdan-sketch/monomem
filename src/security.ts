@@ -87,7 +87,10 @@ export function provenanceBanner(payload: unknown, maxLines = 25): string {
         const q = (v: unknown, max: number): string => JSON.stringify(oneLine(v, max));
         const src = oneLine(o.source, 60);
         const made = typeof o.created_by === "string" && o.created_by && o.created_by !== o.written_by ? `; first written by ${describeCreator(o.created_by)}` : "";
-        const claim = typeof o.imported_written_by === "string" && o.imported_written_by ? `; import claimed ${q(o.imported_written_by, 60)} (unverified)` : "";
+        const claim =
+          (typeof o.imported_written_by === "string" && o.imported_written_by ? `; import claimed ${q(o.imported_written_by, 60)} (unverified)` : "") +
+          // The ids an import file named (store/file-refs.ts): already one line, every value JSON-quoted; capped like the rest.
+          (typeof o.file_refs_label === "string" && o.file_refs_label ? `; ${oneLine(o.file_refs_label, 900)}` : "");
         const unverified = o.imported_unverified === true ? "; imported WITHOUT a verified attestation (any writer names it carries are only claims)" : "";
         const att =
           typeof o.attested_writer === "string" && o.attested_writer

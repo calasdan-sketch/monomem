@@ -12,8 +12,8 @@ tooling you switch on yourself:
 - `MONOMEM_TOOLS=all` over stdio: 13 tools, 15,439 characters (about 3,860 tokens). `memory_held`, `memory_rollback`
   and `memory_trust` stay hidden on a local connection unless you set `MONOMEM_STDIO_ADMIN_TOOLS=1`, because a local
   connection has no app key and nobody deliberately gave the agent those powers.
-- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,677 characters (about
-  4,669 tokens). The 37 tools of 1.5 were 64,501 characters.
+- With an admin app key over HTTP, or with `MONOMEM_STDIO_ADMIN_TOOLS=1`: all 16 tools, 18,777 characters (about
+  4,694 tokens). The 37 tools of 1.5 were 64,501 characters.
 - Or name only the ones you want: `MONOMEM_TOOLS=memory_sessions,memory_held`.
 
 Every tool states all four behaviour hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`: the store is local, so open-world is always false), a title, and a description on every parameter. `node scripts/grade-tools.mjs` scores each tool 0-100 on those and similar checks (our own lint, not a third-party grade); a test fails any tool below 95.
@@ -46,7 +46,7 @@ repository.
 | `memory_history` | admin | action `list` (earlier versions), `restore` (put one back as a new version), `purge` (forget them) | `memory_history`, `memory_restore_version`, `memory_history_purge` |
 | `memory_rollback` | admin | undo what one writer did since a time, or (`note`) one note and what was built on it ([what-a-note-touched.md](./what-a-note-touched.md)): preview, then confirm with the one-time code (operator-only: off over stdio unless `MONOMEM_STDIO_ADMIN_TOOLS=1`) | `memory_rollback` |
 | `memory_tidy` | admin | action `candidates`, `merge`, `rebuild_edges`: near-duplicates and similarity-graph upkeep | `memory_consolidation_candidates`, `memory_consolidate`, `memory_rebuild_edges` |
-| `memory_held` | admin | review writes the safety check held: list, context, approve, keep_history, reject | `memory_quarantine` |
+| `memory_held` | admin | review writes the safety check held: list, context, approve, keep_history, reject (with an optional one-line `reason`) | `memory_quarantine` |
 | `memory_usage` | read | action `stats` (totals, most-read, never-read, stale), `receipt` (which notes a session start showed and why), `why` (why a note is where it is; titles only, never the text; `touched: true`, admin: who read it and what was built on it), `health` (the `monomem check` warnings, each with a sentence to paste to your agent; read-only, admin connection only: [install-with-your-agent.md](./install-with-your-agent.md#fix-it-with-your-agent)) | `memory_stats`, `memory_receipt`, `memory_why` |
 | `memory_sessions` | read / write | action `list`, `handoff` (leave a handoff), `index` (compact rows), `timeline` (what happened around one) | `session_list`, `session_handoff`, `memory_index`, `memory_timeline` |
 | `memory_tasks` | read / write / admin | shared task board: `list`, `get`, `put`, `claim` (a lease, compare-and-swap), `approve` (admin: let the PC's runner run a command task), `runner` (is the runner listening; [RUNNER.md](https://github.com/calasdan-sketch/monomem/blob/main/docs/RUNNER.md)) | `task_put` / `_get` / `_list` / `_claim` / `_approve`, `runner_status` |
@@ -81,7 +81,7 @@ monomem export --format md --dir ~/memory     monomem import --dir ~/memory
 monomem export --format json [--attest] --out a.json     monomem import --file a.json [--require-attestation]
 monomem replace --old 12 --title "..." --body "..."   # replace a note: shows what you would lose, asks you to type the count
 monomem replace undo <id>     monomem history <id>     monomem history restore <id> <version>     monomem history purge <id>
-monomem review held [list | approve <id> | reject <id>]     monomem review [duplicates | conflicts | code | facts]
+monomem review held [list | approve <id> | reject <id> [--reason "..."]] [--server <url>]     monomem review [duplicates | conflicts | code | facts]
 monomem approve-first [<namespace> on|off | --all on|off]   # hold every agent write (one namespace, or all) for your approval
 monomem pin [<id>]     monomem unpin <id>     # agents can read a pinned note; only this command line can change it
 monomem rollback --writer stdio:cursor --since 2h [--include-conflicts]   # undo one writer's changes (preview, then confirm)

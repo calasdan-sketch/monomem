@@ -1,6 +1,7 @@
 // What `monomem import --file` and POST /import say about a file, beyond "Imported N": notes with no text, trust marks that were
 // removed, and progress for a big file. Plain words, because the person running it may never have seen the file's format.
 import { describeTrustStripped, type TrustStripped } from "./import-trust.js";
+import { LEFT_OUT_WHY, fileRefsFrom } from "./store/file-refs.js";
 
 /** Field names people use for the text of a note when they write the file by hand. */
 const BODY_ALIASES = ["content", "text", "note", "notes", "message", "description", "markdown", "contents", "value", "data", "details"];
@@ -11,11 +12,19 @@ export class ImportShape {
   empty = 0;
   /** Other field -> how many empty-bodied notes carry it. */
   alt: Record<string, number> = {};
+  /** Reference ids in `file_refs` left out (store/file-refs.ts): looked like secrets, or not ids. */
+  refsSecret = 0;
+  refsNotId = 0;
 
   observe(note: unknown): void {
     if (!note || typeof note !== "object") return;
     const o = note as Record<string, unknown>;
     this.total++;
+    if (o.file_refs !== undefined) {
+      const r = fileRefsFrom(o.file_refs);
+      this.refsSecret += r.secrets.length;
+      this.refsNotId += r.notIds.length;
+    }
     if (typeof o.body === "string" && o.body.trim()) return;
     this.empty++;
     for (const f of BODY_ALIASES) if (typeof o[f] === "string" && (o[f] as string).trim()) this.alt[f] = (this.alt[f] ?? 0) + 1;
@@ -27,12 +36,15 @@ export class ImportShape {
 
   /** One sentence per problem, in plain words. */
   warnings(): string[] {
-    if (!this.empty) return [];
+    const n = this.refsSecret + this.refsNotId;
+    const why = [this.refsSecret ? `${this.refsSecret} looked like ${this.refsSecret === 1 ? "a secret" : "secrets"}` : "", this.refsNotId ? `${this.refsNotId} ${this.refsNotId === 1 ? "was not an id" : "were not ids"} (${LEFT_OUT_WHY["not an id"].replace(/^not an id: /, "")})` : ""];
+    const refs = n ? [`${n} reference id${n === 1 ? "" : "s"} in "file_refs" (receipt, request_id and the like) ${n === 1 ? "was" : "were"} left out: ${why.filter(Boolean).join("; ")}.`] : [];
+    if (!this.empty) return refs;
     const found = Object.keys(this.alt);
     const hint = found.length
       ? ` These notes have text in "${found.join('", "')}" instead. Monomem reads the text of a note from a field named "body": rename it and import again (notes already imported are skipped, not doubled).`
       : ` Monomem reads the text of a note from a field named "body" (a note is {"title": "...", "body": "..."}).`;
-    return [`${this.empty} of ${this.total} note${this.total === 1 ? " has" : "s have"} no "body" text, so ${this.empty === 1 ? "it was" : "they were"} saved with a title only.${hint}`];
+    return [`${this.empty} of ${this.total} note${this.total === 1 ? " has" : "s have"} no "body" text, so ${this.empty === 1 ? "it was" : "they were"} saved with a title only.${hint}`, ...refs];
   }
 }
 

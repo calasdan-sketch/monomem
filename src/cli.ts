@@ -1762,7 +1762,7 @@ async function encryptCmd(): Promise<void> {
   const [action] = process.argv.slice(3);
 
   if (action !== "enable" && action !== "status" && action !== "disable") {
-    console.error("Usage: monomem encrypt <enable|status [--surfaces] [--json]|disable>");
+    console.error("Usage: monomem encrypt <enable|status [--surfaces] [--json]|disable [--drop-unreadable]>");
     process.exit(1);
   }
   const refusal = (await import("./cli/encrypt-args.js")).unknownEncryptArgs(action, process.argv.slice(4));
@@ -1853,10 +1853,14 @@ async function encryptCmd(): Promise<void> {
   const keyFile = crypto.keyPath(keyDir);
   const aside = `${keyFile}.disabling-${process.pid}`;
   let moved = false;
+  // Replacing values that do not open is for good: a person at a terminal, with a typed yes (store/side-seal.ts).
+  const drop = process.argv.includes("--drop-unreadable");
+  if (drop) await requireOperator("Replacing the reasons, evidence and file references that do not open with a line saying they were lost", undefined, "replaces-data");
   const store = new Store(DB_PATH);
   let decrypted: number;
   try {
     decrypted = store.decryptAll(key, {
+      dropUnreadable: drop, // reasons, evidence and file references that do not open (store/side-seal.ts)
       beforeCommit: () => {
         renameSync(keyFile, aside);
         moved = true;

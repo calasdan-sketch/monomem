@@ -25,6 +25,7 @@ import { addWriterClaims, capClaim, forgetHeld, heldOutcome, holdIsFrom, mergeHe
 import { contentHash } from "../sync-hash.js";
 import { folderMapKey, readFolderMap, type FolderMapEntry as Entry } from "../sync/folder-map.js";
 import { claimOf, hasField, headerClaim, headerDate, type WriterClaim } from "../sync/writers.js";
+import { fileRefsFrom, keepFileRefs, leftOutOf, type FileRefKey, type FileRefs, type RefLeftOut } from "../store/file-refs.js";
 import { CONFLICT_COPY, fileContent, isOurFile, isPlainCopyFile, parseNoteFile, PLAIN_COPY_FILE } from "../sync.js";
 import { ORIGIN_DECLARED, ORIGIN_PREFIX } from "../taint.js";
 import { gitPathKey, gitWriters } from "./git-writers.js";
@@ -77,6 +78,8 @@ export interface FolderResult {
   writersLeftOut: number;
   /** Too many notes to link to similar ones on the way: `monomem tidy edges` does it. */
   notLinked?: true;
+  /** Reference ids (receipt, request_id ...) left out of a file's references: not an id, or looked like a secret. */
+  refsLeftOut: Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }>;
   /** --writer-field: no file had that field. */
   fieldNotFound?: true;
   /** `--writer-from git` in a shallow clone: the names come from part of the history. */
@@ -187,6 +190,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
   };
 
   const entries: FolderEntry[] = found.unreadable.map((p) => ({ file: relOf(p) || ".", action: "rejected" as const, detail: "this folder cannot be read" }));
+  const refsLeftOut: FolderResult["refsLeftOut"] = [];
   const writers = Object.create(null) as Record<string, number>;
   let [noWriter, writersAdded, tagsLeftOut, otherNamespace, writersLeftOut, heldNow, fieldSeen] = [0, 0, 0, 0, 0, 0, false];
   const notLinked = found.files.length > MAX_LINKED_INLINE;
@@ -224,8 +228,10 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     const rel = relOf(file);
     let claim: WriterClaim | null = null;
     let note: NoteRecord | null = null; // the note this file already is
+    let refs: FileRefs = {}; // the ids the file names for itself (receipt, task_id ...): a claim, kept with its note
     const push = (action: FolderAction, extra: { id?: number; detail?: string } = {}): void => {
       entries.push({ file: rel, action, ...(extra.id ? { id: extra.id } : {}), ...(extra.detail ? { detail: extra.detail } : {}), ...(claim ? { claimedWriter: claim.writer } : {}) });
+      if (!dry && extra.id && (action === "created" || action === "updated" || action === "unchanged")) keepFileRefs(store, extra.id, refs);
       if (action === "skipped" || action === "rejected") return;
       if (claim) writers[claim.writer] = (writers[claim.writer] ?? 0) + 1;
       else if (!note?.imported_written_by) noWriter++;
@@ -241,6 +247,9 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     const { fm } = parsed;
     if (isPlainCopyFile(parsed) && fm.origin === store.storeId()) return push("skipped", { detail: PLAIN_COPY_FILE });
     if (isOurFile(parsed)) return push("skipped", { detail: "it already has a Monomem header (from an export or a plain `import --dir`); plain `monomem import --dir` reads it" });
+    const fromFile = fileRefsFrom(fm);
+    refs = fromFile.refs;
+    refsLeftOut.push(...leftOutOf(rel, fromFile));
 
     const folders = rel.split("/").slice(0, -1);
     const byFolder = opts.writerFrom === "folder" ? claimOf([folders.shift() ?? ""]) : null;
@@ -447,7 +456,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
   const counts: Record<FolderAction, number> = { created: 0, updated: 0, unchanged: 0, skipped: 0, conflict: 0, quarantined: 0, rejected: 0 };
   for (const e of entries) counts[e.action]++;
   return {
-    dir, entries, counts, writers, noWriter, writersAdded, tagsLeftOut, otherNamespace, writersLeftOut, notRead: found.notRead,
+    dir, entries, counts, writers, noWriter, writersAdded, tagsLeftOut, otherNamespace, writersLeftOut, refsLeftOut, notRead: found.notRead,
     ...(notLinked && counts.created ? { notLinked: true as const } : {}),
     ...(opts.writerField && !fieldSeen && found.files.length ? { fieldNotFound: true as const } : {}),
     ...(git?.shallow ? { shallowHistory: true as const } : {}),

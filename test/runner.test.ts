@@ -44,6 +44,15 @@ function results(store: Store): NoteRecord[] {
   return store.list({ namespace: RUNNER.resultsNamespace, limit: 100 }).notes;
 }
 
+/**
+ * The record of a runner that has run before: it reads fine, so there is no start-up guard. With no file (a first start or
+ * a lost record) every command sent before the start or in the minute after it is refused; runner-ledger.test.ts owns that.
+ */
+function readyLedger(p: string): Ledger {
+  writeFileSync(p, JSON.stringify({ cmds: [], notes: [] }));
+  return new Ledger(p);
+}
+
 describe("signature gate", () => {
   test("a correctly signed command verifies", () => {
     const cmd = buildCommand(SECRET, "echo", {});
@@ -214,7 +223,7 @@ describe("claiming and replay", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     store.close();
@@ -267,7 +276,7 @@ describe("end to end through the store", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-e2e-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     store.close();
@@ -393,7 +402,7 @@ describe("queue fairness under a backlog", () => {
     // first command behind the 120 that follow it.
     const store = new Store(":memory:");
     const dir = mkdtempSync(join(tmpdir(), "runner-backlog-"));
-    const ledger = new Ledger(join(dir, "seen.json"));
+    const ledger = readyLedger(join(dir, "seen.json"));
     const allow: Allowlist = { status: { file: "echo", args: ["ok"] } };
 
     const first = buildCommand(SECRET, "status", {});
@@ -425,7 +434,7 @@ describe("result lifecycle (round 2)", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-r2-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     store.close();
@@ -477,7 +486,7 @@ describe("flood control (round 2)", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-flood-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     store.close();
@@ -618,7 +627,7 @@ describe("round 3 fixes", () => {
   test("a command addressed to THIS machine still runs", async () => {
     const store = new Store(":memory:");
     const dir = mkdtempSync(join(tmpdir(), "runner-target2-"));
-    const ledger = new Ledger(join(dir, "seen.json"));
+    const ledger = readyLedger(join(dir, "seen.json"));
     const allow: Allowlist = { status: { file: "echo", args: ["ok"] } };
 
     post(store, JSON.stringify(buildCommand(SECRET, "status", {}, "WORKSTATION-1")));

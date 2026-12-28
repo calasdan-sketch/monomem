@@ -4,7 +4,8 @@
 import { ServerResponse } from "node:http";
 import { Store, ValidationError, QuarantinedError, StaleWriteError, WriterPausedError, NoteUnreadableError } from "../store.js";
 import { RECEIPT_CHECK, type WriteReceipt } from "../store/write-receipt.js";
-import { LIMITS, printable } from "../security.js";
+import { rejectedBeforeMessage } from "../store/rejections.js";
+import { LIMITS, UNTRUSTED_BANNER, printable } from "../security.js";
 import { type Scope, PROJECT_ROOT } from "../config.js";
 import { assetsRoot } from "../self.js";
 import { readFileSync } from "node:fs";
@@ -99,7 +100,7 @@ export function requiredScope(method: string | undefined, path: string): Scope {
   if (method === "POST" && path === "/sweep-expired") return "admin";
   // The quality view lists titles from every writer, and approving a held write is the linter's human gate.
   if (path === "/audit" || path === "/insights") return "admin";
-  if (path === "/quality" || path === "/quarantine" || /^\/quarantine\/\d+\/(approve|reject|keep-history|context)$/.test(path)) return "admin";
+  if (path === "/quality" || path === "/quarantine" || /^\/quarantine\/\d+(\/(approve|reject|keep-history|context))?$/.test(path)) return "admin";
   // Approve-first is the switch in front of an agent's own writes: reading or flipping it is admin, like the queue itself.
   if (path === "/approve-first") return "admin";
   // Pins and rollback are operator switches, like approve-first.
@@ -131,7 +132,7 @@ export const PUT_READ_ONLY_FIELDS = [
   "status", "superseded_by", "superseded_at", "superseded_by_writer", "access_count", "last_accessed", "expires_at", "archived_at",
   "pinned", "session_id", "obs_type", "stale", "ageDays", "staleWarning", "unreadable", "encrypted", "neighbors", "history", "files", "score", "breakdown",
   "grandfathered_at", "approved_at", "approved_by", "confirmed_at", "confirmed_by", "confirmed_kind", "confirmed_rev", "unconfirmed", "unconfirmed_label", "expired", "expired_label", "built_on_distrusted", "built_on_distrusted_label", "disputed", "disputed_label", "flagged", "flagged_label", "code_changed", "code_changed_label", "claims_failed", "claims_label", "restated_by", "restated_label", "corroboration", "echo_of", "echo_label",
-  "new_writer", "new_writer_label", "basis", "evidence", "evidence_label",
+  "new_writer", "new_writer_label", "basis", "evidence", "evidence_label", "file_refs", "file_refs_label",
 ];
 /** A 400 message naming the unknown top-level fields of a note body, or null when there are none. */
 export function unknownNoteFields(body: unknown, allowed: readonly string[], ignored: readonly string[] = []): string | null {
@@ -149,6 +150,10 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
       quarantined: {
         id: e.quarantineId,
         reasons: e.findings,
+        // A change that was rejected before: when and by whom in the message; the reason only in rejected_before.reason,
+        // which is someone's own words, so the reply then carries the untrusted-content notice (as a 409 with note text does).
+        ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore, message: rejectedBeforeMessage(e.rejectedBefore) } : {}),
+        ...(e.rejectedBefore?.reason ? { security_notice: UNTRUSTED_BANNER.trim() } : {}),
         next: "The write was held, not lost. An administrator can approve or reject it in the dashboard, or with: monomem review held list",
       },
       ...r,

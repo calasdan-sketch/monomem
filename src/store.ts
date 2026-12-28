@@ -130,6 +130,9 @@ import * as claimOps from "./claims.js";
 import * as probationOps from "./store/probation.js";
 import * as conflictLinkOps from "./store/conflict-links.js";
 import * as evidenceOps from "./store/evidence.js";
+import * as rejectionOps from "./store/rejections.js";
+import * as sideSeal from "./store/side-seal.js";
+import * as fileRefOps from "./store/file-refs.js";
 import type { CodeChange, CodeChangedItem } from "./store/code-anchors.js";
 export type { CodeChange, CodeChangedItem };
 import type { FlaggedItem, NoteFlag } from "./store/flags.js";
@@ -835,6 +838,8 @@ export interface NoteRecord {
   basis?: "observed" | "inferred";
   evidence?: evidenceOps.EvidenceItem[];
   evidence_label?: string;
+  /** Unreleased: the ids its import file named (receipt, task_id ...; store/file-refs.ts), an unverified claim; with its label. */
+  file_refs?: fileRefOps.FileRefs; file_refs_label?: string;
 }
 
 /** The re-confirmation expiry settings (_meta; Store.confirmSettings). `set_at`: when the mode was last changed. */
@@ -2539,8 +2544,11 @@ export class Store {
     const sensitivity = this.labelForNew(input.sensitivity);
     const findings = lintFor(input, opts.lint ?? "full");
     const linted = applyLintPolicy(findings, opts);
-    if ((opts.holdForApproval || !isOperatorWrite(opts.lint ?? "full")) && this.isApproveFirst(input.namespace?.trim() || DEFAULT_NAMESPACE)) findings.push(APPROVAL_FINDING);
-    if (linted === "quarantine" || findings.includes(APPROVAL_FINDING)) {
+    const agentWrite = opts.holdForApproval || !isOperatorWrite(opts.lint ?? "full");
+    if (agentWrite && this.isApproveFirst(input.namespace?.trim() || DEFAULT_NAMESPACE)) findings.push(APPROVAL_FINDING);
+    // A new note a person already rejected (same namespace, same keyed hash of title and text) is held again, with the reason.
+    const before = rejectionOps.holdIfRejected(this, agentWrite, { op: "create", namespace: input.namespace?.trim() || DEFAULT_NAMESPACE, title: input.title, body: input.body ?? "" }, findings);
+    if (linted === "quarantine" || findings.includes(APPROVAL_FINDING) || before) {
       const qid = this.quarantineWrite({
         op: "create",
         sensitivity,
@@ -2562,7 +2570,7 @@ export class Store {
           names: [...(opts.mergedFromWriters ?? []), ...(opts.attestedWriter && opts.attestedBy ? [opts.attestedWriter, `${opts.attestedBy}/${opts.attestedWriter}`] : [])],
         },
       });
-      throw new QuarantinedError(qid, findings);
+      throw new QuarantinedError(qid, findings, before ?? undefined);
     }
     const now = new Date().toISOString();
     // Backdate support (consolidation + import/restore): honor an explicit
@@ -2940,7 +2948,7 @@ export class Store {
       r.access_count += p.n;
       if (!r.last_accessed || p.at > r.last_accessed) r.last_accessed = p.at;
     }
-    return guardRecord(this.seal, row as never, evidenceOps.annotateEvidence(this, row, probationOps.annotateProbation(this, row, claimOps.annotateClaims(this, row, codeAnchorOps.annotateCodeChanged(this, row, flagOps.annotateFlags(this, row, this.annotateConfirmRules(row, annotateRetention(row, r))))))));
+    return guardRecord(this.seal, row as never, fileRefOps.annotateFileRefs(this, row, evidenceOps.annotateEvidence(this, row, probationOps.annotateProbation(this, row, claimOps.annotateClaims(this, row, codeAnchorOps.annotateCodeChanged(this, row, flagOps.annotateFlags(this, row, this.annotateConfirmRules(row, annotateRetention(row, r)))))))));
   }
 
   /**
@@ -3377,14 +3385,17 @@ export class Store {
       }
     }
     const movedTo = patch.namespace?.trim();
+    const agentWrite = opts.holdForApproval || !isOperatorWrite(opts.lint ?? "full");
     if (
-      (opts.holdForApproval || !isOperatorWrite(opts.lint ?? "full")) &&
+      agentWrite &&
       (Object.keys(changed).length > 0 || (movedTo && movedTo !== existing.namespace)) &&
       (this.isApproveFirst(existing.namespace) || (movedTo !== undefined && movedTo !== "" && this.isApproveFirst(movedTo)))
     ) {
       findings.push(APPROVAL_FINDING);
     }
-    if (linted === "quarantine" || findings.includes(APPROVAL_FINDING)) {
+    // An edit a person already rejected (the same keyed hash of the title and text it changes, as the linter counts) is held again.
+    const before = rejectionOps.holdIfRejected(this, agentWrite, { op: "update", targetId: id, title: changed.title ?? null, body: changed.body ?? null }, findings);
+    if (linted === "quarantine" || findings.includes(APPROVAL_FINDING) || before) {
       const nsTrimQ = patch.namespace?.trim();
       const qid = this.quarantineWrite({
         op: "update",
@@ -3407,7 +3418,7 @@ export class Store {
         syncIdentity: opts.syncIdentity,
         claims: { names: opts.alsoTouchedBy },
       });
-      throw new QuarantinedError(qid, findings);
+      throw new QuarantinedError(qid, findings, before ?? undefined);
     }
 
     const nsTrim = patch.namespace?.trim();
@@ -3703,7 +3714,7 @@ export class Store {
       }
     }
     this.sweepCaptureEvents(now, namespaces);
-    if (!namespaces) this.sweepAccessLog(now); // retention is store-wide: only the unscoped (hourly) sweep runs it
+    if (!namespaces) { this.sweepAccessLog(now); rejectionOps.pruneRejections(this, now); } // store-wide retention: only the unscoped (hourly) sweep runs these
     this.sweepDecay(now, namespaces);
     this.dropArchivedVectors();
     return n;
@@ -4447,6 +4458,7 @@ export class Store {
       this.sealHistory(key);
       this.sealCaptureEvents(key);
       this.sealAccessLog(key, true);
+      sideSeal.sealSideTables(this, key, true); // rejection reasons and their hash key, flag reasons, evidence (store/side-seal.ts)
       scrubPassages(this); // pooling never runs with a key: drop its plain passage index (store/passages.ts)
       this.commitTx();
     } catch (e) {
@@ -4604,9 +4616,9 @@ export class Store {
    * whole transaction rolls back. `beforeCommit` runs under the write lock
    * just before COMMIT; the CLI uses it to move the key file aside so no
    * concurrent server can seal a new body with a key that is about to vanish.
-   * Returns the number of notes decrypted.
+   * Returns the number of notes decrypted. Side tables and `dropUnreadable`: store/side-seal.ts.
    */
-  decryptAll(key: Buffer, hooks: { beforeCommit?: () => void } = {}): number {
+  decryptAll(key: Buffer, hooks: { beforeCommit?: () => void; dropUnreadable?: boolean } = {}): number {
     const sel = this.db.prepare(
       "SELECT id, namespace, body_enc FROM notes WHERE body_enc IS NOT NULL AND id > ? ORDER BY id LIMIT 500"
     );
@@ -4630,6 +4642,7 @@ export class Store {
       this.unsealHistory(key);
       this.unsealCaptureEvents(key);
       this.sealAccessLog(key, false);
+      sideSeal.sealSideTables(this, key, false, hooks.dropUnreadable); // opened before the key file goes; one that does not open stops it
       hooks.beforeCommit?.();
       this.commitTx();
     } catch (e) {
@@ -5309,6 +5322,7 @@ export class Store {
                 }
               );
             this.restoreCaptureLinks(madeNote, note.files);
+            fileRefOps.keepFileRefs(this, madeNote.id, fileRefOps.fileRefsFrom((note as { file_refs?: unknown }).file_refs).refs); // an export's file_refs come back (a claim)
             created.push(madeNote);
             if (typeof note.id === "number") idMap.set(note.id, madeNote.id);
             if (typeof safe.superseded_by === "number" && note.archived_at) {
@@ -8085,9 +8099,14 @@ export class Store {
     return quarantineOps.keepQuarantineAsHistory(this, id, byId);
   }
 
-  /** Discard a quarantined write. Returns false when no such entry. */
-  rejectQuarantine(id: number): boolean {
-    return quarantineOps.rejectQuarantine(this, id);
+  /** Discard a quarantined write (false: no such entry). A person's reject passes `decision`: see store/rejections.ts. */
+  rejectQuarantine(id: number, decision?: rejectionOps.RejectDecision): boolean {
+    return quarantineOps.rejectQuarantine(this, id, decision);
+  }
+
+  /** @internal HMAC-SHA256 (hex) of `text` with this store's feed key, under `domain`: an equality check, not a password hash (store/rejections.ts never hashes text with a secret). */
+  keyedHash(domain: string, text: string): string {
+    return createHmac("sha256", this.feedKey()).update(`${domain}\n${text}`, "utf8").digest("hex");
   }
 
   // --- Plain-file sync identity (v7) ---------------------------------------

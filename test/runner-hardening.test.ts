@@ -38,6 +38,11 @@ function post(store: Store, body: string, tags: string[] = []): NoteRecord {
 function results(store: Store): NoteRecord[] {
   return store.list({ namespace: RUNNER.resultsNamespace, limit: 500 }).notes;
 }
+/** A record that reads fine (a runner that has run before): no start-up guard. runner-ledger.test.ts owns the guard. */
+function readyLedger(p: string): Ledger {
+  writeFileSync(p, JSON.stringify({ cmds: [], notes: [] }));
+  return new Ledger(p);
+}
 
 describe("finding 1: junk cannot spend the flood budget", () => {
   let store: Store;
@@ -47,7 +52,7 @@ describe("finding 1: junk cannot spend the flood budget", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-h1-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     (RUNNER as { maxRejectsPerPoll: number }).maxRejectsPerPoll = prevRejects;
@@ -95,7 +100,7 @@ describe("finding 2: claims, results and heartbeat are not forgeable", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     dir = mkdtempSync(join(tmpdir(), "runner-h2-"));
-    ledger = new Ledger(join(dir, "seen.json"));
+    ledger = readyLedger(join(dir, "seen.json"));
   });
   afterEach(() => {
     store.close();

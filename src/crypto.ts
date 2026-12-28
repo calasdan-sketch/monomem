@@ -73,6 +73,16 @@ export function decryptV3(envelope: string, key: Buffer | null, aad: string): st
   return decrypt(ENC_PREFIX_V2 + envelope.slice(ENC_PREFIX_V3.length), key, aad);
 }
 
+/** `v3:` + a 12-byte IV, a 16-byte tag and the ciphertext, each in base64: the shape encryptV3 writes, nothing else. */
+const V3_SHAPE = /^v3:[A-Za-z0-9+/]{16}:[A-Za-z0-9+/]{22}==:(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/**
+ * Whether `v` has the exact shape of a sealed value (encryptV3). Side tables with no sealed column use it, so a plain text
+ * that only starts with "v3:" ("v3: the old API") is not taken for a sealed one. It says nothing about whether it opens.
+ */
+export function isV3Envelope(v: unknown): v is string {
+  return typeof v === "string" && V3_SHAPE.test(v);
+}
+
 /** The AAD that binds a sealed capture-spool line (capture.ts) to its spool id, so a line moved under another id does not open. */
 export function spoolAad(spoolId: string): string {
   return `spool|${spoolId}`;

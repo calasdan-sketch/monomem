@@ -11,6 +11,7 @@ const ALLOWED = new Map([
   ["src/lint-model.ts", 1], // optional local-model second opinion on a note (loopback only unless MONOMEM_LINT_MODEL_ALLOW_REMOTE=1)
   ["src/hook.ts", 1],
   ["src/runner-sign.ts", 1],
+  ["src/cli/held-remote.ts", 1], // `monomem review held --server <url>` (typed only): that server's held-write routes, with MONOMEM_ADMIN_TOKEN; https (http for loopback only), no redirects
   ["src/ui/js-core.ts", 2], // browser-side fetches to the server that served the page (the API calls, and the one-time sign-in code)
   ["src/cli.ts", 1], // `monomem backup restore`: is my own server up? (127.0.0.1 only)
   ["src/embeddings-offer.ts", 1], // `monomem setup`: does a local Ollama have nomic-embed-text? (127.0.0.1:11434 only)

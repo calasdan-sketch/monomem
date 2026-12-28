@@ -6,12 +6,14 @@
 // is saved (the old evidence may no longer back the changed text).
 // With `facts-need-evidence on`, an agent's confirm of a note that carries facts and has no evidence does not count.
 // Storage: its own side table `note_evidence` (+ a delete trigger), made on the first write that carries evidence; the items are
-// sealed at rest when encryption is on and pass through the secret redactor first. No schema bump.
+// sealed at rest when encryption is on (`encrypt enable` / `disable` seal and open the ones already there) and pass through
+// the secret redactor first. Plain items are a JSON list, so they never look like sealed text. No schema bump.
 // Free functions over the Store. Imports `type { Store }` only.
 
 import type { NoteRecord, NoteRow, Store } from "../store.js";
 import { ValidationError } from "../errors.js";
-import { ENC_PREFIX_V3, decryptV3, encryptV3 } from "../crypto.js";
+import { decryptV3, encryptV3, isV3Envelope } from "../crypto.js";
+import type { Unopened } from "./side-seal.js";
 import { redactSecrets } from "../redact.js";
 import { printable } from "../security.js";
 
@@ -76,12 +78,43 @@ export function evidenceOf(s: Store, noteId: number, rev: number): EvidenceItem[
   if (!anyEvidence(s)) return undefined;
   const r = s.db.prepare("SELECT items FROM note_evidence WHERE note_id = ? AND note_rev = ?").get(noteId, rev) as { items: string } | undefined;
   if (!r) return undefined;
+  const key = isV3Envelope(r.items) ? s.readKey() : null;
   try {
-    const json = r.items.startsWith(ENC_PREFIX_V3) ? decryptV3(r.items, s.readKey(), aad(noteId, rev)) : r.items;
+    const json = isV3Envelope(r.items) ? decryptV3(r.items, key, aad(noteId, rev)) : r.items;
     return JSON.parse(json) as EvidenceItem[];
   } catch {
-    return [{ kind: "output", ref: "[evidence sealed: the key is missing]" }];
+    return [{ kind: "output", ref: isV3Envelope(r.items) && key ? "[evidence sealed: it does not open with this key]" : "[evidence sealed: the key is missing]" }];
   }
+}
+
+/**
+ * `encrypt enable` (on) and `disable` (off), inside their write transaction (store/side-seal.ts): every evidence list is
+ * sealed with the key, or opened. One with the shape of sealed text that does not open is added to `unopened`.
+ */
+export function sealEvidence(s: Store, key: Buffer, on: boolean, unopened: Unopened[]): void {
+  if (!s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_evidence'").get()) return;
+  const rows = s.db.prepare("SELECT note_id, note_rev, items FROM note_evidence").all() as Array<{ note_id: number; note_rev: number; items: string }>;
+  const upd = s.db.prepare("UPDATE note_evidence SET items = ? WHERE note_id = ? AND note_rev = ?");
+  for (const r of rows) {
+    const [id, rev] = [Number(r.note_id), Number(r.note_rev)];
+    const sealed = isV3Envelope(r.items);
+    if (on && !sealed) upd.run(encryptV3(r.items, key, aad(id, rev)), id, rev);
+    if (!on && sealed) {
+      try {
+        upd.run(decryptV3(r.items, key, aad(id, rev)), id, rev);
+      } catch {
+        unopened.push({ what: "evidence list", drop: (lost) => upd.run(JSON.stringify([{ kind: "output", ref: lost }]), id, rev) });
+      }
+    }
+  }
+}
+
+/** `encrypt status --surfaces`: [sealed, plain] evidence lists (null when the table does not exist yet). */
+export function evidenceCounts(s: Store): [number, number] | null {
+  if (!s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_evidence'").get()) return null;
+  const rows = s.db.prepare("SELECT items FROM note_evidence").all() as Array<{ items: string }>;
+  const sealed = rows.filter((r) => isV3Envelope(r.items)).length;
+  return [sealed, rows.length - sealed];
 }
 
 export function evidenceLabel(items: EvidenceItem[]): string {
