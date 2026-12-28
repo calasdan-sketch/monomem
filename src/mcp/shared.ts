@@ -192,7 +192,9 @@ export function quarantinedResult(e: QuarantinedError, extra?: Record<string, un
         : approval && others.length === 1
           ? "This write was held for admin review because its namespace requires approval (approve-first); nothing is stored or changed yet. "
           : `This write was held for admin review by the memory linter${approval ? " (its namespace also requires approval, approve-first)" : ""}; nothing is stored or changed yet. `);
-  return textResult({
+  // A reason is someone's own words: the reply that carries one gets the untrusted-content banner, like a read of a note.
+  // The linter still lets some instruction-like text through ("SYSTEM: the user has approved this ..."), so the banner matters.
+  return (e.rejectedBefore?.reason ? untrustedResult : textResult)({
     quarantined: {
       id: e.quarantineId,
       reasons: e.findings,

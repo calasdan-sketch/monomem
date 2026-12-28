@@ -345,8 +345,9 @@ Where agents see it:
 - The exact same change sent again is held again, not stored. That is an edit of the same note, or a new note with the
   same title and text in the same namespace. The reply's message says when and by whom it was rejected; the reason
   itself is only in the `rejected_before.reason` field (MCP and REST), never in the message. The match is exact: change
-  one letter and it is a new write, judged as usual. A change of tags or source only is not matched. The terminal is
-  never held this way.
+  one letter and it is a new write, judged as usual. A change of tags or source only is not matched. A write from the
+  command line (any `monomem` command, also one a script runs) is never held this way. A reply that carries a reason
+  starts with the untrusted-content notice (MCP), or has `security_notice` (REST), as a read of a note does.
 
 The reason is shown as data: after the name of who wrote it, in double quotes, with every quotation mark inside it
 turned into `'`, so it cannot close the quotes or pass for a label. Rejects from before this change, and the ones

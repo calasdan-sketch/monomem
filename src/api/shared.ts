@@ -5,7 +5,7 @@ import { ServerResponse } from "node:http";
 import { Store, ValidationError, QuarantinedError, StaleWriteError, WriterPausedError, NoteUnreadableError } from "../store.js";
 import { RECEIPT_CHECK, type WriteReceipt } from "../store/write-receipt.js";
 import { rejectedBeforeMessage } from "../store/rejections.js";
-import { LIMITS, printable } from "../security.js";
+import { LIMITS, UNTRUSTED_BANNER, printable } from "../security.js";
 import { type Scope, PROJECT_ROOT } from "../config.js";
 import { assetsRoot } from "../self.js";
 import { readFileSync } from "node:fs";
@@ -150,8 +150,10 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
       quarantined: {
         id: e.quarantineId,
         reasons: e.findings,
-        // A change that was rejected before: when and by whom in the message; the reason only in rejected_before.reason.
+        // A change that was rejected before: when and by whom in the message; the reason only in rejected_before.reason,
+        // which is someone's own words, so the reply then carries the untrusted-content notice (as a 409 with note text does).
         ...(e.rejectedBefore ? { rejected_before: e.rejectedBefore, message: rejectedBeforeMessage(e.rejectedBefore) } : {}),
+        ...(e.rejectedBefore?.reason ? { security_notice: UNTRUSTED_BANNER.trim() } : {}),
         next: "The write was held, not lost. An administrator can approve or reject it in the dashboard, or with: monomem review held list",
       },
       ...r,
