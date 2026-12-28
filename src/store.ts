@@ -8104,7 +8104,7 @@ export class Store {
     return quarantineOps.rejectQuarantine(this, id, decision);
   }
 
-  /** @internal HMAC-SHA256 (hex) of `text` with this store's own feed key, under `domain`: a hash that cannot be used to check a guess. */
+  /** @internal HMAC-SHA256 (hex) of `text` with this store's feed key, under `domain`: an equality check, not a password hash (store/rejections.ts never hashes text with a secret). */
   keyedHash(domain: string, text: string): string {
     return createHmac("sha256", this.feedKey()).update(`${domain}\n${text}`, "utf8").digest("hex");
   }

@@ -330,7 +330,9 @@ run `monomem encrypt disable --drop-unreadable` in a terminal ([encryption-reten
 The hash is an HMAC with a random key of this store's own, kept in the database. With encryption off that key is in
 the database in plain text, so someone who can read the database file can check a guess about a rejected text (hash
 the guess, compare). With encryption on the key is sealed with the encryption key, so a copy of the database alone is
-not enough: they also need the key file.
+not enough: they also need the key file. A change whose title or text holds a secret or a password (the linter's secret
+rules) is never hashed, so no record lets anyone test guesses at one. Such a change sent again is not matched; the
+linter finds the same secret in it and holds or refuses it as its policy says (by default it refuses it).
 
 Who rejected it is said with the reason. "A person" means the command line run in a terminal (the same check as the
 typed yes, which a pseudo-terminal also passes), or a dashboard opened with `monomem open` from a terminal. The command

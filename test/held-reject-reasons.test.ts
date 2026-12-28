@@ -735,3 +735,42 @@ describe("verifier round 2: a reply that carries a reason is marked as untrusted
     }
   });
 });
+
+describe("a change that holds a secret or a password is never hashed", () => {
+  // CodeQL js/insufficient-password-hash: the rejection hash is a fast keyed HMAC kept after the text is thrown away. For a
+  // text with a short password in it, that hash would let someone with the database and its key test guesses. So such a
+  // change keeps no hash, and a write that holds one is not hashed to look for a match either.
+  const PW = "the db password: Hunter2xyz9";
+  test("held under secrets=quarantine and rejected: no hash kept; a resend is held by the secret rule; normal text still matches", () => {
+    const prev = process.env.MONOMEM_LINT;
+    process.env.MONOMEM_LINT = "secrets=quarantine,injection=quarantine";
+    try {
+      const s = new Store(":memory:");
+      const n = s.create({ namespace: "work", title: "db", body: "connection notes" });
+      const q = as("claude", () => hold(() => s.update(n.id, { body: PW })));
+      assert.ok(q.findings.some((f) => f.category === "secret"), "held by the secret rule");
+      asPerson();
+      s.rejectQuarantine(q.quarantineId, { reason: "no passwords in notes" });
+      setProcessWriter("");
+      const row = rows(s).at(-1);
+      assert.equal(row.text_hash, null, "no hash of a text with a password in it (before: an HMAC of it, kept 180 days)");
+      assert.equal(JSON.stringify(rows(s)).includes("Hunter2xyz9"), false);
+      const again = as("cursor", () => hold(() => s.update(n.id, { body: PW })));
+      assert.ok(again.findings.some((f) => f.category === "secret"), "the same check holds the resend");
+      assert.equal(again.rejectedBefore, undefined, "not matched: there is nothing to match");
+      // A normal edit keeps its hash and is matched as before.
+      s.setApproveFirst("work", true);
+      const q2 = as("claude", () => hold(() => s.update(n.id, { body: "we deploy with yarn" }))).quarantineId;
+      asPerson();
+      s.rejectQuarantine(q2, { reason: "we use pnpm" });
+      setProcessWriter("");
+      assert.match(String(rows(s).at(-1).text_hash), /^[0-9a-f]{64}$/);
+      s.setApproveFirst("work", false);
+      assert.equal(as("cursor", () => hold(() => s.update(n.id, { body: "we deploy with yarn" }))).rejectedBefore?.reason, "we use pnpm");
+      s.close();
+    } finally {
+      if (prev === undefined) delete process.env.MONOMEM_LINT;
+      else process.env.MONOMEM_LINT = prev;
+    }
+  });
+});

@@ -18,7 +18,8 @@
 // The hash key: a random key of this store's own (_meta `rejection_hash_key`), sealed with the at-rest key while encryption
 // is on (`encrypt enable` / `disable` seal and open it with the reasons). Without encryption it sits in the database in plain
 // text, so someone who can read the database file can check a guess about a rejected text; with encryption on they also
-// need the key file. Each row says which key made its hash (hash_key): rows made before this key existed used the feed key.
+// need the key file. That is why a change that holds a secret or a password is never hashed: its record keeps no hash.
+// Each row says which key made its hash (hash_key): rows made before this key existed used the feed key.
 //
 // Storage: its own side table `held_rejections` (+ a delete trigger on notes), made by the first rejection that records a
 // decision. No schema bump, so an older Monomem still opens the file. Kept: the latest REJECTIONS_KEPT per note (for a new
@@ -185,7 +186,14 @@ function hashKey(s: Store, mint: boolean): Buffer | null {
 }
 
 const canonical = (op: "create" | "update", title: string | null, body: string | null): string => JSON.stringify([op, title, body]);
+/**
+ * A keyed HMAC for telling the exact same change apart, not a password hash. Text with a secret or a password is never
+ * hashed (holdsSecret): such a hash, kept after the text is gone, would let someone with the database and its hash key test
+ * guesses at a short password quickly. The linter's secret rules decide what happens to such a write instead.
+ */
 const hmacHex = (key: Buffer, text: string): string => createHmac("sha256", key).update(`${HASH_DOMAIN}\n${text}`, "utf8").digest("hex");
+/** The linter's secret rules (a known key shape, a password written out, this server's own key) found something. */
+const holdsSecret = (findings: readonly LintFinding[]): boolean => findings.some((f) => f.category === "secret");
 
 /**
  * The keyed hash of held write `id` as it is now, or null when it has no title or text change, or does not open (damaged,
@@ -212,6 +220,9 @@ function heldHash(s: Store, id: number): string | null {
       body = q.body !== null && !(same && q.body === n!.body) ? q.body : null;
       if (title === null && body === null) return null; // tags, source or namespace only: nothing to match on
     }
+    // A change that holds a secret or a password gets no hash: one kept after the text is thrown away could be used to test
+    // guesses at it. Nothing is lost: the same check finds it again in a resend, and the lint policy holds or refuses that.
+    if (holdsSecret(lintContent({ ...(title !== null ? { title } : {}), ...(body !== null ? { body } : {}) }))) return null;
     const key = hashKey(s, true);
     return key ? hmacHex(key, canonical(q.op, title, body)) : null;
   } catch {
@@ -479,7 +490,8 @@ export function holdIfRejected(
   w: { op: "create" | "update"; targetId?: number; namespace?: string; title: string | null | undefined; body: string | null | undefined },
   findings: LintFinding[]
 ): RejectedBeforeInfo | null {
-  if (!agentWrite) return null;
+  // A write that holds a secret or a password is not hashed to look for a match: none is kept for such text (heldHash).
+  if (!agentWrite || holdsSecret(findings)) return null;
   const r = rejectedBefore(s, { ...w, title: w.title ?? null, body: w.body ?? null });
   if (!r) return null;
   findings.push(REJECTED_BEFORE_FINDING);
