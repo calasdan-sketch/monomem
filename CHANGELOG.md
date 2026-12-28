@@ -28,11 +28,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `monomem show` prints the original writer an import claimed, and who else touched the note. `monomem review held` shows the claimed writer of a held file.
 
 ### Changed
+- **Monomem has its own logo.** The mark is a capital M whose two arms meet at one dot: two AI apps, one shared memory. It replaces the Calas crescent as the app icon, the tab icon and the Start menu / Applications icon, and on the README banner, the share picture and the `monomem check --card` and `monomem meter --card` cards.
+- The Calas mark now sits small beside "by Calas Automations" on the sign-in page, the cards, the banner and the share picture, so it is clear who makes Monomem.
 - An unknown command-line option is named without what follows its `=`, so a mistyped `--some-key=...` does not print the value back.
 - Plain `import --dir` says how many files got a Monomem header, how many name no writer, and how many lie in folders too deep to be read. It takes dates from `created` / `updated` lines and tags from `tags: a, b`. It leaves alone files that came in with one of the options above.
 - `import --dir --require-attestation` stops with an error. It was accepted and did nothing: Markdown files are not signed.
 
 ### Fixed
+- The share picture (`docs/brand/social-preview.png`) had lost the first letters of "Monomem" and of its tagline to an earlier logo stamp, and it and the banner showed a faint box around the logo. Both are repaired.
 - `monomem encrypt enable` now seals, and `disable` opens, the flag reasons and observed evidence already there. Before, `disable` left them sealed with the key gone, so they read as "[reason sealed: the key is missing]" for good, and `enable` left older ones plain. A `check --rescan` hold seals its label like any flag reason. `encrypt status --surfaces` lists flag reasons. A new flag reason that starts with `v3:` is refused; an older plain one that does reads as itself.
   - `encrypt disable` stops and changes nothing when a rejection reason, a flag reason, an evidence list or a note's file references do not open with the key (damaged, or sealed with another key). No other key file can open them together with the notes, so it says the choices: keep encryption on, or run `monomem encrypt disable --drop-unreadable` in a terminal and type yes, which replaces each one with a line saying it was lost and records the count in the audit log. A note's text is never dropped.
 - `monomem export --format md` and `sync`: a full disk no longer leaves a cut-off note file or temp files behind; on Windows a file briefly held by another program is tried again; a file that exists but cannot be read is reported instead of overwritten; a title with a line-separator character survives an import; titles in four-byte letters no longer pass the file-name limit.

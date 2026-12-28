@@ -12,6 +12,7 @@ import { injectContext } from "../src/context-inject.js";
 import { meterAdd, meterStats } from "../src/meter.js";
 import { createMcpServer, enabledToolNames } from "../src/mcp-server-core.js";
 import { receiptAdd, receiptList, receiptGet, renderCard, whyText, localTime } from "../src/receipts.js";
+import { MARK_WHITE } from "../src/ui/assets.js";
 
 const noGit = { branch: "", diffFiles: [] };
 const SECRET = "SECRET-TITLE-xyzzy";
@@ -180,5 +181,12 @@ describe("savings card", () => {
     const evil = renderCard({ sessions: "<script>" as never, injections: 0, injected_tokens: 0, saved_tokens: 0, llm_tokens: 0 });
     assert.ok(!evil.includes("<script>") && evil.includes("&lt;script&gt;"));
     s.close();
+  });
+
+  test("brand: the Monomem mark by the name; the one picture is the Calas mark beside 'by Calas Automations'", () => {
+    const svg = renderCard({ sessions: 1, injections: 1, injected_tokens: 10, saved_tokens: 0, llm_tokens: 0 });
+    assert.ok(svg.includes(MARK_WHITE));
+    assert.equal(svg.split("<image ").length - 1, 1);
+    assert.match(svg, /<image [^>]*width="10" height="14" href="data:image\/png;base64,[A-Za-z0-9+/=]+"\/><text [^>]*>by Calas Automations<\/text>/);
   });
 });
