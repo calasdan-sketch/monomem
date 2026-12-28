@@ -316,13 +316,16 @@ and nothing is rejected when it fails:
 - a reason that holds a secret is refused (a known key shape, this server's own key, or a random-looking token);
 - a reason that reads like an instruction to an agent is refused too (the same rules that hold a note for an injected
   instruction or a directive, such as "ignore previous instructions" or `curl ... | sh`). Say plainly why instead:
-  "duplicates note 12", "the deploy target is wrong".
+  "duplicates note 12", "the deploy target is wrong";
+- a reason that starts with `v3:` is refused (sealed text starts that way). Write "version 3: ..." instead.
 
 What is kept for each rejection: the note an edit was for, the namespace, the writer who tried, who rejected it,
 when, the reason, and a keyed hash of the rejected title and text. The rejected text is not kept, and neither is the
 title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace). Records older
 than 180 days are deleted by the hourly sweep. Deleting a note deletes its records. With encryption on, the reason is
-sealed, and `monomem encrypt enable` and `disable` seal and open the ones already there.
+sealed (a column says so, never the first letters), and `monomem encrypt enable` and `disable` seal and open the ones
+already there. If one does not open at `disable`, nothing changes and you are told what to do: put back the key, or run
+`monomem encrypt disable --drop-unreadable` ([encryption-retention.md](./encryption-retention.md)).
 
 The hash is an HMAC with a random key of this store's own, kept in the database. With encryption off that key is in
 the database in plain text, so someone who can read the database file can check a guess about a rejected text (hash

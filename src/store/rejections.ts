@@ -23,15 +23,18 @@
 // Storage: its own side table `held_rejections` (+ a delete trigger on notes), made by the first rejection that records a
 // decision. No schema bump, so an older Monomem still opens the file. Kept: the latest REJECTIONS_KEPT per note (for a new
 // note: per writer and namespace); rows older than REJECTION_DAYS go at the next record and in the hourly sweep. The reason
-// is sealed at rest when encryption is on. Free functions over the Store. Imports `type { Store }` only.
+// is sealed at rest when encryption is on, and `reason_sealed` says so (never the text's first letters: a reason may start
+// with anything, so one that starts like sealed text is refused instead). Free functions over the Store. Imports
+// `type { Store }` only.
 
 import type { QuarantineEntry, Store } from "../store.js";
 import { createHmac, randomBytes } from "node:crypto";
 import { currentWriter } from "../actor.js";
 import { ValidationError } from "../errors.js";
 import { lintContent, type LintFinding } from "../lint.js";
-import { ENC_PREFIX_V3, decryptV3, encryptV3 } from "../crypto.js";
+import { ENC_PREFIX_V3, decryptV3, encryptV3, isV3Envelope } from "../crypto.js";
 import { atTerminal } from "../taint.js";
+import type { Unopened } from "./side-seal.js";
 
 /** Longest reason kept (characters, counted as code points). Longer is cut there. */
 export const MAX_REJECT_REASON = 200;
@@ -63,7 +66,8 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS held_rejections (
   reason TEXT NOT NULL DEFAULT '',
   text_hash TEXT,
   sensitivity TEXT,
-  hash_key TEXT
+  hash_key TEXT,
+  reason_sealed INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_held_rejections_target ON held_rejections(target_id, at);
 CREATE INDEX IF NOT EXISTS idx_held_rejections_hash ON held_rejections(text_hash);
@@ -107,12 +111,17 @@ const hasTable = (s: Store): boolean => s.db.prepare("SELECT 1 FROM sqlite_maste
  * The reason as it is stored: control characters become spaces, invisible ones go, runs of space become one, trimmed, and
  * cut at MAX_REJECT_REASON characters (`cut` says so). Refused, so nothing is rejected: a reason that holds a secret (a
  * known key shape, this server's own key, a random-looking token) or reads like an instruction to an agent (the linter's
- * injection and directive rules). The whole text is checked before the cut, so half a key or half an order is still found.
+ * injection and directive rules), and one that starts with "v3:" (stored sealed text starts that way; the store marks a
+ * sealed reason with reason_sealed, but older readers and people looking at the file go by the look). The whole text is
+ * checked before the cut, so half a key or half an order is still found.
  */
 export function cleanReason(raw: unknown): { reason: string; cut: boolean } {
   if (raw === undefined || raw === null) return { reason: "", cut: false };
   if (typeof raw !== "string") throw new ValidationError(`reason must be text (one line, at most ${MAX_REJECT_REASON} characters)`);
   const text = raw.replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  if (text.startsWith(ENC_PREFIX_V3)) {
+    throw new ValidationError(`a reason cannot start with "${ENC_PREFIX_V3}" (sealed text starts that way), so nothing was rejected. Write it another way, for example "version 3: ...".`);
+  }
   if (text) {
     const found = lintContent({ body: text, writer: REASON_WRITER });
     const secret = found.find((f) => f.category === "secret" || f.category === "entropy");
@@ -211,20 +220,34 @@ function anyRejections(s: Store): boolean {
   return any;
 }
 
-/** Whether held_rejections has its hash_key column; added when it is missing (a table made before it existed). */
-const columnSeen = new WeakSet<object>();
-function hashKeyColumn(s: Store): boolean {
-  if (columnSeen.has(s.db)) return true;
-  const has = (): boolean => (s.db.prepare("PRAGMA table_info(held_rejections)").all() as Array<{ name: string }>).some((c) => c.name === "hash_key");
-  if (!has()) {
-    try {
-      s.db.exec("ALTER TABLE held_rejections ADD COLUMN hash_key TEXT");
-    } catch {
-      return false; // a read-only connection: its rows are matched as before the column (the feed key)
+/**
+ * Which of the later columns held_rejections has, adding the missing ones (a table made by an earlier build of this
+ * feature): hash_key (which key made a row's hash) and reason_sealed (the reason is sealed). That build told a sealed reason
+ * by its first letters, so when reason_sealed is added a reason with the exact shape of sealed text is marked sealed and any
+ * other is plain. A read-only connection that cannot add them gets false: its rows are matched with the feed key, and a
+ * reason is taken as sealed by its shape.
+ */
+const columnsSeen = new WeakSet<object>();
+function columns(s: Store): { hashKey: boolean; sealed: boolean } {
+  if (columnsSeen.has(s.db)) return { hashKey: true, sealed: true };
+  const has = new Set((s.db.prepare("PRAGMA table_info(held_rejections)").all() as Array<{ name: string }>).map((c) => c.name));
+  try {
+    if (!has.has("hash_key")) s.db.exec("ALTER TABLE held_rejections ADD COLUMN hash_key TEXT");
+    has.add("hash_key");
+    if (!has.has("reason_sealed")) {
+      s.db.exec("ALTER TABLE held_rejections ADD COLUMN reason_sealed INTEGER NOT NULL DEFAULT 0");
+      const mark = s.db.prepare("UPDATE held_rejections SET reason_sealed = 1 WHERE id = ?");
+      for (const r of s.db.prepare("SELECT id, reason FROM held_rejections WHERE reason LIKE 'v3:%'").all() as Array<{ id: number; reason: string }>) {
+        if (isV3Envelope(r.reason)) mark.run(r.id);
+      }
     }
+    has.add("reason_sealed");
+  } catch {
+    /* a read-only connection: what it has is used as it is */
   }
-  if (!s.db.isTransaction) columnSeen.add(s.db); // remembered only outside a transaction: a rollback would undo it
-  return true;
+  const out = { hashKey: has.has("hash_key"), sealed: has.has("reason_sealed") };
+  if (out.hashKey && out.sealed && !s.db.isTransaction) columnsSeen.add(s.db); // outside a transaction only: a rollback would undo it
+  return out;
 }
 
 /** Everything a rejection needs that is read before the row is deleted (outside the write transaction). */
@@ -248,7 +271,7 @@ export function recordRejection(
   p: RejectPlan
 ): void {
   s.db.exec(SCHEMA);
-  hashKeyColumn(s);
+  columns(s);
   const at = new Date().toISOString();
   const op = q.op === "update" ? "update" : "create";
   const id = Number(
@@ -260,7 +283,7 @@ export function recordRejection(
   );
   if (p.reason) {
     const key = s.writeKey();
-    s.db.prepare("UPDATE held_rejections SET reason = ? WHERE id = ?").run(key ? encryptV3(p.reason, key, aad(id)) : p.reason, id);
+    s.db.prepare("UPDATE held_rejections SET reason = ?, reason_sealed = ? WHERE id = ?").run(key ? encryptV3(p.reason, key, aad(id)) : p.reason, key ? 1 : 0, id);
   }
   // The caps: none older than REJECTION_DAYS, and the newest REJECTIONS_KEPT per note (or per writer and namespace for a new note).
   s.db.prepare("DELETE FROM held_rejections WHERE at < ?").run(new Date(Date.now() - REJECTION_DAYS * DAY_MS).toISOString());
@@ -278,6 +301,14 @@ export function recordRejection(
   seen.set(s, { any: true, at: Date.now() });
 }
 
+/** `encrypt status --surfaces`: [sealed, plain] reasons (null when the table does not exist yet). */
+export function rejectionReasonCounts(s: Store): [number, number] | null {
+  if (!hasTable(s)) return null;
+  const rows = s.db.prepare(`SELECT reason, ${columns(s).sealed ? "reason_sealed" : "NULL AS reason_sealed"} AS f FROM held_rejections WHERE reason <> ''`).all() as Array<{ reason: string; f: number | null }>;
+  const sealed = rows.filter((r) => (r.f === null ? isV3Envelope(r.reason) : Number(r.f) === 1)).length;
+  return [sealed, rows.length - sealed];
+}
+
 /** The hourly sweep (Store.sweepExpired, unscoped): rows older than REJECTION_DAYS are deleted, as they are never shown. */
 export function pruneRejections(s: Store, now = Date.now()): number {
   if (!hasTable(s)) return 0;
@@ -285,40 +316,51 @@ export function pruneRejections(s: Store, now = Date.now()): number {
 }
 
 /**
- * `encrypt enable` (on) and `encrypt disable` (off), inside their write transaction: every stored reason and the rejection
- * hash key are sealed with the key, or opened. A reason that does not open with the key stops the disable, as a note body
- * does, so nothing is left half done and no reason is left sealed once the key file is gone.
+ * `encrypt enable` (on) and `encrypt disable` (off), inside their write transaction (store/side-seal.ts): every stored
+ * reason and the rejection hash key are sealed with the key, or opened. A reason marked sealed that does not have the shape
+ * of sealed text is taken as plain. One that has the shape but does not open, and a hash key that does not open, are added
+ * to `unopened`: side-seal.ts then stops the disable, or with --drop-unreadable replaces them.
  */
-export function sealRejections(s: Store, key: Buffer, on: boolean): void {
-  if (hasTable(s)) {
-    const rows = s.db.prepare("SELECT id, reason FROM held_rejections WHERE reason <> ''").all() as Array<{ id: number; reason: string }>;
-    const upd = s.db.prepare("UPDATE held_rejections SET reason = ? WHERE id = ?");
+export function sealRejections(s: Store, key: Buffer, on: boolean, unopened: Unopened[]): void {
+  if (hasTable(s) && columns(s).sealed) {
+    const rows = s.db.prepare(`SELECT id, reason FROM held_rejections WHERE reason <> '' AND reason_sealed = ?`).all(on ? 0 : 1) as Array<{ id: number; reason: string }>;
+    const upd = s.db.prepare("UPDATE held_rejections SET reason = ?, reason_sealed = ? WHERE id = ?");
     for (const r of rows) {
       const id = Number(r.id);
-      const sealed = r.reason.startsWith(ENC_PREFIX_V3);
-      if (on && !sealed) upd.run(encryptV3(r.reason, key, aad(id)), id);
-      if (!on && sealed) {
-        let plain: string;
+      if (on) upd.run(encryptV3(r.reason, key, aad(id)), 1, id);
+      else if (!isV3Envelope(r.reason)) upd.run(r.reason, 0, id);
+      else {
         try {
-          plain = decryptV3(r.reason, key, aad(id));
+          upd.run(decryptV3(r.reason, key, aad(id)), 0, id);
         } catch {
-          throw new ValidationError(`the reason of rejection record #${id} does not open with this key (damaged, or sealed with another key); nothing was changed`);
+          unopened.push({ what: "rejection reason", drop: (lost) => upd.run(lost, 0, id) });
         }
-        upd.run(plain, id);
       }
     }
   }
   const v = s.getMeta(HASH_KEY_META);
   if (!v) return;
-  const sealed = v.startsWith(ENC_PREFIX_V3);
-  if (on && !sealed) s.setMeta(HASH_KEY_META, encryptV3(v, key, HASH_KEY_AAD));
-  if (!on && sealed) {
-    try {
-      s.setMeta(HASH_KEY_META, decryptV3(v, key, HASH_KEY_AAD));
-    } catch {
-      throw new ValidationError("the rejection hash key does not open with this key (damaged, or sealed with another key); nothing was changed");
-    }
+  keyCache.delete(s);
+  if (/^[0-9a-f]{64}$/.test(v)) {
+    if (on) s.setMeta(HASH_KEY_META, encryptV3(v, key, HASH_KEY_AAD));
+    return;
   }
+  if (on) return; // already sealed (or damaged: found at disable)
+  let plain = "";
+  try {
+    plain = isV3Envelope(v) ? decryptV3(v, key, HASH_KEY_AAD) : "";
+  } catch {
+    plain = "";
+  }
+  if (/^[0-9a-f]{64}$/.test(plain)) return void s.setMeta(HASH_KEY_META, plain);
+  // Without it no hash made with it can be matched: dropping it forgets those hashes, and a new key is made when needed.
+  unopened.push({
+    what: "rejection hash key",
+    drop: () => {
+      s.db.prepare("DELETE FROM _meta WHERE key = ?").run(HASH_KEY_META);
+      if (hasTable(s)) s.db.prepare("UPDATE held_rejections SET text_hash = NULL WHERE hash_key = ?").run(HASH_KEY_TAG);
+    },
+  });
 }
 
 interface RejectionRow {
@@ -332,15 +374,23 @@ interface RejectionRow {
   at: string;
   reason: string;
   sensitivity: string | null;
+  /** 1 = the reason is sealed; null on a read-only connection to a table made before the column (then: by its shape). */
+  reason_sealed: number | null;
 }
-const COLS = "id, op, target_id, namespace, writer, rejected_by, by_person, at, reason, sensitivity";
+const COLS_BASE = "id, op, target_id, namespace, writer, rejected_by, by_person, at, reason, sensitivity";
+/** The columns a read selects (reason_sealed as NULL where the table cannot have it yet). */
+const cols = (s: Store): string => `${COLS_BASE}, ${columns(s).sealed ? "reason_sealed" : "NULL AS reason_sealed"}`;
 
-function openReason(s: Store, v: string, id: number): string {
-  if (!v.startsWith(ENC_PREFIX_V3)) return v;
+/** A reason as shown: plain as it is (whatever its first letters), sealed opened, or a line saying why it cannot be. */
+function openReason(s: Store, r: RejectionRow): string {
+  const sealed = r.reason_sealed === null ? isV3Envelope(r.reason) : Number(r.reason_sealed) === 1;
+  if (!sealed) return r.reason;
+  const key = s.readKey();
+  if (!key) return "[reason sealed: the key is missing]";
   try {
-    return decryptV3(v, s.readKey(), aad(id));
+    return decryptV3(r.reason, key, aad(Number(r.id)));
   } catch {
-    return "[reason sealed: the key is missing]";
+    return "[reason sealed: it does not open with this key]";
   }
 }
 
@@ -354,7 +404,7 @@ function toRejection(s: Store, r: RejectionRow): Rejection {
     rejected_by: r.rejected_by,
     by_person: Number(r.by_person) === 1,
     at: r.at,
-    reason: r.reason ? openReason(s, r.reason, Number(r.id)) : "",
+    reason: r.reason ? openReason(s, r) : "",
   };
 }
 
@@ -364,7 +414,7 @@ const cutoff = (): string => new Date(Date.now() - REJECTION_DAYS * DAY_MS).toIS
 export function rejectionsOfNote(s: Store, noteId: number, limit = REJECTIONS_SHOWN): Rejection[] {
   if (!anyRejections(s)) return [];
   const rows = s.db
-    .prepare(`SELECT ${COLS} FROM held_rejections WHERE target_id = ? AND op = 'update' AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`)
+    .prepare(`SELECT ${cols(s)} FROM held_rejections WHERE target_id = ? AND op = 'update' AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`)
     .all(noteId, cutoff(), limit * 4) as unknown as RejectionRow[];
   return rows.filter((r) => !s.hiddenByCeiling(r)).slice(0, limit).map((r) => toRejection(s, r));
 }
@@ -374,7 +424,7 @@ export function rejectionsOfWriter(s: Store, writer: string, sinceIso: string, n
   if (!writer || (namespaces && namespaces.length === 0) || !anyRejections(s)) return [];
   const ns = namespaces ? ` AND namespace IN (${namespaces.map(() => "?").join(",")})` : "";
   const rows = s.db
-    .prepare(`SELECT ${COLS} FROM held_rejections WHERE writer = ? AND at >= ?${ns} ORDER BY at DESC, id DESC LIMIT ?`)
+    .prepare(`SELECT ${cols(s)} FROM held_rejections WHERE writer = ? AND at >= ?${ns} ORDER BY at DESC, id DESC LIMIT ?`)
     .all(writer, sinceIso > cutoff() ? sinceIso : cutoff(), ...(namespaces ?? []), limit * 4) as unknown as RejectionRow[];
   return rows.filter((r) => !s.hiddenByCeiling(r)).slice(0, limit).map((r) => toRejection(s, r));
 }
@@ -388,7 +438,7 @@ export function rejectedBefore(s: Store, w: { op: "create" | "update"; targetId?
   if (!anyRejections(s) || (w.title === null && w.body === null)) return null;
   const since = cutoff();
   const scope = w.op === "update" ? { sql: "op = 'update' AND target_id = ?", arg: w.targetId ?? -1 } : { sql: "op = 'create' AND target_id IS NULL AND namespace = ?", arg: w.namespace ?? "" };
-  const tagged = hashKeyColumn(s);
+  const tagged = columns(s).hashKey;
   const kinds = tagged
     ? (s.db.prepare(`SELECT DISTINCT hash_key AS k FROM held_rejections WHERE ${scope.sql} AND text_hash IS NOT NULL AND at >= ?`).all(scope.arg, since) as Array<{ k: string | null }>).map((r) => r.k)
     : [null];
@@ -399,7 +449,7 @@ export function rejectedBefore(s: Store, w: { op: "create" | "update"; targetId?
     if (k !== null && !key) continue; // made with a key this store cannot open now (no key file): cannot be matched
     const hash = key ? hmacHex(key, text) : s.keyedHash(HASH_DOMAIN, text);
     const row = s.db
-      .prepare(`SELECT ${COLS} FROM held_rejections WHERE ${scope.sql}${tagged ? (k === null ? " AND hash_key IS NULL" : " AND hash_key = ?") : ""} AND text_hash = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT 1`)
+      .prepare(`SELECT ${cols(s)} FROM held_rejections WHERE ${scope.sql}${tagged ? (k === null ? " AND hash_key IS NULL" : " AND hash_key = ?") : ""} AND text_hash = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT 1`)
       .get(...([scope.arg, ...(tagged && k !== null ? [k] : []), hash, since] as Array<string | number>)) as RejectionRow | undefined;
     if (row && (!best || row.at > best.at)) best = row;
   }

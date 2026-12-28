@@ -3,7 +3,9 @@
 // Flags by the note's own writer are refused, and flags by a writer on the distrust list are ignored when read (the list can
 // change after the flag). A flag by any other writer takes a note no person confirmed out of session start; a note a person
 // confirmed stays there, labelled (a poisoned agent must not be able to erase confirmed memory). The reason is agent text:
-// shown on reads (through the untrusted wrapper), never at session start, sealed at rest when encryption is on.
+// shown on reads (through the untrusted wrapper), never at session start, sealed at rest when encryption is on (`encrypt
+// enable` / `disable` seal and open the ones already there). note_flags has no sealed column: a reason is sealed when it has
+// the exact shape of sealed text, and a new reason that starts like it is refused.
 // Free functions over the Store; Store keeps a one-line delegate for each. Imports `type { Store }` only.
 
 import type { NoteRecord, NoteRow, Store } from "../store.js";
@@ -11,7 +13,8 @@ import { currentWriter } from "../actor.js";
 import { ValidationError } from "../errors.js";
 import { printable } from "../security.js";
 import { matchesDistrust } from "../trust.js";
-import { ENC_PREFIX_V3, decryptV3, encryptV3 } from "../crypto.js";
+import { ENC_PREFIX_V3, decryptV3, encryptV3, isV3Envelope } from "../crypto.js";
+import type { Unopened } from "./side-seal.js";
 
 export const MAX_FLAG_REASON = 200;
 export const MAX_FLAGS_PER_DAY = 20;
@@ -41,6 +44,8 @@ export function flagNote(s: Store, id: number, reason: unknown): { note_id: numb
   const why = typeof reason === "string" ? reason.replace(/\s+/g, " ").trim() : "";
   if (!why) throw new ValidationError("reason is required: say in one line what looks wrong");
   if (why.length > MAX_FLAG_REASON) throw new ValidationError(`reason is at most ${MAX_FLAG_REASON} characters`);
+  // A plain reason is told from a sealed one by its look (store/side-seal.ts): one that starts like sealed text is refused.
+  if (why.startsWith(ENC_PREFIX_V3)) throw new ValidationError(`reason cannot start with "${ENC_PREFIX_V3}" (sealed text starts that way): write it another way`);
   const w = currentWriter();
   if (w !== "" && n.written_by === w) throw new ValidationError("this is your own note: change it (memory_save with its id) instead of flagging it");
   const at = new Date().toISOString();
@@ -73,13 +78,44 @@ function activeFlags(s: Store, row: Pick<NoteRow, "id" | "rev" | "namespace" | "
     .map((f) => ({ by: f.flagged_by, reason: openReason(s, f.reason, Number(row.id), Number(f.id)), at: f.at }));
 }
 
+/** A reason as shown. note_flags has no sealed column, so a reason is sealed when it has the exact shape of sealed text. */
 function openReason(s: Store, v: string, noteId: number, flagId: number): string {
-  if (!v.startsWith(ENC_PREFIX_V3)) return v;
+  if (!isV3Envelope(v)) return v;
+  const key = s.readKey();
+  if (!key) return "[reason sealed: the key is missing]";
   try {
-    return decryptV3(v, s.readKey(), flagAad(noteId, flagId));
+    return decryptV3(v, key, flagAad(noteId, flagId));
   } catch {
-    return "[reason sealed: the key is missing]";
+    return "[reason sealed: it does not open with this key]";
   }
+}
+
+/**
+ * `encrypt enable` (on) and `disable` (off), inside their write transaction (store/side-seal.ts): every flag reason is
+ * sealed with the key, or opened. A reason with the shape of sealed text that does not open is added to `unopened`.
+ */
+export function sealFlagReasons(s: Store, key: Buffer, on: boolean, unopened: Unopened[]): void {
+  const rows = s.db.prepare("SELECT id, note_id, reason FROM note_flags WHERE reason <> ''").all() as Array<{ id: number; note_id: number; reason: string }>;
+  const upd = s.db.prepare("UPDATE note_flags SET reason = ? WHERE id = ?");
+  for (const r of rows) {
+    const [id, aad] = [Number(r.id), flagAad(Number(r.note_id), Number(r.id))];
+    const sealed = isV3Envelope(r.reason);
+    if (on && !sealed) upd.run(encryptV3(r.reason, key, aad), id);
+    if (!on && sealed) {
+      try {
+        upd.run(decryptV3(r.reason, key, aad), id);
+      } catch {
+        unopened.push({ what: "flag reason", drop: (lost) => upd.run(lost, id) });
+      }
+    }
+  }
+}
+
+/** `encrypt status --surfaces`: [sealed, plain] flag reasons. */
+export function flagReasonCounts(s: Store): [number, number] {
+  const rows = s.db.prepare("SELECT reason FROM note_flags WHERE reason <> ''").all() as Array<{ reason: string }>;
+  const sealed = rows.filter((r) => isV3Envelope(r.reason)).length;
+  return [sealed, rows.length - sealed];
 }
 
 /** rec(): `flagged` and `flagged_label` on a note with active flags; other notes keep their exact shape. */
@@ -133,7 +169,9 @@ export function hasOpenFlag(s: Store, id: number, rev: number): boolean {
  */
 export function holdByRescan(s: Store, n: { id: number; rev: number; namespace: string }, by: string, reason: string): void {
   s.transaction(() => {
-    s.db.prepare("INSERT INTO note_flags (note_id, note_rev, flagged_by, reason, at) VALUES (?, ?, ?, ?, ?)").run(n.id, n.rev, by, printable(reason, MAX_FLAG_REASON), new Date().toISOString());
+    const fid = Number(s.db.prepare("INSERT INTO note_flags (note_id, note_rev, flagged_by, reason, at) VALUES (?, ?, ?, '', ?)").run(n.id, n.rev, by, new Date().toISOString()).lastInsertRowid);
+    const key = s.writeKey(); // sealed like every other flag reason, so `encrypt status --surfaces` can say "yes"
+    s.db.prepare("UPDATE note_flags SET reason = ? WHERE id = ?").run(key ? encryptV3(printable(reason, MAX_FLAG_REASON), key, flagAad(n.id, fid)) : printable(reason, MAX_FLAG_REASON), fid);
     seen.set(s, { any: true, at: Date.now() });
     s.audit({ op: "rescan-hold", id: n.id, namespace: n.namespace });
   });

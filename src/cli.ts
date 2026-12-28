@@ -1762,7 +1762,7 @@ async function encryptCmd(): Promise<void> {
   const [action] = process.argv.slice(3);
 
   if (action !== "enable" && action !== "status" && action !== "disable") {
-    console.error("Usage: monomem encrypt <enable|status [--surfaces] [--json]|disable>");
+    console.error("Usage: monomem encrypt <enable|status [--surfaces] [--json]|disable [--drop-unreadable]>");
     process.exit(1);
   }
   const refusal = (await import("./cli/encrypt-args.js")).unknownEncryptArgs(action, process.argv.slice(4));
@@ -1857,6 +1857,7 @@ async function encryptCmd(): Promise<void> {
   let decrypted: number;
   try {
     decrypted = store.decryptAll(key, {
+      dropUnreadable: process.argv.includes("--drop-unreadable"), // reasons and evidence that do not open (store/side-seal.ts)
       beforeCommit: () => {
         renameSync(keyFile, aside);
         moved = true;

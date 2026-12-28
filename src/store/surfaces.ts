@@ -8,6 +8,9 @@ import { dirname, join } from "node:path";
 import type { Store } from "../store.js";
 import { SPOOL_FILE } from "../capture.js";
 import { passageCount } from "./passages.js";
+import { rejectionReasonCounts } from "./rejections.js";
+import { flagReasonCounts } from "./flags.js";
+import { evidenceCounts } from "./evidence.js";
 
 export interface EncryptionSurface {
   surface: string;
@@ -76,6 +79,7 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
   const copies = (s.constructor as typeof Store).preMigrationBackups(o.dbPath).length;
   // ponytail: an access-log preview is counted as sealed by its envelope prefix; a plain preview that happens to start "v2:" counts as sealed.
   const accessSealed = n("SELECT COUNT(*) AS c FROM access_log WHERE query <> '' AND (query LIKE 'v1:%' OR query LIKE 'v2:%')");
+  const [evidence, flags, rejections] = [evidenceCounts(s), flagReasonCounts(s), rejectionReasonCounts(s)];
   return [
     counted("note bodies", s.encryptedCount(), plainBodies, key ? (plainBodies ? "some bodies were written before the key: monomem encrypt enable seals them" : "sealed with the key beside the database") : "no key: monomem encrypt enable"),
     never("note titles", notes, "never encrypted: search, listings and namespaces read them"),
@@ -97,19 +101,11 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     // PLAN I: code_claims exists only once a note carried claims (src/claims.ts creates it).
     never("claim checks", s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'code_claims'").get() ? n("SELECT COUNT(*) AS c FROM code_claims") : 0, "checks a note carries (memory_save claims): repository path, file paths, check text and line hashes, never encrypted"),
     // 1.6 (PLAN D): memory_save evidence (store/evidence.ts); its side table exists only once a note was saved with evidence.
-    ...(s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_evidence'").get()
-      ? [counted("observed evidence", n("SELECT COUNT(*) AS c FROM note_evidence WHERE items LIKE 'v3:%'"), n("SELECT COUNT(*) AS c FROM note_evidence WHERE items NOT LIKE 'v3:%'"), "what a writer said it observed (memory_save evidence): sealed when saved with a key")]
-      : []),
+    ...(evidence ? [counted("observed evidence", evidence[0], evidence[1], "what a writer said it observed (memory_save evidence): sealed with the key; encrypt enable and disable seal and open the ones already there")] : []),
+    counted("flag reasons", flags[0], flags[1], "the one line an agent wrote when it flagged a note as looking wrong (or the linter label of a check --rescan hold): sealed with the key; encrypt enable and disable seal and open the ones already there"),
     // Unreleased: why a person rejected a held write (store/rejections.ts); its side table exists only after the first such reject.
-    ...(s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'held_rejections'").get()
-      ? [
-          counted(
-            "rejection reasons",
-            n("SELECT COUNT(*) AS c FROM held_rejections WHERE reason LIKE 'v3:%'"),
-            n("SELECT COUNT(*) AS c FROM held_rejections WHERE reason <> '' AND reason NOT LIKE 'v3:%'"),
-            "the one line a person wrote when rejecting a held write: sealed when written with a key. The rejected text is not kept, only a keyed hash of it"
-          ),
-        ]
+    ...(rejections
+      ? [counted("rejection reasons", rejections[0], rejections[1], "the one line written when a held write was rejected: sealed with the key; encrypt enable and disable seal and open the ones already there. The rejected text is not kept, only a keyed hash of it")]
       : []),
     never("search index", notes, plainBodies ? `every title and tag, and the bodies of the ${plainBodies} plain notes; sealed bodies are not indexed on disk` : "every title and tag; sealed bodies are not indexed on disk"),
     {

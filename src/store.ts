@@ -131,6 +131,7 @@ import * as probationOps from "./store/probation.js";
 import * as conflictLinkOps from "./store/conflict-links.js";
 import * as evidenceOps from "./store/evidence.js";
 import * as rejectionOps from "./store/rejections.js";
+import * as sideSeal from "./store/side-seal.js";
 import type { CodeChange, CodeChangedItem } from "./store/code-anchors.js";
 export type { CodeChange, CodeChangedItem };
 import type { FlaggedItem, NoteFlag } from "./store/flags.js";
@@ -4454,7 +4455,7 @@ export class Store {
       this.sealHistory(key);
       this.sealCaptureEvents(key);
       this.sealAccessLog(key, true);
-      rejectionOps.sealRejections(this, key, true); // rejection reasons and their hash key (store/rejections.ts)
+      sideSeal.sealSideTables(this, key, true); // rejection reasons and their hash key, flag reasons, evidence (store/side-seal.ts)
       scrubPassages(this); // pooling never runs with a key: drop its plain passage index (store/passages.ts)
       this.commitTx();
     } catch (e) {
@@ -4612,9 +4613,9 @@ export class Store {
    * whole transaction rolls back. `beforeCommit` runs under the write lock
    * just before COMMIT; the CLI uses it to move the key file aside so no
    * concurrent server can seal a new body with a key that is about to vanish.
-   * Returns the number of notes decrypted.
+   * Returns the number of notes decrypted. Side tables and `dropUnreadable`: store/side-seal.ts.
    */
-  decryptAll(key: Buffer, hooks: { beforeCommit?: () => void } = {}): number {
+  decryptAll(key: Buffer, hooks: { beforeCommit?: () => void; dropUnreadable?: boolean } = {}): number {
     const sel = this.db.prepare(
       "SELECT id, namespace, body_enc FROM notes WHERE body_enc IS NOT NULL AND id > ? ORDER BY id LIMIT 500"
     );
@@ -4638,7 +4639,7 @@ export class Store {
       this.unsealHistory(key);
       this.unsealCaptureEvents(key);
       this.sealAccessLog(key, false);
-      rejectionOps.sealRejections(this, key, false); // opened before the key file goes: none is left sealed without it
+      sideSeal.sealSideTables(this, key, false, hooks.dropUnreadable); // opened before the key file goes; one that does not open stops it
       hooks.beforeCommit?.();
       this.commitTx();
     } catch (e) {
