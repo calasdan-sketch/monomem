@@ -1,10 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Monomem: one memory, shared by all your AI apps">
-  <rect width="1280" height="640" fill="#0c0f16"/>
-  <rect x="0" y="0" width="12" height="640" fill="#4f8cff"/>
-  <text x="80" y="230" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="120" font-weight="700" fill="#e8ecf5">mono<tspan fill="#4f8cff">mem</tspan></text>
-  <text x="84" y="320" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="44" fill="#e8ecf5">One memory, shared by all your AI apps.</text>
-  <text x="84" y="400" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" fill="#93a0bd">Self-hosted. One SQLite file. Every note says who wrote it.</text>
-  <text x="84" y="450" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" fill="#93a0bd">Undo, scoped keys, and public / internal / private labels.</text>
-  <rect x="84" y="520" width="520" height="64" rx="12" fill="#141926" stroke="#232a3b"/>
-  <text x="112" y="563" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="30" fill="#35d0a5">npx monomem setup</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Monomem: shared memory for AI agents that holds poisoned writes. Every note sourced, versioned and reviewable. By Calas Automations.">
+  <!-- The vector copy of docs/brand/social-preview.png, the picture to upload. The Monomem mark is docs/brand/monomem-mark.svg in white.
+       The official Calas mark beside the by-line is a picture file (docs/brand/mark-white-96.png) and this file holds no pictures,
+       so only social-preview.png carries it. -->
+  <rect width="1280" height="640" fill="#0A2D44"/>
+  <g transform="translate(72.21 178.84) scale(3.3684)"><g fill="none" stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 50L12 16L22.6 28.3M52 50L52 16L41.4 28.3"/><circle cx="32" cy="39.5" r="7.6" fill="#FFFFFF" stroke="none"/></g></g>
+  <g font-family="'Segoe UI', 'IBM Plex Sans', system-ui, -apple-system, Roboto, sans-serif">
+    <text x="289" y="307" font-size="110" font-weight="700" fill="#FFFFFF">Monomem</text>
+    <text x="293" y="384" font-size="34" font-weight="700" fill="#9FB3C4">Shared memory for AI agents that holds poisoned writes.</text>
+    <text x="295" y="457" font-size="38" font-weight="700" fill="#F0C171">Every note sourced, versioned and reviewable.</text>
+    <text x="295" y="538" font-size="24" font-weight="600" letter-spacing="2.9" fill="#9FB3C4">BY CALAS AUTOMATIONS</text>
+  </g>
 </svg>
