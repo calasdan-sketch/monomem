@@ -1853,11 +1853,14 @@ async function encryptCmd(): Promise<void> {
   const keyFile = crypto.keyPath(keyDir);
   const aside = `${keyFile}.disabling-${process.pid}`;
   let moved = false;
+  // Replacing values that do not open is for good: a person at a terminal, with a typed yes (store/side-seal.ts).
+  const drop = process.argv.includes("--drop-unreadable");
+  if (drop) await requireOperator("Replacing the reasons, evidence and file references that do not open with a line saying they were lost", undefined, "replaces-data");
   const store = new Store(DB_PATH);
   let decrypted: number;
   try {
     decrypted = store.decryptAll(key, {
-      dropUnreadable: process.argv.includes("--drop-unreadable"), // reasons and evidence that do not open (store/side-seal.ts)
+      dropUnreadable: drop, // reasons, evidence and file references that do not open (store/side-seal.ts)
       beforeCommit: () => {
         renameSync(keyFile, aside);
         moved = true;

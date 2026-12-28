@@ -20,9 +20,11 @@ monomem encrypt disable    # decrypt bodies and remove the key
 
 `encrypt disable` stops and changes nothing when something sealed does not open with the key
 (damaged, or sealed with another key), because it would be lost for good once the key is gone.
-For a note body the only way on is the right key. For a rejection reason, a flag reason, an
-evidence list or a note's file references you can also run `monomem encrypt disable
---drop-unreadable`: each one that does not open is replaced with a line saying it was lost (file
+For a note body the only way on is the right key. A rejection reason, a flag reason, an evidence
+list or a note's file references that does not open cannot be saved by another key file either,
+because one key file has to open them together with the notes. So the choices are: keep encryption
+on (they stay as they are), or run `monomem encrypt disable --drop-unreadable` in a terminal and
+type yes. Each one that does not open is then replaced with a line saying it was lost (file
 references are removed), and the audit log records how many. A note's text is never dropped.
 
 ### What is protected, and what is not

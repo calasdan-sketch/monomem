@@ -4,9 +4,11 @@
 // bodies or not at all.
 //
 // A value that does not open with the key at `disable` (damaged, or sealed with another key) would be lost for good once
-// the key file is gone, so the disable stops and says so, and nothing changes. The ways out: put back the key it was sealed
-// with, or `encrypt disable --drop-unreadable`, which replaces each such value with a line saying it was lost (and records
-// that in the audit log). A note's own text is never dropped: a body that does not open always stops the disable.
+// the key file is gone, so the disable stops and says so, and nothing changes. No other key file is a way out: the notes
+// open with this one, and a single key file has to open everything. So the choices are to keep encryption on, or
+// `encrypt disable --drop-unreadable` (a person at a terminal types yes: cli.ts), which replaces each such value with a
+// line saying it was lost (and records that in the audit log). A note's own text is never dropped: a body that does not
+// open always stops the disable.
 // Free functions over the Store. Imports `type { Store }` only.
 
 import type { Store } from "../store.js";
@@ -40,9 +42,12 @@ export function sealSideTables(s: Store, key: Buffer, on: boolean, dropUnreadabl
   sealFileRefs(s, key, on, unopened);
   if (!unopened.length) return;
   if (!dropUnreadable) {
+    // No other key file helps: one key file has to open these together with the notes, and the notes open with this one.
     throw new ValidationError(
-      `nothing was changed: ${counted(unopened)} did not open with this key (damaged, or sealed with another key), and they would be lost for good without it. ` +
-        "Put back the key they were sealed with and run this again, or run `monomem encrypt disable --drop-unreadable` to replace them with a line saying they were lost (a note's text is never dropped)."
+      `nothing was changed: ${counted(unopened)} did not open with this store's key (damaged, or sealed with another key). ` +
+        "No key file can open them together with the notes, so the choices are: keep encryption on (they stay as they are), " +
+        "or run `monomem encrypt disable --drop-unreadable` in a terminal, which replaces them with a line saying they were lost " +
+        "(file references are removed) and goes on. A note's text is never dropped."
     );
   }
   for (const u of unopened) u.drop(LOST_TEXT);

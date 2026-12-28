@@ -4,8 +4,9 @@
 //   A new reason that starts with "v3:" is refused; at disable a value marked sealed that is not sealed text is plain.
 // - Flag reasons and observed evidence were never sealed by enable nor opened by disable (lost for good once the key
 //   file went). Now both are, in the same transaction as the note bodies.
-// - Something sealed that does not open stops the disable with a way out: the right key, or --drop-unreadable, which
-//   replaces it with a line saying it was lost (never a note's text) and records that in the audit log.
+// - Something sealed that does not open stops the disable, and says what can be done: keep encryption on, or
+//   --drop-unreadable (a person at a terminal types yes), which replaces it with a line saying it was lost (never a note's
+//   text) and records that in the audit log. No other key file is offered: none can open it together with the notes.
 import "./setup-env.js";
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -203,9 +204,10 @@ describe("disable when something sealed does not open", () => {
         () => s.decryptAll(key),
         (err: unknown) =>
           err instanceof ValidationError &&
-          /^nothing was changed: 1 rejection reason, 1 flag reason, 1 evidence list did not open with this key/.test(err.message) &&
-          /Put back the key they were sealed with/.test(err.message) &&
-          /monomem encrypt disable --drop-unreadable/.test(err.message)
+          /^nothing was changed: 1 rejection reason, 1 flag reason, 1 evidence list did not open with this store's key/.test(err.message) &&
+          /No key file can open them together with the notes, so the choices are: keep encryption on/.test(err.message) &&
+          /monomem encrypt disable --drop-unreadable` in a terminal/.test(err.message) &&
+          !/Put back the key/.test(err.message) // before: a way out that cannot work
       );
       assert.equal(raw(s).prepare("SELECT body_enc FROM notes WHERE id = ?").get(noteId).body_enc, before, "the note bodies are still sealed: all of it rolled back");
       assert.equal(rejectionRow(s).reason_sealed, 1);
@@ -232,7 +234,7 @@ describe("disable when something sealed does not open", () => {
     });
   });
 
-  test("the command line: --drop-unreadable is accepted by disable only, and the refusal names it", () => {
+  test("the command line: --drop-unreadable is accepted by disable only, needs a person at a terminal, and the refusal names it", () => {
     inDir((dir) => {
       const { s, db } = seeded(dir);
       const key = ensureKey(dir);
@@ -240,14 +242,29 @@ describe("disable when something sealed does not open", () => {
       const f = flagRow(s);
       raw(s).prepare("UPDATE note_flags SET reason = ? WHERE id = ?").run(encryptV3("lost flag", OTHER_KEY, `flag|${f.note_id}|${f.id}`), f.id);
       s.close();
-      const cli = (...args: string[]) => spawnSync(process.execPath, [join(PROJECT_ROOT, "dist", "src", "cli.js"), "encrypt", ...args], { encoding: "utf8", env: { ...process.env, MONOMEM_DB_PATH: db, MONOMEM_AUDIT_LOG: join(dir, "audit.log") } });
-      const refused = cli("disable");
+      const TTY = "data:text/javascript,Object.assign(process.stdin,{isTTY:true});Object.assign(process.stdout,{isTTY:true})";
+      const cli = (args: string[], o: { tty?: boolean; input?: string } = {}) =>
+        spawnSync(process.execPath, [...(o.tty ? ["--import", TTY] : []), join(PROJECT_ROOT, "dist", "src", "cli.js"), "encrypt", ...args], {
+          encoding: "utf8",
+          input: o.input ?? "",
+          env: { ...process.env, MONOMEM_DB_PATH: db, MONOMEM_AUDIT_LOG: join(dir, "audit.log") },
+        });
+      const refused = cli(["disable"]);
       assert.notEqual(refused.status, 0);
-      assert.match(refused.stderr, /1 flag reason did not open with this key/);
+      assert.match(refused.stderr, /1 flag reason did not open with this store's key/);
       assert.match(refused.stderr, /--drop-unreadable/);
       assert.ok(existsSync(keyPath(dir)), "the key file is kept");
-      assert.match(cli("enable", "--drop-unreadable").stderr, /unknown option "--drop-unreadable"/);
-      const done = cli("disable", "--drop-unreadable");
+      assert.match(cli(["enable", "--drop-unreadable"]).stderr, /unknown option "--drop-unreadable"/);
+      // It replaces data for good: from a script it is refused, and nothing changes.
+      const script = cli(["disable", "--drop-unreadable"], { input: "yes\n" });
+      assert.equal(script.status, 1);
+      assert.match(script.stderr, /Refused: Replacing the reasons, evidence and file references that do not open with a line saying they were lost replaces data for good, so a person must run it in a terminal/);
+      assert.ok(existsSync(keyPath(dir)), "still encrypted");
+      const no = cli(["disable", "--drop-unreadable"], { tty: true, input: "no\n" });
+      assert.equal(no.status, 1);
+      assert.match(no.stderr, /Not confirmed; nothing changed\./);
+      assert.ok(existsSync(keyPath(dir)));
+      const done = cli(["disable", "--drop-unreadable"], { tty: true, input: "yes\n" });
       assert.equal(done.status, 0, done.stderr);
       assert.equal(existsSync(keyPath(dir)), false, "the key file is removed");
       const after = new Store(db);

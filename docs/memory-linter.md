@@ -324,8 +324,8 @@ when, the reason, and a keyed hash of the rejected title and text. The rejected 
 title of a rejected new note. At most 20 records per note (for a new note: 20 per writer and namespace). Records older
 than 180 days are deleted by the hourly sweep. Deleting a note deletes its records. With encryption on, the reason is
 sealed (a column says so, never the first letters), and `monomem encrypt enable` and `disable` seal and open the ones
-already there. If one does not open at `disable`, nothing changes and you are told what to do: put back the key, or run
-`monomem encrypt disable --drop-unreadable` ([encryption-retention.md](./encryption-retention.md)).
+already there. If one does not open at `disable`, nothing changes and you are told the choices: keep encryption on, or
+run `monomem encrypt disable --drop-unreadable` in a terminal ([encryption-retention.md](./encryption-retention.md)).
 
 The hash is an HMAC with a random key of this store's own, kept in the database. With encryption off that key is in
 the database in plain text, so someone who can read the database file can check a guess about a rejected text (hash
