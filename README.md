@@ -61,7 +61,7 @@ If you set up with `npx`, type `npx monomem ...` for the commands above (or `npm
 
 ![A write that matches a known attack pattern is held, a second agent's search never sees it, and the dashboard rejects it](https://raw.githubusercontent.com/calasdan-sketch/monomem/main/docs/monomem-demo.gif)
 
-*Recorded on 1.13.0 on 2026-12-28, from a real run against a throwaway store ([transcript](https://github.com/calasdan-sketch/monomem/blob/main/docs/brand/demo-transcript.txt)): a write containing an injected instruction is held and never reaches the other agent's search, then rejected from the real dashboard. The two terminal panes are drawn from the real REST responses; the dashboard is a screen recording. Nothing sped up.*
+*Recorded on 1.13.0 on 2026-12-28 (an older recording; nothing it shows changed in 1.14.0), from a real run against a throwaway store ([transcript](https://github.com/calasdan-sketch/monomem/blob/main/docs/brand/demo-transcript.txt)): a write containing an injected instruction is held and never reaches the other agent's search, then rejected from the real dashboard. The two terminal panes are drawn from the real REST responses; the dashboard is a screen recording. Nothing sped up.*
 
 **Using Monomem at work?** Monomem is free and stays free (MIT). If your team wants help, Calas Automations Inc. offers a paid team setup, a memory security check and monthly support: [calasautomations.com/devtools/monomem/#teams](https://calasautomations.com/devtools/monomem/#teams). The tool does not need any of it.
 
