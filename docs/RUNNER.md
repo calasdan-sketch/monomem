@@ -223,6 +223,42 @@ This matters more than it sounds. If the PC loses power halfway through, the
 note stays on `running` forever — so you can tell "it is still working" from
 "it died mid-job" from "it never heard me", all from your phone.
 
+## Did it run?
+
+Every signed result also says it plainly, for a phone or a script to read
+without parsing the reason: `ran` is `yes`, `no` or `maybe`.
+
+- `yes`: it ran to its end (whatever its exit code).
+- `no`: it did not run, and this command id never will on this PC. A copy of
+  the same command is refused.
+- `maybe`: anything else. It may have run part way, or before a restart, or
+  it may still run once. Do not just send it again: look at its first result,
+  or at the PC.
+
+When a new command would be refused for the same reason until some time,
+`resend_after` gives that time. Every field a result had before is still
+there, so an older phone page reads it as before.
+
+| `status` | When | `ran` | `resend_after` |
+| --- | --- | --- | --- |
+| `running` | It has started and not finished. If it stays the last word, the PC stopped while it ran. | `maybe` | |
+| `ok` | It ended with exit code 0. `__actions` answered. | `yes` | |
+| `failed` | It ended with another exit code. | `yes` | |
+| `failed` | The program could not be started (missing, not runnable). | `no` | |
+| `timed_out` | It was stopped at its time limit. | `maybe` | |
+| `error` | Its result could not be stored (for example its output looked like a key): `ran` says what that result said. | as the result | |
+| `refused` | The allowlist does not allow it, or not with these values. | `no` | |
+| `refused` | The record of what ran is full. | `no` | when an id makes room |
+| `refused` | The record was lost at start. It may have run just before the restart. | `maybe` | the start plus one minute |
+| `refused` | The record could not be saved. A restart before a save works could still run it once. | `maybe` | when it can no longer run |
+| `rejected` | It is too old, or its time is not a time. | `no` | |
+| `rejected` | It is dated more than a minute ahead of this PC's clock (its id is kept, so a copy never runs). | `no` | |
+| `rejected` | The same, dated more than a day ahead (its id is not kept that long). | `maybe` | |
+| `rejected` | A copy of a command id this PC has already handled. Its first result says what happened. | `maybe` | |
+
+A note that fails the signature check gets no result at all: answering it
+would let anyone with a store token plant results.
+
 ## Knowing it's actually listening
 
 Each runner keeps its own note in the `runner` namespace called **runner

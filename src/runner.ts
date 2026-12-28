@@ -329,6 +329,8 @@ export type VerifyResult =
       authenticated: boolean;
       cmd_id?: string;
       cmd?: CommandEnvelope;
+      /** Which later gate failed, for an authenticated command: decides the result's `ran` (see resultRan). */
+      late?: "stale" | "future" | "bad-time";
     };
 
 /**
@@ -382,20 +384,21 @@ export function verifyCommand(
   const expected = signCommand(secret, cmd);
   if (!sigEqual(expected, cmd.sig)) return reject("bad signature");
 
-  const late = (reason: string): VerifyResult => ({
+  const late = (reason: string, code: "stale" | "future" | "bad-time"): VerifyResult => ({
     ok: false,
     reason,
     authenticated: true,
     cmd_id: cmd.cmd_id,
     cmd,
+    late: code,
   });
   const issued = Date.parse(cmd.issued_at);
-  if (!Number.isFinite(issued)) return late("issued_at is not a valid timestamp");
+  if (!Number.isFinite(issued)) return late("issued_at is not a valid timestamp", "bad-time");
   const age = now - issued;
   // Reject clearly-future timestamps too (small skew allowance), otherwise a
   // command dated next year would stay replayable forever.
-  if (age > freshnessMs) return late(`command is stale (${Math.round(age / 1000)}s old)`);
-  if (age < -FUTURE_SKEW_MS) return late("issued_at is in the future");
+  if (age > freshnessMs) return late(`command is stale (${Math.round(age / 1000)}s old)`, "stale");
+  if (age < -FUTURE_SKEW_MS) return late("issued_at is in the future", "future");
 
   return { ok: true, cmd };
 }
@@ -613,6 +616,8 @@ export function loadAllowlist(): Allowlist {
 export interface LedgerRefusal {
   code: "ledger-lost" | "ledger-full";
   reason: string;
+  /** When a new command would no longer be refused for this reason (ms): the result's `resend_after`. */
+  resendAfter?: number;
 }
 
 interface LedgerEntry {
@@ -763,6 +768,7 @@ export class Ledger {
           `this PC's record of the commands it has run was missing or unreadable when the runner started (${iso(g.from)}), so a command sent ` +
           `before then, or within a minute after, cannot be told apart from one it already ran. It was not run. If you sent it before the ` +
           `restart, look for an earlier result for this command; otherwise send it again after ${iso(g.from + FUTURE_SKEW_MS)} (this rule ends at ${iso(g.until)}).`,
+        resendAfter: g.from + FUTURE_SKEW_MS,
       };
     }
     this.trim(now);
@@ -773,9 +779,16 @@ export class Ledger {
           `the runner's replay record is full: all ${this.cmds.size} command ids it holds could still be replayed (each is kept until ` +
           `${Math.round(validitySpanMs() / 1000)} s after its issued time), and it will not forget one. The command was not run. Send it again in a ` +
           `few minutes, or lower MONOMEM_RUNNER_MAX_PER_WINDOW or MONOMEM_RUNNER_FRESHNESS_MS.`,
+        resendAfter: this.roomAt(),
       };
     }
     return null;
+  }
+  /** When the record has room for one more, if nothing else comes in: the end of the last id that must go first. */
+  private roomAt(): number | undefined {
+    const ends = [...this.cmds.values()].map((e) => this.endOf(e)).sort((a, b) => a - b);
+    const last = this.cmds.size - this.max; // 0-based: this many ids, plus one, must go
+    return last >= 0 && last < ends.length ? ends[last] : undefined;
   }
   /**
    * Record a command id before it runs (`refused`: one the lost-record guard refused) and save at once. Kept until `issuedMs`
@@ -898,7 +911,18 @@ export interface ExecOutcome {
   stderr: string;
   duration_ms: number;
   timed_out: boolean;
+  /** Whether the program ran: "yes" (it ended by itself), "no" (it could not be started), "maybe" (it was stopped part way). */
+  ran: Ran;
 }
+
+/**
+ * `ran` on every signed result (docs/RUNNER.md, "Did it run?"): "yes" it ran to its end; "no" it did not run and this
+ * command id never will on this PC; "maybe" anything else (it may have run, part way or before a restart, or may still run
+ * once). A result never says "no" while a copy of the same command id could still run.
+ */
+export type Ran = "yes" | "no" | "maybe";
+/** Errors that mean the program was never started (it is missing, not runnable, or the system could not start it). */
+const NOT_STARTED = /^(?:ENOENT|EACCES|EPERM|ENOEXEC|ENOTDIR|EISDIR|E2BIG|EAGAIN|EMFILE|ENFILE|ENOMEM)$/;
 
 /** Variable names a child never inherits: credentials, agent sockets, connection strings and Monomem's own paths. */
 const CHILD_ENV_DENY =
@@ -953,6 +977,9 @@ export function runCommand(
         // than inferring from elapsed time (which races on a slow machine).
         const killed = !!(e as (Error & { killed?: boolean }) | null)?.killed;
         const timedOut = killed;
+        // Ended by itself (exit code 0 or another number): it ran. Never started (a spawn error): it did not. Anything
+        // else (killed at the time limit, by a signal, or for too much output): it may have done part of its work.
+        const ran: Ran = !e || (typeof e.code === "number" && !killed && !e.signal) ? "yes" : typeof e.code === "string" && NOT_STARTED.test(e.code) ? "no" : "maybe";
         resolve({
           exit_code: typeof e?.code === "number" ? e.code : e ? 1 : 0,
           signal: e?.signal ?? null,
@@ -960,6 +987,7 @@ export function runCommand(
           stderr: truncate(String(stderr ?? "") + (e && !stderr ? `\n${e.message}` : "")),
           duration_ms: Date.now() - started,
           timed_out: timedOut,
+          ran,
         });
       }
     );
@@ -1006,7 +1034,8 @@ export function claimNote(store: Store, note: NoteRecord): boolean {
 }
 
 function resultEnvelope(cmdId: string, payload: Record<string, unknown>): Record<string, unknown> {
-  return { cmd_id: cmdId, completed_at: new Date().toISOString(), runner: runnerId(), ...payload };
+  // `ran` is on every result; a path that does not say defaults to "maybe", the safe side (never a "no" that is not true).
+  return { cmd_id: cmdId, completed_at: new Date().toISOString(), runner: runnerId(), ran: "maybe", ...payload };
 }
 
 /** Write the outcome (or refusal) back, signed, where the phone can read it. */
@@ -1039,6 +1068,9 @@ export function writeResult(
           runner: runnerId(),
           status: "error",
           error: `result could not be stored: ${why}`,
+          // What the lost result said about the run (it may have run fine: only its note could not be stored).
+          ran: payload.ran === "yes" || payload.ran === "no" ? payload.ran : "maybe",
+          ...(typeof payload.resend_after === "string" ? { resend_after: payload.resend_after } : {}),
         }),
         tags: [RESULT_TAG, `cmd:${cmdId}`],
         source: "monomem-runner",
@@ -1131,6 +1163,20 @@ export function pruneOld(store: Store, days: number = RUNNER.retentionDays, now 
   return removed;
 }
 
+/** A command dated further ahead than this is not recorded when it is rejected (its id would be kept that long). */
+const FUTURE_KEEP_MS = 86_400_000;
+
+/**
+ * `ran` for an authenticated command a later gate rejected. Stale or with no valid time: it never runs, "no". Dated ahead:
+ * a copy could run once its time comes, so its id is recorded as refused (when at most a day ahead, and the save works)
+ * and the answer is "no"; otherwise "maybe".
+ */
+function lateRan(ledger: Ledger, v: Extract<VerifyResult, { ok: false }>, now: number): Ran {
+  if (v.late !== "future") return "no";
+  const issued = Date.parse(v.cmd?.issued_at ?? "");
+  return v.cmd_id && issued - now <= FUTURE_KEEP_MS && ledger.add(v.cmd_id, issued, now, true) ? "no" : "maybe";
+}
+
 /** Process one note end-to-end. Exported so tests can drive it directly. */
 export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<string> {
   const now = deps.now ?? Date.now;
@@ -1154,6 +1200,7 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
       writeResult(deps.store, deps.secret, verdict.cmd_id, {
         status: "rejected",
         reason: verdict.reason,
+        ran: lateRan(deps.ledger, verdict, now()),
       });
     }
     return `rejected: ${verdict.reason}`;
@@ -1179,6 +1226,7 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
       reason: refusedBefore
         ? "this command id was refused before, so it does not run: its first result says why, and when a new command may be sent."
         : "this command id has already been executed",
+      ran: "maybe", // this copy did not run; whether the command did is in its first result
     });
     return "rejected: replay";
   }
@@ -1188,11 +1236,17 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
   const issuedMs = Date.parse(cmd.issued_at);
   const refusal = deps.ledger.refusal(issuedMs, now());
   if (refusal) {
-    if (refusal.code === "ledger-lost") deps.ledger.add(cmd.cmd_id, issuedMs, now(), true);
-    else deps.ledger.flush();
+    // Recorded as refused, so a copy of it is refused too. "no" for a full record, once that record is saved; "maybe" after
+    // a lost one: the command may have run just before the restart (which is why it is refused).
+    const kept = deps.ledger.add(cmd.cmd_id, issuedMs, now(), true);
     claimNote(deps.store, note);
     audit({ op: "runner.refuse", id: note.id, detail: refusal.code });
-    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: refusal.reason });
+    writeResult(deps.store, deps.secret, cmd.cmd_id, {
+      status: "refused",
+      reason: refusal.reason,
+      ran: refusal.code === "ledger-full" && kept ? "no" : "maybe",
+      ...(refusal.resendAfter !== undefined ? { resend_after: iso(refusal.resendAfter) } : {}),
+    });
     return `refused: ${refusal.reason}`;
   }
   // Record BEFORE running (add() saves at once): if the machine dies mid-command we would rather not run it a second time on
@@ -1206,7 +1260,8 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
       `${iso(issuedMs + validitySpanMs())}, when this one can no longer run: before then, a restart of the runner could still run it, and then both would run.`;
     claimNote(deps.store, note);
     audit({ op: "runner.refuse", id: note.id, detail: "ledger-write" });
-    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: why });
+    // "maybe", not "no": until a save works, a restart could still run this one once (see above).
+    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: why, ran: "maybe", resend_after: iso(issuedMs + validitySpanMs()) });
     return `refused: ${why}`;
   }
   claimNote(deps.store, note);
@@ -1242,14 +1297,15 @@ export async function executeCommand(
   // reports what this machine is willing to do.
   if (cmd.action === INTROSPECT_ACTION) {
     const desc = describeActions(deps.allow);
-    writeResult(deps.store, deps.secret, cmd.cmd_id, desc);
+    writeResult(deps.store, deps.secret, cmd.cmd_id, { ...desc, ran: "yes" }); // the request (list the actions) was carried out
     return { verdict: "ok: actions listed", ok: true, status: "ok", output: JSON.stringify(desc) };
   }
 
   const resolved = resolveAction(deps.allow, cmd.action, cmd.params ?? {});
   if (!resolved.ok) {
     audit({ op: "runner.refuse", id: auditId });
-    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: resolved.reason });
+    // Its id was recorded before this check, so a copy is refused as a replay: "no" stays true.
+    writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: resolved.reason, ran: "no" });
     return { verdict: `refused: ${resolved.reason}`, ok: false, status: "refused", reason: resolved.reason };
   }
 
@@ -1263,6 +1319,7 @@ export async function executeCommand(
     action: cmd.action,
     started_at: new Date().toISOString(),
     pid: process.pid,
+    ran: "maybe", // started, not finished: if this stays the last word (the PC died), it may have run part way
   });
 
   const outcome = await runCommand(resolved.file, resolved.args, {
