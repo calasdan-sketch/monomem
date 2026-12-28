@@ -359,6 +359,7 @@ async function relevant(): Promise<void> {
   let asJson = false;
   let allProjects = false;
   let modeRaw: string | undefined;
+  let ref: string | undefined;
   const parts: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -366,20 +367,21 @@ async function relevant(): Promise<void> {
       console.log(
         [
           'monomem search|relevant "words" [options]     (search with no words lists your newest notes)',
-          "  --limit n               how many to show (default 5; 20 when listing)",
+          "  --limit n               how many to show (default 5; 20 when listing or with --ref)",
           "  --namespace ns          only this namespace (--ns for short)",
           "  --all-projects          with per-project scope on (monomem scope), search every project, not just this repository's",
           "  --as-of <ISO|7d|2h>     the notes as they were then",
           "  --written-by w | --not-written-by w   keep or drop one writer's notes",
           "  --include-distrusted    also show notes from writers you distrust (marked)",
           "  --mode keyword|semantic|hybrid   search only: semantic needs an embedding service (docs/search.md); without one you get keyword results and a note saying so",
+          "  --ref <id>              the notes whose import file gave this id for itself (a receipt, an attempt_id ...); receipt=<id> for one name",
           "  --json                  machine-readable output",
           "A search longer than 4096 characters or 64 words is refused.",
         ].join("\n")
       );
       return;
     }
-    const valueFlag = /^--(mode|as-of|limit|namespace|ns|written-by|not-written-by)(=.*)?$/.exec(a);
+    const valueFlag = /^--(mode|as-of|ref|limit|namespace|ns|written-by|not-written-by)(=.*)?$/.exec(a);
     if (a === "--json") asJson = true;
     else if (a === "--all-projects") allProjects = true;
     else if (a === "--include-distrusted") includeDistrusted = true;
@@ -394,6 +396,7 @@ async function relevant(): Promise<void> {
       const k = valueFlag[1];
       if (k === "mode") modeRaw = v;
       else if (k === "as-of") asOfRaw = v;
+      else if (k === "ref") ref = v;
       else if (k === "limit") limit = Number(v);
       else if (k === "namespace" || k === "ns") namespace = v;
       else if (k === "written-by") writtenBy = v;
@@ -416,6 +419,21 @@ async function relevant(): Promise<void> {
       console.error(tooLong);
       process.exit(1);
     }
+  }
+  if (ref !== undefined) {
+    if (message.trim() || asOfRaw || modeRaw || writtenBy || notWrittenBy) {
+      console.error("--ref looks up one exact id: no words, --mode, --as-of, --written-by or --not-written-by with it.");
+      process.exit(1);
+    }
+    const scoped = await (await import("./everyday-cli.js")).scopedReadNamespace(namespace, allProjects, asJson);
+    const store = new Store(DB_PATH);
+    try {
+      const { findRef } = await import("./cli/find-ref.js");
+      if (!findRef(store, ref, { namespace: scoped.namespace, scoped: scoped.scoped, limit, includeDistrusted, json: asJson })) process.exitCode = 1;
+    } finally {
+      store.close();
+    }
+    return;
   }
   if (!message.trim() && !asOfRaw && process.argv[2] === "search") {
     // `search` with no words lists notes, as the help says.

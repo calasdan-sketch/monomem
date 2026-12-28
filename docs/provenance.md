@@ -19,7 +19,7 @@ whole truth: who sets each, when it changes, and whether a distrust rule or `not
 | `imported_written_by`, `imported_created_by` | what a file or payload **claimed** (for a folder of notes: its header, its folder, its git history or `--writer`) | the import (unverified) | only by a later folder import of the same file, which may fill in or correct it (the earlier name stays in the writer set) | adds to the writer set at import time (copied into `merged_from_writers`); the field itself is display only |
 | `source` | what the client says it is | the client (free text) | any edit | no (a claim) |
 | `imported_unverified` | did this note arrive **without** a verified attestation? (`true` or absent) | an import whose attestation was missing or failed (OneMemory 1.4.2) | never | no (a display flag; the claimed names are in the writer set) |
-| `file_refs`, `file_refs_label` | which ids did the **import file** give for itself? `receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision` (1.13.0) | a file import, from the file's header (unverified) | a later import of a file that has any (a file without them leaves them) | no: never used for trust, matching or search |
+| `file_refs`, `file_refs_label` | which ids did the **import file** give for itself? `receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision` (1.13.0) | a file import, from the file's header (unverified) | a later import of a file that has any (a file without them leaves them) | no: never used for trust or matching, and word search does not see them; an exact id can be looked up (`search --ref`) |
 
 ### Fields added in Monomem 1.4.0
 
@@ -169,7 +169,7 @@ revision: 2
 The other system keeps those ids in its own ledger, so they trace the note back there. A file
 import (`monomem import --dir`, with or without `--keep-files` or a writer option, and
 `sync --git`) keeps them on the note as `file_refs`: a claim of the file, which Monomem does not
-check, and never uses for trust, matching or search. Only these names are taken: `receipt`,
+check, and never uses for trust or matching; word search does not see them. Only these names are taken: `receipt`,
 `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id` and `revision`. Each value must be an
 id: one word of letters, digits and `. _ : / # @ + = ~ -`, at most 100 characters (UUIDs, hex and
 ULIDs fit), or a whole number. No spaces, quotes or brackets, so a value cannot read as Monomem's
@@ -179,6 +179,17 @@ names it (never its value). An export carries them (header lines in Markdown, `f
 them back. They are sealed at rest when encryption is on. A file with references replaces the note's
 set; a file with none leaves it as it is. A file that was held for review gets them on the first
 import after you approve it.
+
+**From the ledger to the note** (1.14.0). `monomem search --ref rcpt-9f31` lists the notes whose import file gave
+that id for itself, newest first; `--ref receipt=rcpt-9f31` looks under one name only. Over REST:
+`GET /search?ref=rcpt-9f31` (or `?ref=receipt%3Drcpt-9f31`), with `namespace`, `limit` and
+`include_distrusted` as for a search. Only a whole id matches, in the same letter case. A match says
+what the file claimed, not that the claim is true: two files can give the same id, and both are listed.
+A distrusted writer's note is left out as everywhere else, and so is a forgotten one. A replaced note is
+listed with the note that replaced it, because the other ledger still points at the old one. There is no
+MCP option for it yet. The ids are sealed at rest when encryption is on, so there is no index: each
+lookup reads the references of every imported note in scope that has any. When some do not open (no key, or
+another one), the answer says so instead of reading as "no such note".
 
 ## Limits (read these)
 

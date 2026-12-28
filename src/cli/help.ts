@@ -224,7 +224,7 @@ export function usage(all = false, first = ""): void {
       "            progress to stderr. Reports {created, removed} edge",
       "            counts. O(n^2) — maintenance, not interactive.",
       "            When: after a bulk import, or after changing the threshold.",
-      "  relevant|search \"some natural language message\" [--limit 5] [--namespace ns] [--written-by w] [--not-written-by w] [--include-distrusted] [--as-of <ISO|7d|2h>] [--mode keyword|semantic|hybrid] [--json]",
+      "  relevant|search \"some natural language message\" [--limit 5] [--namespace ns] [--written-by w] [--not-written-by w] [--include-distrusted] [--as-of <ISO|7d|2h>] [--ref <id>] [--mode keyword|semantic|hybrid] [--json]",
       "            Extract keywords from a message and show the relevant notes.",
       "            --as-of (same for search and relevant): memory as it stood then, rebuilt from note history. Shows a snippet,",
       "            an [edited since] marker and the writer then (\"not recorded\" when history lacks it). Times are local with the UTC",

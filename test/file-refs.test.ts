@@ -21,7 +21,10 @@ import { blameRow } from "../src/blame.js";
 import { ensureKey, isV3Envelope, keyPath } from "../src/crypto.js";
 import { PROJECT_ROOT } from "../src/config.js";
 import { ImportShape } from "../src/import-report.js";
-import { fileRefsFrom } from "../src/store/file-refs.js";
+import { fileRefsFrom, findByFileRef, keepFileRefs, parseRefQuery } from "../src/store/file-refs.js";
+import { createApiServer } from "../src/api.js";
+import { actorStore } from "../src/actor.js";
+import type { AddressInfo } from "node:net";
 import { provenanceBanner } from "../src/security.js";
 
 const TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"; // a fake GitHub token shape, as a "request_id"
@@ -250,6 +253,118 @@ describe("carried by export and re-import, sealed with a key", () => {
       assert.match(r.stdout, /1 reference id from file headers \(receipt, request_id and the like\) was left out: request_id in result\.md \(it looked like a secret\)\./);
       assert.equal(r.stdout.includes(TOKEN), false);
       assert.deepEqual(readdirSync(files), ["result.md"]);
+    });
+  });
+});
+
+describe("from the other system's ledger to the note: look up an id", () => {
+  const as = <T>(writer: string, fn: () => T): T => actorStore.run({ label: writer, authed: true }, fn);
+  function seed() {
+    const s = new Store(":memory:");
+    const add = (title: string, refs: Parameters<typeof keepFileRefs>[2], namespace = "work", writer = "good") => {
+      const n = as(writer, () => s.create({ namespace, title, body: `${title} text` }));
+      keepFileRefs(s, n.id, refs);
+      return n;
+    };
+    const one = add("first try", { receipt: "rcpt-9f31", attempt_id: "attempt-003", revision: 2 });
+    const two = add("second try", { receipt: "rcpt-aaaa", attempt_id: "attempt-004", task_id: "attempt-003" });
+    return { s, add, one, two };
+  }
+  const ids = (s: Store, q: string, o = {}) => findByFileRef(s, parseRefQuery(q)!, o).notes.map((n) => n.id);
+
+  test("a whole id, under any name or one name; never a part of one", () => {
+    const { s, one, two } = seed();
+    assert.deepEqual(ids(s, "rcpt-9f31"), [one.id]);
+    assert.deepEqual(ids(s, "attempt-003"), [two.id, one.id], "newest first, whatever the name");
+    assert.deepEqual(ids(s, "attempt_id=attempt-003"), [one.id]);
+    assert.deepEqual(ids(s, "revision=2"), [one.id], "a number too");
+    for (const none of ["rcpt", "rcpt-9f3", "RCPT-9F31", "task_id=rcpt-9f31"]) assert.deepEqual(ids(s, none), [], none);
+    assert.deepEqual(parseRefQuery("job=7"), { value: "job=7" }, "not one of the names: the whole text is the id");
+    for (const bad of ["", "two words", "receipt=", "x".repeat(101)]) assert.equal(parseRefQuery(bad), null, bad);
+    assert.deepEqual(ids(new Store(":memory:"), "rcpt-9f31"), [], "a store no import gave references");
+    s.close();
+  });
+
+  test("a distrusted writer's, a forgotten and another project's note are not found; a replaced one is, with what replaced it", () => {
+    const { s, add, one, two } = seed();
+    const evil = add("bad", { receipt: "rcpt-9f31" }, "work", "evil");
+    s.distrustAdd("work", "evil");
+    assert.deepEqual(ids(s, "rcpt-9f31"), [one.id]);
+    assert.deepEqual(findByFileRef(s, { value: "rcpt-9f31" }, { includeDistrusted: true }).notes.map((n) => [n.id, n.distrusted === true]), [[evil.id, true], [one.id, false]]);
+    assert.deepEqual(ids(s, "rcpt-9f31", { namespaces: ["other"] }), []);
+    assert.deepEqual(ids(s, "rcpt-9f31", { namespaces: [] }), []);
+    s.archive(two.id);
+    assert.deepEqual(ids(s, "rcpt-aaaa"), []);
+    const next = as("good", () => s.create({ namespace: "work", title: "final", body: "final text" }));
+    const cur = s.read(one.id)!;
+    s.supersedeCommit({ oldIds: [one.id], oldRevs: [cur.rev], newId: next.id, actor: "cli", nonce: "t", expiresMs: Date.now() + 60_000 });
+    assert.deepEqual(findByFileRef(s, { value: "rcpt-9f31" }).notes.map((n) => [n.id, n.superseded_by]), [[one.id, next.id]]);
+    s.close();
+  });
+
+  test("sealed references are opened for it, and the limit holds", async () => {
+    await inDir((dir) => {
+      const db = join(dir, "state.db");
+      const s = new Store(db);
+      const made = [1, 2, 3].map((i) => {
+        const n = s.create({ title: `n${i}`, body: "b" });
+        keepFileRefs(s, n.id, { task_id: "task-1" });
+        return n.id;
+      });
+      s.encryptAll(ensureKey(dir));
+      assert.deepEqual(ids(s, "task-1"), [...made].reverse());
+      assert.equal(ids(s, "task-1", { limit: 2 }).length, 2);
+      // one note whose text is damaged: the others are still found, and it is said
+      raw(s).prepare("UPDATE notes SET body_enc = (SELECT body_enc FROM notes WHERE id = ?) WHERE id = ?").run(made[0], made[1]);
+      const some = findByFileRef(s, { value: "task-1" });
+      assert.deepEqual([some.notes.map((n) => n.id), some.unopened], [[made[2], made[0]], 1]);
+      assert.equal(findByFileRef(s, { value: "task-1" }, { namespaces: ["elsewhere"] }).unopened, 0, "nothing about notes out of scope");
+      // references that do not open are not "no such note"
+      raw(s).prepare("UPDATE note_file_refs SET refs = (SELECT refs FROM note_file_refs WHERE note_id = ?) WHERE note_id = ?").run(made[2], made[0]);
+      assert.deepEqual([findByFileRef(s, { value: "nope" }).notes.length, findByFileRef(s, { value: "nope" }).unopened], [0, 1]);
+      s.close();
+    });
+  });
+
+  test("GET /search?ref=: the same rules for a read key; bad input is a 400", async () => {
+    const { s, add } = seed();
+    add("CANARYQX7", { receipt: "rcpt-9f31" }, "work", "evil");
+    s.distrustAdd("work", "evil");
+    const TOKEN_R = "r".repeat(32);
+    const server = createApiServer(s, [{ token: TOKEN_R, scope: "read", label: "reader" }]);
+    await new Promise<void>((r) => server.listen(0, r));
+    const get = async (q: string) => {
+      const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/search?${q}`, { headers: { Authorization: `Bearer ${TOKEN_R}` } });
+      return { status: r.status, text: await r.text() };
+    };
+    try {
+      const ok = await get("ref=receipt%3Drcpt-9f31&namespace=work");
+      assert.equal(ok.status, 200);
+      const j = JSON.parse(ok.text);
+      assert.deepEqual([j.ref, j.results.length, j.results[0].title], [{ key: "receipt", value: "rcpt-9f31" }, 1, "first try"]);
+      assert.match(j.results[0].file_refs_label, /not checked by Monomem/);
+      for (const q of ["ref=rcpt-9f31&include_distrusted=1", "ref=rcpt-9f31&namespace=work&include_distrusted=1", "ref=rcpt-9f31"]) assert.equal((await get(q)).text.includes("CANARYQX7"), false, q);
+      for (const q of ["ref=", "ref=two%20words", "ref=rcpt-9f31&q=x", "ref=rcpt-9f31&limit=0"]) assert.equal((await get(q)).status, 400, q);
+    } finally {
+      server.close();
+      s.close();
+    }
+  });
+
+  test("monomem search --ref", async () => {
+    await inDir((dir) => {
+      const files = join(dir, "files");
+      mkdirSync(files);
+      writeFileSync(join(files, "result.md"), MADO);
+      const env = { ...process.env, MONOMEM_DB_PATH: join(dir, "state.db") };
+      const cli = (...a: string[]) => spawnSync(process.execPath, [join(PROJECT_ROOT, "dist", "src", "cli.js"), ...a], { encoding: "utf8", env });
+      assert.equal(cli("import", "--dir", files).status, 0);
+      const r = cli("search", "--ref", "rcpt-9f31");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /Notes whose import file said "rcpt-9f31" \(1\):\n {2}#1 .*Draft prepared, not published\n.*\(not checked by Monomem\)/);
+      assert.equal(JSON.parse(cli("search", "--ref=attempt_id=attempt-003", "--json").stdout).results[0].id, 1);
+      assert.match(cli("search", "--ref", "rcpt-none").stdout, /No note came from a file that gave the id "rcpt-none"/);
+      for (const bad of [["--ref", "two words"], ["--ref", "x", "words"], ["--ref", "x", "--mode", "keyword"], ["--ref"]]) assert.equal(cli("search", ...bad).status, 1, bad.join(" "));
     });
   });
 });
