@@ -616,7 +616,8 @@ export function loadAllowlist(): Allowlist {
 export interface LedgerRefusal {
   code: "ledger-lost" | "ledger-full";
   reason: string;
-  /** When a new command would no longer be refused for this reason (ms): the result's `resend_after`. */
+  /** When a new command would no longer be refused for this reason (ms): the result's `resend_after`. A full record says it
+   * after the refused id took its slot (processNote, Ledger.roomAt). */
   resendAfter?: number;
 }
 
@@ -779,13 +780,12 @@ export class Ledger {
           `the runner's replay record is full: all ${this.cmds.size} command ids it holds could still be replayed (each is kept until ` +
           `${Math.round(validitySpanMs() / 1000)} s after its issued time), and it will not forget one. The command was not run. Send it again in a ` +
           `few minutes, or lower MONOMEM_RUNNER_MAX_PER_WINDOW or MONOMEM_RUNNER_FRESHNESS_MS.`,
-        resendAfter: this.roomAt(),
       };
     }
     return null;
   }
   /** When the record has room for one more, if nothing else comes in: the end of the last id that must go first. */
-  private roomAt(): number | undefined {
+  roomAt(): number | undefined {
     const ends = [...this.cmds.values()].map((e) => this.endOf(e)).sort((a, b) => a - b);
     const last = this.cmds.size - this.max; // 0-based: this many ids, plus one, must go
     return last >= 0 && last < ends.length ? ends[last] : undefined;
@@ -1167,14 +1167,17 @@ export function pruneOld(store: Store, days: number = RUNNER.retentionDays, now 
 const FUTURE_KEEP_MS = 86_400_000;
 
 /**
- * `ran` for an authenticated command a later gate rejected. Stale or with no valid time: it never runs, "no". Dated ahead:
- * a copy could run once its time comes, so its id is recorded as refused (when at most a day ahead, and the save works)
- * and the answer is "no"; otherwise "maybe".
+ * `ran` (and `resend_after`) for an authenticated command a later gate rejected. Stale or with no valid time: it never runs,
+ * "no". Dated ahead: its id is recorded as refused (when at most a day ahead), so a copy is refused while this record
+ * lasts. Still "maybe": if the record is lost, the lost-record rule covers only commands sent before the restart plus a
+ * minute, and this one is dated later, so a copy could run once its time comes. resend_after: when it can no longer run,
+ * so a new command sent after it cannot make two runs.
  */
-function lateRan(ledger: Ledger, v: Extract<VerifyResult, { ok: false }>, now: number): Ran {
-  if (v.late !== "future") return "no";
+function lateRan(ledger: Ledger, v: Extract<VerifyResult, { ok: false }>, now: number): { ran: Ran; resend_after?: string } {
+  if (v.late !== "future") return { ran: "no" };
   const issued = Date.parse(v.cmd?.issued_at ?? "");
-  return v.cmd_id && issued - now <= FUTURE_KEEP_MS && ledger.add(v.cmd_id, issued, now, true) ? "no" : "maybe";
+  if (v.cmd_id && issued - now <= FUTURE_KEEP_MS) ledger.add(v.cmd_id, issued, now, true);
+  return { ran: "maybe", resend_after: iso(issued + validitySpanMs()) };
 }
 
 /** Process one note end-to-end. Exported so tests can drive it directly. */
@@ -1200,7 +1203,7 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
       writeResult(deps.store, deps.secret, verdict.cmd_id, {
         status: "rejected",
         reason: verdict.reason,
-        ran: lateRan(deps.ledger, verdict, now()),
+        ...lateRan(deps.ledger, verdict, now()),
       });
     }
     return `rejected: ${verdict.reason}`;
@@ -1239,13 +1242,15 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
     // Recorded as refused, so a copy of it is refused too. "no" for a full record, once that record is saved; "maybe" after
     // a lost one: the command may have run just before the restart (which is why it is refused).
     const kept = deps.ledger.add(cmd.cmd_id, issuedMs, now(), true);
+    // A full record has room again once enough ids are past their time: counted now, with this refused id in its slot too.
+    const resendAfter = refusal.code === "ledger-full" ? deps.ledger.roomAt() : refusal.resendAfter;
     claimNote(deps.store, note);
     audit({ op: "runner.refuse", id: note.id, detail: refusal.code });
     writeResult(deps.store, deps.secret, cmd.cmd_id, {
       status: "refused",
       reason: refusal.reason,
       ran: refusal.code === "ledger-full" && kept ? "no" : "maybe",
-      ...(refusal.resendAfter !== undefined ? { resend_after: iso(refusal.resendAfter) } : {}),
+      ...(resendAfter !== undefined ? { resend_after: iso(resendAfter) } : {}),
     });
     return `refused: ${refusal.reason}`;
   }

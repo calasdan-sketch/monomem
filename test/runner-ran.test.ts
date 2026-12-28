@@ -6,7 +6,7 @@
 import "./setup-env.js";
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, type NoteRecord } from "../src/store.js";
@@ -141,21 +141,6 @@ describe("ran: no, never while the same id could still run", () => {
     assert.deepEqual([last(bad.cmd_id).status, last(bad.cmd_id).ran], ["rejected", "no"]);
   });
 
-  test("dated ahead: no, because its id is recorded and a copy never runs once its time comes", async () => {
-    const t0 = Date.now();
-    const ahead = signedAt(t0 + 120_000);
-    const ledger = goodLedger();
-    assert.equal(await run(ahead, ledger, () => t0), "rejected: issued_at is in the future");
-    assert.deepEqual([last(ahead.cmd_id).status, last(ahead.cmd_id).ran], ["rejected", "no"]);
-    assert.equal(await run(ahead, ledger, () => t0 + 120_000), "rejected: replay", "before: a copy ran once its time came");
-    assert.equal(runs(), 0);
-    // More than a day ahead: not recorded (its id would be kept that long), so a copy could run then: maybe.
-    const far = signedAt(t0 + 3 * 86_400_000);
-    await run(far, ledger, () => t0);
-    assert.deepEqual([last(far.cmd_id).status, last(far.cmd_id).ran], ["rejected", "maybe"]);
-    assert.equal(ledger.has(far.cmd_id), false);
-  });
-
   test("the record is full: no, with resend_after when an id makes room; a copy is refused", async () => {
     const t0 = Date.parse("2026-12-20T10:00:00.000Z");
     const ledger = goodLedger(join(dir, "seen.json"), 2);
@@ -165,13 +150,43 @@ describe("ran: no, never while the same id could still run", () => {
     const full = signedAt(t0 + 4000);
     assert.match(await run(full, ledger, () => t0 + 5000), /^refused: the runner's replay record is full/);
     const r = last(full.cmd_id);
-    assert.deepEqual([r.status, r.ran, r.resend_after], ["refused", "no", new Date(t0 + validitySpanMs()).toISOString()], "room comes when the first id's time is up");
+    // The refused id takes a slot too, so room comes when the SECOND id's time is up (before: the first's, one slot early).
+    const room = t0 + 2000 + validitySpanMs();
+    assert.deepEqual([r.status, r.ran, r.resend_after], ["refused", "no", new Date(room).toISOString()]);
     assert.equal(await run(full, ledger, () => t0 + 6000), "rejected: replay", "before: the id was not kept, so a copy could run later");
     assert.equal(runs(), 2);
+    // Asked without sending (a refused command would take a slot itself): no room at the first id's end, room at resend_after.
+    assert.equal(ledger.refusal(t0 + validitySpanMs(), t0 + validitySpanMs() + 1)?.code, "ledger-full", "at the first id's end there is still no room");
+    assert.equal(ledger.refusal(room, room + 1), null);
+    const onTime = signedAt(room);
+    assert.equal(await run(onTime, ledger, () => room + 1), "ok", "at resend_after there is");
+    assert.equal(runs(), 3);
   });
 });
 
 describe("ran: maybe where the runner cannot be sure, with resend_after", () => {
+  test("dated ahead: maybe, resend_after when it can no longer run; a copy is refused while the record lasts", async () => {
+    const t0 = Date.now();
+    const ahead = signedAt(t0 + 600_000); // ten minutes ahead of this PC's clock
+    const p = join(dir, "seen.json");
+    const ledger = goodLedger(p);
+    assert.equal(await run(ahead, ledger, () => t0), "rejected: issued_at is in the future");
+    const r = last(ahead.cmd_id);
+    assert.deepEqual([r.status, r.ran, r.resend_after], ["rejected", "maybe", new Date(t0 + 600_000 + validitySpanMs()).toISOString()]);
+    assert.equal(await run(ahead, ledger, () => t0 + 600_000), "rejected: replay", "while the record lasts, a copy is refused");
+    // Why not "no" (the verifier's case): the record is lost, the runner starts again a minute later, and once the
+    // command's time comes, a copy runs. The lost-record rule only covers commands sent before the restart plus a minute.
+    unlinkSync(p);
+    const restarted = new Ledger(p, undefined, undefined, t0 + 60_000);
+    assert.equal(await run(ahead, restarted, () => t0 + 600_000), "ok");
+    assert.equal(runs(), 1);
+    // More than a day ahead: not recorded at all (its id would be kept that long).
+    const far = signedAt(t0 + 3 * 86_400_000);
+    await run(far, ledger, () => t0);
+    assert.equal(last(far.cmd_id).ran, "maybe");
+    assert.equal(ledger.has(far.cmd_id), false);
+  });
+
   test("refused after a lost record: maybe (it may have run just before the restart), resend after the start plus a minute", async () => {
     const t0 = Date.now();
     const lost = new Ledger(join(dir, "lost.json"), undefined, undefined, t0);

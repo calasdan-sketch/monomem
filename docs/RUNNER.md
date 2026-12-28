@@ -251,12 +251,11 @@ there, so an older phone page reads it as before.
 | `timed_out` | It was stopped at its time limit. | `maybe` | |
 | `error` | Its result could not be stored (for example its output looked like a key): `ran` says what that result said. | as the result | |
 | `refused` | The allowlist does not allow it, or not with these values. | `no` | |
-| `refused` | The record of what ran is full. | `no` | when an id makes room |
+| `refused` | The record of what ran is full. Its id is kept, so it takes a slot too. | `no` | when an id makes room for one more |
 | `refused` | The record was lost at start. It may have run just before the restart. | `maybe` | the start plus one minute |
 | `refused` | The record could not be saved. A restart before a save works could still run it once. | `maybe` | when it can no longer run |
 | `rejected` | It is too old, or its time is not a time. | `no` | |
-| `rejected` | It is dated more than a minute ahead of this PC's clock (its id is kept, so a copy never runs). | `no` | |
-| `rejected` | The same, dated more than a day ahead (its id is not kept that long). | `maybe` | |
+| `rejected` | It is dated more than a minute ahead of this PC's clock. Its id is kept (up to a day ahead), so a copy is refused, but if the record is later lost a copy could run once its time comes. | `maybe` | when it can no longer run |
 | `rejected` | A copy of a command id this PC has already handled. Its first result says what happened. | `maybe` | |
 
 A note that fails the signature check gets no result at all: answering it
