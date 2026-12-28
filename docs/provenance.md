@@ -180,7 +180,7 @@ them back. They are sealed at rest when encryption is on. A file with references
 set; a file with none leaves it as it is. A file that was held for review gets them on the first
 import after you approve it.
 
-**From the ledger to the note** (Unreleased). `monomem search --ref rcpt-9f31` lists the notes whose import file gave
+**From the ledger to the note** (1.14.0). `monomem search --ref rcpt-9f31` lists the notes whose import file gave
 that id for itself, newest first; `--ref receipt=rcpt-9f31` looks under one name only. Over REST:
 `GET /search?ref=rcpt-9f31` (or `?ref=receipt%3Drcpt-9f31`), with `namespace`, `limit` and
 `include_distrusted` as for a search. Only a whole id matches, in the same letter case. A match says

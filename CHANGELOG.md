@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-28
+
 ### Added
 - Find a note by the id another system's import file gave it: `monomem search --ref rcpt-9f31` (or `--ref receipt=rcpt-9f31` for one name) and `GET /search?ref=`. It goes from the other system's ledger to the note; before, only the way from the note to the ledger worked. A whole id only, the same letter case. Each match shows the file's claim as "not checked by Monomem". A distrusted writer's or a forgotten note is not found, as in every read; a replaced one is, with the note that replaced it. No MCP option yet. See docs/provenance.md, "Import and export".
 
