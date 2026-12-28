@@ -25,7 +25,7 @@ import { addWriterClaims, capClaim, forgetHeld, heldOutcome, holdIsFrom, mergeHe
 import { contentHash } from "../sync-hash.js";
 import { folderMapKey, readFolderMap, type FolderMapEntry as Entry } from "../sync/folder-map.js";
 import { claimOf, hasField, headerClaim, headerDate, type WriterClaim } from "../sync/writers.js";
-import { fileRefsFrom, keepFileRefs, type FileRefKey, type FileRefs } from "../store/file-refs.js";
+import { fileRefsFrom, keepFileRefs, leftOutOf, type FileRefKey, type FileRefs, type RefLeftOut } from "../store/file-refs.js";
 import { CONFLICT_COPY, fileContent, isOurFile, isPlainCopyFile, parseNoteFile, PLAIN_COPY_FILE } from "../sync.js";
 import { ORIGIN_DECLARED, ORIGIN_PREFIX } from "../taint.js";
 import { gitPathKey, gitWriters } from "./git-writers.js";
@@ -78,8 +78,8 @@ export interface FolderResult {
   writersLeftOut: number;
   /** Too many notes to link to similar ones on the way: `monomem tidy edges` does it. */
   notLinked?: true;
-  /** Reference ids (receipt, request_id ...) left out of a file's references because they looked like secrets. */
-  refsLeftOut: Array<{ file: string; names: FileRefKey[] }>;
+  /** Reference ids (receipt, request_id ...) left out of a file's references: not an id, or looked like a secret. */
+  refsLeftOut: Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }>;
   /** --writer-field: no file had that field. */
   fieldNotFound?: true;
   /** `--writer-from git` in a shallow clone: the names come from part of the history. */
@@ -249,7 +249,7 @@ export async function importFolder(store: Store, dir: string, opts: FolderOption
     if (isOurFile(parsed)) return push("skipped", { detail: "it already has a Monomem header (from an export or a plain `import --dir`); plain `monomem import --dir` reads it" });
     const fromFile = fileRefsFrom(fm);
     refs = fromFile.refs;
-    if (fromFile.secrets.length) refsLeftOut.push({ file: rel, names: fromFile.secrets });
+    refsLeftOut.push(...leftOutOf(rel, fromFile));
 
     const folders = rel.split("/").slice(0, -1);
     const byFolder = opts.writerFrom === "folder" ? claimOf([folders.shift() ?? ""]) : null;

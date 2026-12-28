@@ -81,7 +81,7 @@ import {
   type NoteRecord,
 } from "./store.js";
 import { HEADER_LINE, claimNames, fieldKey, headerClaim, headerDate, otherHeaderLines, touchedBy, touchedNames } from "./sync/writers.js";
-import { FILE_REF_KEYS, fileRefsFrom, keepFileRefs, type FileRefKey } from "./store/file-refs.js";
+import { FILE_REF_KEYS, fileRefsFrom, keepFileRefs, leftOutOf, type FileRefKey, type RefLeftOut } from "./store/file-refs.js";
 import { folderMapKey, readFolderMap } from "./sync/folder-map.js";
 import { printable } from "./security.js";
 import { addWriterClaims } from "./store/writer-claims.js";
@@ -718,8 +718,8 @@ export interface ImportResult {
   headerAdded: number;
   /** Those among them that name no writer (stamped with the importer, nothing else known). */
   noWriter: number;
-  /** Reference ids (receipt, request_id ...) left out of a file's references because they looked like secrets. */
-  refsLeftOut: Array<{ file: string; names: FileRefKey[] }>;
+  /** Reference ids (receipt, request_id ...) left out of a file's references: not an id, or looked like a secret. */
+  refsLeftOut: Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }>;
 }
 
 /**
@@ -795,7 +795,7 @@ export async function importMarkdown(
     const { fm } = parsed;
     // The ids the file names for itself (receipt, task_id ...): a claim, kept with the note it becomes or already is.
     const fileRefs = fileRefsFrom(fm);
-    if (fileRefs.secrets.length) refsLeftOut.push({ file: rel, names: fileRefs.secrets });
+    refsLeftOut.push(...leftOutOf(rel, fileRefs));
     if (!isOurFile(parsed)) {
       const kept = keptAsIs[rel.split(sep).join("/")];
       if (kept) {

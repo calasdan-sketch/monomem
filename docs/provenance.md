@@ -170,10 +170,12 @@ The other system keeps those ids in its own ledger, so they trace the note back 
 import (`monomem import --dir`, with or without `--keep-files` or a writer option, and
 `sync --git`) keeps them on the note as `file_refs`: a claim of the file, which Monomem does not
 check, and never uses for trust, matching or search. Only these names are taken: `receipt`,
-`attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id` and `revision`; each a text or a whole
-number of at most 100 printable characters. A value that looks like a secret (the check a rejection
-reason gets: a receipt or a request id can be a real token) is left out, and the import report says
-which. An export carries them (header lines in Markdown, `file_refs` in JSON), and an import reads
+`attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id` and `revision`. Each value must be an
+id: one word of letters, digits and `. _ : / # @ + = ~ -`, at most 100 characters (UUIDs, hex and
+ULIDs fit), or a whole number. No spaces, quotes or brackets, so a value cannot read as Monomem's
+own wording. A value that is not an id, and one that looks like a secret (the check a rejection
+reason gets: a receipt or a request id can be a real token), is left out, and the import report
+names it (never its value). An export carries them (header lines in Markdown, `file_refs` in JSON), and an import reads
 them back. They are sealed at rest when encryption is on. A file with references replaces the note's
 set; a file with none leaves it as it is. A file that was held for review gets them on the first
 import after you approve it.

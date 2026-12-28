@@ -5,9 +5,11 @@
 // (memory_read, `why`, `blame`, the provenance lines), inside the untrusted framing: "the import file said ... (not checked
 // by Monomem)". They are never used for trust, matching or search.
 //
-// Only the names in FILE_REF_KEYS; each value a string or an integer of at most MAX_FILE_REF_CHARS printable characters; at
-// most MAX_FILE_REFS. A value that looks like a secret (the same check as a rejection reason: a "receipt" or a "request_id"
-// can be a real token) is left out, and the import report says so. A file with references replaces the note's set; a file
+// Only the names in FILE_REF_KEYS; at most MAX_FILE_REFS. A value must be an id: one word of letters, digits and
+// . _ : / # @ + = ~ - (at most MAX_FILE_REF_CHARS), or a whole number. No space, quote or bracket, so a value cannot read
+// as Monomem's own provenance wording ("... (signature verified)"). A value that is not an id, and one that looks like a
+// secret (the same check as a rejection reason: a "receipt" or a "request_id" can be a real token), is left out, and the
+// import report names it. A file with references replaces the note's set; a file
 // with none leaves it (an export that could not open them must not wipe them on the way back).
 //
 // Storage: its own side table `note_file_refs` (+ a delete trigger), made by the first import that has any. No schema
@@ -32,8 +34,8 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS note_file_refs (
 );
 CREATE TRIGGER IF NOT EXISTS note_file_refs_ad AFTER DELETE ON notes BEGIN DELETE FROM note_file_refs WHERE note_id = old.id; END;`;
 const aad = (noteId: number): string => `file-refs|${noteId}`;
-/** Control, invisible and direction-changing characters: a value with one is not taken. */
-const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+/** An id: a letter or a digit first, then letters, digits and . _ : / # @ + = ~ -; 1 to 100 in all. UUIDs, hex, ULIDs pass. */
+const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/#@+=~-]{0,99}$/;
 const hasTable = (s: Store): boolean => s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_file_refs'").get() !== undefined;
 
 /** note_file_refs only ever gains rows in practice: an empty answer is re-asked at most once a second. */
@@ -46,33 +48,51 @@ function anyRefs(s: Store): boolean {
   return any;
 }
 
-/** A value one of these names takes: a string (trimmed) or an integer, of 1 to 100 printable characters. null otherwise. */
+/** A value one of these names takes: an id (trimmed; see ID_SHAPE) or a whole number. null otherwise. */
 export function refValue(v: unknown): string | number | null {
-  if (typeof v === "number") return Number.isSafeInteger(v) && String(v).length <= MAX_FILE_REF_CHARS ? v : null;
-  if (typeof v !== "string") return null;
-  const t = v.trim();
-  return t && Array.from(t).length <= MAX_FILE_REF_CHARS && !UNPRINTABLE.test(t) ? t : null;
+  if (typeof v === "number") return Number.isSafeInteger(v) ? v : null;
+  return typeof v === "string" && ID_SHAPE.test(v.trim()) ? v.trim() : null;
 }
 
-/** Is this a header field the references take? (sync/writers.ts: then it is not kept as text under the note as well.) */
-export const isRefField = (key: string, v: unknown): boolean => (FILE_REF_KEYS as readonly string[]).includes(key) && refValue(v) !== null;
+/** Something is written under the name (empty is nothing). */
+const given = (v: unknown): boolean => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
 
 /**
- * What a file's header (or an export's `file_refs`) says: the references kept, and the names left out because they look
- * like a secret. `check: false` (reading back what was already checked) skips the secret check.
+ * Is this a header field the references take? Then it is not kept as text under the note as well (sync/writers.ts): a value
+ * that is not an id is left out and named in the report, not kept as text either.
  */
-export function fileRefsFrom(src: unknown, check = true): { refs: FileRefs; secrets: FileRefKey[] } {
+export const isRefField = (key: string, v: unknown): boolean => (FILE_REF_KEYS as readonly string[]).includes(key) && given(v);
+
+/** Why a value given under one of the names was left out. */
+export type RefLeftOut = "secret" | "not an id";
+
+/**
+ * What a file's header (or an export's `file_refs`) says: the references kept, and the names left out (`secrets`: looked
+ * like a secret; `notIds`: not an id). `check: false` (reading back what was already checked) only drops what is not an id.
+ */
+export function fileRefsFrom(src: unknown, check = true): { refs: FileRefs; secrets: FileRefKey[]; notIds: FileRefKey[] } {
   const refs: FileRefs = {};
   const secrets: FileRefKey[] = [];
-  if (!src || typeof src !== "object" || Array.isArray(src)) return { refs, secrets };
+  const notIds: FileRefKey[] = [];
+  if (!src || typeof src !== "object" || Array.isArray(src)) return { refs, secrets, notIds };
   const o = src as Record<string, unknown>;
   for (const k of FILE_REF_KEYS) {
+    if (!given(o[k])) continue;
     const v = refValue(o[k]);
-    if (v === null || Object.keys(refs).length >= MAX_FILE_REFS) continue;
-    if (check && secretIn(String(v))) secrets.push(k);
+    if (v === null) notIds.push(k);
+    else if (Object.keys(refs).length >= MAX_FILE_REFS) continue;
+    else if (check && secretIn(String(v))) secrets.push(k);
     else refs[k] = v;
   }
-  return { refs, secrets };
+  return { refs, secrets, notIds };
+}
+
+/** The report entries for one file: the names left out, by why. */
+export function leftOutOf(file: string, r: { secrets: FileRefKey[]; notIds: FileRefKey[] }): Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }> {
+  return [
+    ...(r.secrets.length ? [{ file, names: r.secrets, why: "secret" as const }] : []),
+    ...(r.notIds.length ? [{ file, names: r.notIds, why: "not an id" as const }] : []),
+  ];
 }
 
 /** The references kept for a note: opened, "sealed" when they do not open here, undefined when there are none. */
@@ -152,10 +172,16 @@ export function fileRefCounts(s: Store): [number, number] | null {
   return [sealed, rows.length - sealed];
 }
 
-/** One line for an import report: the values left out because they looked like secrets. "" when none. */
-export function refsLeftOutLine(left: ReadonlyArray<{ file: string; names: readonly string[] }>, printable: (v: unknown, max: number) => string): string {
+/** What the report says for each reason. The value itself is never printed (a secret, or text made to mislead). */
+export const LEFT_OUT_WHY: Record<RefLeftOut, string> = {
+  secret: "it looked like a secret",
+  "not an id": "not an id: one word of letters, digits and . _ : / # @ + = ~ -, at most 100, or a whole number",
+};
+
+/** One line for an import report: the values left out, by name and file. "" when none. */
+export function refsLeftOutLine(left: ReadonlyArray<{ file: string; names: readonly string[]; why: RefLeftOut }>, printable: (v: unknown, max: number) => string): string {
   const n = left.reduce((a, x) => a + x.names.length, 0);
   if (!n) return "";
-  const shown = left.slice(0, 3).map((x) => `${x.names.join(", ")} in ${printable(x.file, 120)}`).join("; ");
-  return `${n} reference id${n === 1 ? "" : "s"} from file headers (receipt, request_id and the like) looked like ${n === 1 ? "a secret and was" : "secrets and were"} left out: ${shown}${left.length > 3 ? `; and ${left.length - 3} more file(s)` : ""}.`;
+  const shown = left.slice(0, 3).map((x) => `${x.names.join(", ")} in ${printable(x.file, 120)} (${LEFT_OUT_WHY[x.why]})`).join("; ");
+  return `${n} reference id${n === 1 ? "" : "s"} from file headers (receipt, request_id and the like) ${n === 1 ? "was" : "were"} left out: ${shown}${left.length > 3 ? `; and ${left.length - 3} more` : ""}.`;
 }
