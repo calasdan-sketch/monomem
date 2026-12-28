@@ -1,4 +1,4 @@
-// Unreleased: every signed runner result says plainly whether the command ran, for a phone to read without parsing words.
+// 1.13.0: every signed runner result says plainly whether the command ran, for a phone to read without parsing words.
 // `ran`: "yes" (it ran to its end), "no" (it did not, and this command id never will on this PC), "maybe" (anything else:
 // it may have run part way, or before a restart, or may still run once). `resend_after`: when a new command would no
 // longer be refused for the same reason. A result never says "no" while a copy of the same command id could still run.

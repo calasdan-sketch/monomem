@@ -19,7 +19,7 @@ whole truth: who sets each, when it changes, and whether a distrust rule or `not
 | `imported_written_by`, `imported_created_by` | what a file or payload **claimed** (for a folder of notes: its header, its folder, its git history or `--writer`) | the import (unverified) | only by a later folder import of the same file, which may fill in or correct it (the earlier name stays in the writer set) | adds to the writer set at import time (copied into `merged_from_writers`); the field itself is display only |
 | `source` | what the client says it is | the client (free text) | any edit | no (a claim) |
 | `imported_unverified` | did this note arrive **without** a verified attestation? (`true` or absent) | an import whose attestation was missing or failed (OneMemory 1.4.2) | never | no (a display flag; the claimed names are in the writer set) |
-| `file_refs`, `file_refs_label` | which ids did the **import file** give for itself? `receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision` (Unreleased) | a file import, from the file's header (unverified) | a later import of a file that has any (a file without them leaves them) | no: never used for trust, matching or search |
+| `file_refs`, `file_refs_label` | which ids did the **import file** give for itself? `receipt`, `attempt_id`, `task_id`, `run_id`, `trace_id`, `request_id`, `revision` (1.13.0) | a file import, from the file's header (unverified) | a later import of a file that has any (a file without them leaves them) | no: never used for trust, matching or search |
 
 ### Fields added in Monomem 1.4.0
 
@@ -118,7 +118,7 @@ can know.
   (who holds the note now). The dashboard shows `written_by`.
 - The "WHO WROTE THIS" block JSON-quotes every writer-controlled string in it (`source`, a token
   `created_by`, `imported_written_by`), so a claim cannot read as the server's own wording.
-- **References from the import file** (Unreleased): a note brought in from a file that names
+- **References from the import file** (1.13.0): a note brought in from a file that names
   another system's ids for it (see below) says so on `memory_read`, in the "WHO WROTE THIS" line,
   in `monomem why` and in `monomem blame`:
   `the import file said receipt "rcpt-9f31", attempt_id "attempt-003" (not checked by Monomem)`.

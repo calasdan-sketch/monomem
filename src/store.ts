@@ -838,7 +838,7 @@ export interface NoteRecord {
   basis?: "observed" | "inferred";
   evidence?: evidenceOps.EvidenceItem[];
   evidence_label?: string;
-  /** Unreleased: the ids its import file named (receipt, task_id ...; store/file-refs.ts), an unverified claim; with its label. */
+  /** 1.13.0: the ids its import file named (receipt, task_id ...; store/file-refs.ts), an unverified claim; with its label. */
   file_refs?: fileRefOps.FileRefs; file_refs_label?: string;
 }
 

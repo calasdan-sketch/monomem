@@ -1,4 +1,4 @@
-// Unreleased (A): a reason when a held write is rejected, which the next agent sees. A person (or an admin connection) can
+// 1.13.0 (A): a reason when a held write is rejected, which the next agent sees. A person (or an admin connection) can
 // give one line when rejecting; it is kept with a keyed hash of the change (never the rejected text), shown on reads of the
 // note, in the writer's own catch-up and session start, and to anyone who sends the exact same change again (held again).
 import "./setup-env.js";

@@ -1,4 +1,4 @@
-// Why a held write was rejected (Unreleased). Whoever rejects a held write can say why in one line, and the next agent sees
+// Why a held write was rejected (1.13.0). Whoever rejects a held write can say why in one line, and the next agent sees
 // it: a read of the note an edit was for says "rejected before: ...", the writer's own catch-up and session start say why,
 // and the exact same change written again is held again instead of being stored.
 //

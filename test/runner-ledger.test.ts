@@ -1,4 +1,4 @@
-// Unreleased (C): the runner's replay ledger. An executed command id is kept at least until the command can no longer verify
+// 1.13.0 (C): the runner's replay ledger. An executed command id is kept at least until the command can no longer verify
 // (its issued time + the freshness window, plus a one-minute margin), whatever the count; when the cap would have to drop
 // one that can still verify, new commands are refused in writing instead. And the store's result notes do NOT stop a re-run
 // once the ledger is lost (the runner never reads them back; a token holder can delete them), so a runner that starts with

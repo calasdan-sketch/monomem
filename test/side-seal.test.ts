@@ -1,4 +1,4 @@
-// Unreleased (verifier round 2): the side tables whose text is sealed at rest, under `encrypt enable` and `disable`.
+// 1.13.0 (verifier round 2): the side tables whose text is sealed at rest, under `encrypt enable` and `disable`.
 // - Rejection reasons are marked sealed by a column (reason_sealed), not by their first letters: a plain reason that
 //   starts with "v3:" was shown to agents as "[reason sealed ...]", stayed plain after enable, and stopped every disable.
 //   A new reason that starts with "v3:" is refused; at disable a value marked sealed that is not sealed text is plain.

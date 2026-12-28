@@ -1,4 +1,4 @@
-// References from the import file (Unreleased). A file brought in from another system can carry that system's own ids for
+// References from the import file (1.13.0). A file brought in from another system can carry that system's own ids for
 // what it records: a dispatcher's receipt, attempt_id, task_id, run_id, trace_id, request_id or revision. The other side
 // keeps them in its ledger, so they trace the note back there even when the file names no writer. Monomem keeps them on the
 // note as an UNVERIFIED claim, "references from the file", and shows them wherever it shows where a note came from

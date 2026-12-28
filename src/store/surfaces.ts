@@ -103,10 +103,10 @@ export function encryptionSurfaces(s: Store, o: { dataDir: string; dbPath: strin
     never("claim checks", s.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'code_claims'").get() ? n("SELECT COUNT(*) AS c FROM code_claims") : 0, "checks a note carries (memory_save claims): repository path, file paths, check text and line hashes, never encrypted"),
     // 1.6 (PLAN D): memory_save evidence (store/evidence.ts); its side table exists only once a note was saved with evidence.
     ...(evidence ? [counted("observed evidence", evidence[0], evidence[1], "what a writer said it observed (memory_save evidence): sealed with the key; encrypt enable and disable seal and open the ones already there")] : []),
-    // Unreleased: the ids an import file named (receipt, task_id ...; store/file-refs.ts); its table exists once an import had any.
+    // 1.13.0: the ids an import file named (receipt, task_id ...; store/file-refs.ts); its table exists once an import had any.
     ...(fileRefs ? [counted("file references", fileRefs[0], fileRefs[1], "ids another system's file named for a note (receipt, task_id, request_id ...), an unverified claim: sealed with the key; encrypt enable and disable seal and open the ones already there")] : []),
     counted("flag reasons", flags[0], flags[1], "the one line an agent wrote when it flagged a note as looking wrong (or the linter label of a check --rescan hold): sealed with the key; encrypt enable and disable seal and open the ones already there"),
-    // Unreleased: why a person rejected a held write (store/rejections.ts); its side table exists only after the first such reject.
+    // 1.13.0: why a person rejected a held write (store/rejections.ts); its side table exists only after the first such reject.
     ...(rejections
       ? [counted("rejection reasons", rejections[0], rejections[1], "the one line written when a held write was rejected: sealed with the key; encrypt enable and disable seal and open the ones already there. The rejected text is not kept, only a keyed hash of it")]
       : []),
