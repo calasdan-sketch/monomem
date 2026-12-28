@@ -2,18 +2,19 @@
 <title id="t">How Monomem works</title>
 <desc id="d">Your AI agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Zed) save through MCP or REST. A write check refuses secrets, and writes that match a known attack pattern are held for your review; only your approval stores them. Everything else goes into one SQLite file where each note keeps its writer, its history, its privacy label and a seal, and every change goes into a signed ledger. Reads show pinned notes first at session start, hide private notes from limited apps, leave out distrusted writers, and show new notes' titles on your next message, so every agent's next session recalls what the others saved.</desc>
 <style>
-  svg{--bg:#F1F6F9;--panel:#FFFFFF;--ink:#12212C;--muted:#4A5D6B;--rule:#D9E3EA;--navy:#0B2E45;--ocean:#155F87;--gold:#F0C171;--goldt:#8A5A12;--held:#A23B2E;--heldbg:#FBEDEA;--dbbg:#E6F0F6;--onnavy:#FFFFFF}
+  svg{--bg:#F1F6F9;--panel:#FFFFFF;--ink:#12212C;--muted:#4A5D6B;--rule:#D9E3EA;--navy:#0B2E45;--blue:#155F87;--ocean:#155F87;--gold:#F0C171;--goldt:#8A5A12;--held:#A23B2E;--heldbg:#FBEDEA;--dbbg:#E6F0F6;--onnavy:#FFFFFF}
   @media (prefers-color-scheme: dark){svg{--bg:#0B1A26;--panel:#102434;--ink:#EEF4F8;--muted:#A9BCCA;--rule:#2A4559;--navy:#0B2E45;--ocean:#4FA3D1;--goldt:#F0C171;--held:#E58A7E;--heldbg:#2E1C1E;--dbbg:#13304A}}
   .serif{font-family:'Libre Baskerville',Georgia,'Times New Roman',serif}
   text{font-family:'IBM Plex Sans','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
   .h1{font-size:26px;font-weight:700}.sub{fill:var(--muted);font-size:14.5px}
   .h{font-size:17px;font-weight:700}.m{fill:var(--muted);font-size:13px}.s{font-size:13.5px}
-  .lbl{font-size:12.5px;fill:var(--muted)}.gl{fill:var(--goldt);font-weight:700;font-size:13px}
+  .lbl{font-size:12.5px;fill:var(--muted)}.gl{fill:var(--ocean);font-weight:700;font-size:13px}
   .w{fill:var(--onnavy)}.wm{fill:#C9DCE8;font-size:13.5px}.hr{fill:var(--held);font-weight:700}
   .box{fill:var(--panel);stroke:var(--rule);stroke-width:1.5}
   .edge{fill:none;stroke:var(--muted);stroke-width:2}.dash{stroke-dasharray:4 5}
   .dot{stroke:var(--bg);stroke-width:2.5}.ok{fill:var(--ocean)}.bad{fill:var(--held)}.sec{fill:var(--goldt)}
   .cap{font-size:14px;font-weight:600}
+  .wl{fill:#C9DCE8}
   .still{display:none}
   @media (prefers-reduced-motion: reduce){.anim{display:none}.still{display:inline}}
 </style>
@@ -21,8 +22,13 @@
   <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
 </defs>
 <rect width="1200" height="670" fill="var(--bg)"/>
-<text x="40" y="52" class="serif h1" text-anchor="start">How Monomem works</text>
-<text x="40" y="76" class="sub" text-anchor="start">One small Node process on your machine. Every note keeps who wrote it.</text>
+
+<!-- title band: the Monomem mark, white on navy, with a 2 px gold line under it -->
+<rect width="1200" height="88" fill="var(--navy)"/>
+<rect y="88" width="1200" height="2" fill="var(--gold)"/>
+<g transform="translate(32.4 19.8) scale(.916)"><g fill="none" stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 50L12 16L22.6 28.3M52 50L52 16L41.4 28.3"/><circle cx="32" cy="39.5" r="7.6" fill="#FFFFFF" stroke="none"/></g></g>
+<text x="98" y="47" class="serif h1 w" text-anchor="start">How Monomem works</text>
+<text x="98" y="70" class="sub wl" text-anchor="start">One small Node process on your machine. Every note keeps who wrote it.</text>
 
 <!-- Monomem frame -->
 <rect x="250" y="130" width="925" height="400" rx="18" fill="none" stroke="var(--rule)" stroke-width="1.5" stroke-dasharray="6 6"/>
@@ -56,11 +62,11 @@
 <text x="332" y="295" class="s" text-anchor="middle">MCP · REST</text>
 
 <!-- write check -->
-<rect x="430" y="230" width="190" height="120" rx="12" fill="var(--panel)" stroke="var(--gold)" stroke-width="3"/>
-<text x="525" y="262" class="serif h" text-anchor="middle">Write check</text>
-<text x="525" y="290" class="s" text-anchor="middle">secrets: refused</text>
-<text x="525" y="312" class="s" text-anchor="middle">known attack patterns:</text>
-<text x="525" y="330" class="s" text-anchor="middle">held for your review</text>
+<rect x="430" y="230" width="190" height="120" rx="12" fill="var(--blue)"/>
+<text x="525" y="262" class="serif h w" text-anchor="middle">Write check</text>
+<text x="525" y="290" class="s w" text-anchor="middle">secrets: refused</text>
+<text x="525" y="312" class="s w" text-anchor="middle">known attack patterns:</text>
+<text x="525" y="330" class="s w" text-anchor="middle">held for your review</text>
 
 <!-- refused -->
 <rect x="440" y="158" width="170" height="36" rx="18" fill="var(--heldbg)" stroke="var(--held)" stroke-width="1.5"/>
@@ -73,8 +79,8 @@
 <text x="525" y="452" class="m" text-anchor="middle">not readable by agents</text>
 <text x="525" y="472" class="m" text-anchor="middle">waits for your OK</text>
 <rect class="anim" x="425" y="395" width="200" height="100" rx="15" fill="none" stroke="var(--held)" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.6333;0.8333" values="0;1;0"/><animate attributeName="stroke-opacity" dur="1.2s" repeatCount="indefinite" values="1;0.25;1"/></rect>
-<rect class="anim" x="640" y="422" width="92" height="22" rx="11" fill="var(--gold)" opacity="0"><animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></rect>
-<text class="anim" x="686" y="437" text-anchor="middle" style="font-size:13px;font-weight:700;fill:#12212C" opacity="0">you approve<animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></text>
+<rect class="anim" x="640" y="422" width="92" height="22" rx="11" fill="var(--blue)" opacity="0"><animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></rect>
+<text class="anim" x="686" y="437" text-anchor="middle" style="font-size:13px;font-weight:700;fill:#FFFFFF" opacity="0">you approve<animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></text>
 
 <!-- SQLite -->
 <path d="M665,235 V345 A90,14 0 0 0 845,345 V235" fill="var(--dbbg)" stroke="var(--ocean)" stroke-width="2"/>
@@ -93,10 +99,10 @@
 <circle cx="931" cy="361" r="3.5" fill="var(--ocean)"/><text x="943" y="366" class="s" text-anchor="start">New notes' titles</text><text x="943" y="384" class="m" text-anchor="start">on your next message</text>
 
 <!-- you -->
-<rect x="400" y="575" width="250" height="66" rx="14" fill="var(--panel)" stroke="var(--gold)" stroke-width="2"/>
-<text x="525" y="602" class="serif h" text-anchor="middle">You: dashboard and CLI</text>
-<text x="525" y="625" class="m" text-anchor="middle">approve · distrust · roll back · blame</text>
-<rect class="anim" x="395" y="570" width="260" height="76" rx="17" fill="none" stroke="var(--gold)" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></rect>
+<rect x="400" y="575" width="250" height="66" rx="14" fill="var(--navy)" stroke="var(--gold)" stroke-width="2"/>
+<text x="525" y="602" class="serif h w" text-anchor="middle">You: dashboard and CLI</text>
+<text x="525" y="625" class="m wl" text-anchor="middle">approve · distrust · roll back · blame</text>
+<rect class="anim" x="395" y="570" width="260" height="76" rx="17" fill="none" stroke="var(--ocean)" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="12s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.7833;0.8833" values="0;1;0"/></rect>
 
 <!-- moving dots (on top; they jump across boxes) -->
 <g class="anim">

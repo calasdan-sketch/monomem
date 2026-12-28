@@ -30,6 +30,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - **Monomem has its own logo.** The mark is a capital M whose two arms meet at one dot: two AI apps, one shared memory. It replaces the Calas crescent as the app icon, the tab icon and the Start menu / Applications icon, and on the README banner, the share picture and the `monomem check --card` and `monomem meter --card` cards.
 - The Calas mark now sits small beside "by Calas Automations" on the sign-in page, the cards, the banner and the share picture, so it is clear who makes Monomem.
+- The "How Monomem works" diagram has the new look: the Monomem mark on a navy title band with a thin gold line, the write check in Calas blue, you and your agents in navy, gold only as a thin line. Same boxes, words and arrows. Its Mermaid source (`docs/monomem-architecture.mmd`, also in `docs/architecture.md`) has the same colours and now shows its intended font: Mermaid dropped the old font list, so it drew in a serif.
 - An unknown command-line option is named without what follows its `=`, so a mistyped `--some-key=...` does not print the value back.
 - Plain `import --dir` says how many files got a Monomem header, how many name no writer, and how many lie in folders too deep to be read. It takes dates from `created` / `updated` lines and tags from `tags: a, b`. It leaves alone files that came in with one of the options above.
 - `import --dir --require-attestation` stops with an error. It was accepted and did nothing: Markdown files are not signed.

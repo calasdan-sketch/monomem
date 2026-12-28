@@ -4,7 +4,17 @@
 // prefers-color-scheme, static under prefers-reduced-motion. The PNG/GIF are rendered from this file
 // (see the end of this comment). Run: node scripts/make-architecture-svg.mjs
 // Static PNG + GIF: open the SVG in headless Chrome, pauseAnimations()/setCurrentTime(t), screenshot, ffmpeg.
-import { writeFileSync } from "node:fs";
+// The PNG is the frame at 10.5 s; the GIF is all 144 frames at 12 fps. Render with the Calas house fonts installed
+// (IBM Plex Sans, Libre Baskerville): they come first in the styles below.
+// Brand: the Monomem mark on a navy band with a 2 px gold line under it, navy and Calas blue boxes with white text, gold
+// only as a thin line. The mark is read from docs/brand/monomem-mark.svg, never redrawn here.
+import { readFileSync, writeFileSync } from "node:fs";
+
+// The Monomem mark (the Shared M) from its official file, in a 64 x 64 box: Calas blue there, white here on navy.
+const MARK_FILE = readFileSync("docs/brand/monomem-mark.svg", "utf8");
+const MARK_INNER = /^<svg [^>]*viewBox="0 0 64 64"[^>]*>(.+)<\/svg>\s*$/s.exec(MARK_FILE)?.[1];
+if (!MARK_INNER || !MARK_INNER.includes("#155F87")) throw new Error("docs/brand/monomem-mark.svg changed shape or colour: update this script");
+const MARK_WHITE = MARK_INNER.replaceAll("#155F87", "#FFFFFF");
 
 const T = 12; // seconds per loop
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -37,18 +47,19 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" v
 <title id="t">How Monomem works</title>
 <desc id="d">Your AI agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Zed) save through MCP or REST. A write check refuses secrets, and writes that match a known attack pattern are held for your review; only your approval stores them. Everything else goes into one SQLite file where each note keeps its writer, its history, its privacy label and a seal, and every change goes into a signed ledger. Reads show pinned notes first at session start, hide private notes from limited apps, leave out distrusted writers, and show new notes' titles on your next message, so every agent's next session recalls what the others saved.</desc>
 <style>
-  svg{--bg:#F1F6F9;--panel:#FFFFFF;--ink:#12212C;--muted:#4A5D6B;--rule:#D9E3EA;--navy:#0B2E45;--ocean:#155F87;--gold:#F0C171;--goldt:#8A5A12;--held:#A23B2E;--heldbg:#FBEDEA;--dbbg:#E6F0F6;--onnavy:#FFFFFF}
+  svg{--bg:#F1F6F9;--panel:#FFFFFF;--ink:#12212C;--muted:#4A5D6B;--rule:#D9E3EA;--navy:#0B2E45;--blue:#155F87;--ocean:#155F87;--gold:#F0C171;--goldt:#8A5A12;--held:#A23B2E;--heldbg:#FBEDEA;--dbbg:#E6F0F6;--onnavy:#FFFFFF}
   @media (prefers-color-scheme: dark){svg{--bg:#0B1A26;--panel:#102434;--ink:#EEF4F8;--muted:#A9BCCA;--rule:#2A4559;--navy:#0B2E45;--ocean:#4FA3D1;--goldt:#F0C171;--held:#E58A7E;--heldbg:#2E1C1E;--dbbg:#13304A}}
   .serif{font-family:'Libre Baskerville',Georgia,'Times New Roman',serif}
   text{font-family:'IBM Plex Sans','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
   .h1{font-size:26px;font-weight:700}.sub{fill:var(--muted);font-size:14.5px}
   .h{font-size:17px;font-weight:700}.m{fill:var(--muted);font-size:13px}.s{font-size:13.5px}
-  .lbl{font-size:12.5px;fill:var(--muted)}.gl{fill:var(--goldt);font-weight:700;font-size:13px}
+  .lbl{font-size:12.5px;fill:var(--muted)}.gl{fill:var(--ocean);font-weight:700;font-size:13px}
   .w{fill:var(--onnavy)}.wm{fill:#C9DCE8;font-size:13.5px}.hr{fill:var(--held);font-weight:700}
   .box{fill:var(--panel);stroke:var(--rule);stroke-width:1.5}
   .edge{fill:none;stroke:var(--muted);stroke-width:2}.dash{stroke-dasharray:4 5}
   .dot{stroke:var(--bg);stroke-width:2.5}.ok{fill:var(--ocean)}.bad{fill:var(--held)}.sec{fill:var(--goldt)}
   .cap{font-size:14px;font-weight:600}
+  .wl{fill:#C9DCE8}
   .still{display:none}
   @media (prefers-reduced-motion: reduce){.anim{display:none}.still{display:inline}}
 </style>
@@ -56,8 +67,13 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" v
   <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
 </defs>
 <rect width="1200" height="670" fill="var(--bg)"/>
-${txt(40, 52, "How Monomem works", "serif h1")}
-${txt(40, 76, "One small Node process on your machine. Every note keeps who wrote it.", "sub")}
+
+<!-- title band: the Monomem mark, white on navy, with a 2 px gold line under it -->
+<rect width="1200" height="88" fill="var(--navy)"/>
+<rect y="88" width="1200" height="2" fill="var(--gold)"/>
+<g transform="translate(32.4 19.8) scale(.916)">${MARK_WHITE}</g>
+${txt(98, 47, "How Monomem works", "serif h1 w")}
+${txt(98, 70, "One small Node process on your machine. Every note keeps who wrote it.", "sub wl")}
 
 <!-- Monomem frame -->
 <rect x="250" y="130" width="925" height="400" rx="18" fill="none" stroke="var(--rule)" stroke-width="1.5" stroke-dasharray="6 6"/>
@@ -86,11 +102,11 @@ ${["Claude Code", "Codex", "Cursor", "Copilot", "Gemini CLI", "Zed and others"].
 ${txt(332, 295, "MCP · REST", "s", "middle")}
 
 <!-- write check -->
-<rect x="430" y="230" width="190" height="120" rx="12" fill="var(--panel)" stroke="var(--gold)" stroke-width="3"/>
-${txt(525, 262, "Write check", "serif h", "middle")}
-${txt(525, 290, "secrets: refused", "s", "middle")}
-${txt(525, 312, "known attack patterns:", "s", "middle")}
-${txt(525, 330, "held for your review", "s", "middle")}
+<rect x="430" y="230" width="190" height="120" rx="12" fill="var(--blue)"/>
+${txt(525, 262, "Write check", "serif h w", "middle")}
+${txt(525, 290, "secrets: refused", "s w", "middle")}
+${txt(525, 312, "known attack patterns:", "s w", "middle")}
+${txt(525, 330, "held for your review", "s w", "middle")}
 
 <!-- refused -->
 <rect x="440" y="158" width="170" height="36" rx="18" fill="var(--heldbg)" stroke="var(--held)" stroke-width="1.5"/>
@@ -103,8 +119,8 @@ ${txt(525, 430, "Held", "serif h", "middle")}
 ${txt(525, 452, "not readable by agents", "m", "middle")}
 ${txt(525, 472, "waits for your OK", "m", "middle")}
 <rect class="anim" x="425" y="395" width="200" height="100" rx="15" fill="none" stroke="var(--held)" stroke-width="3" opacity="0">${showBetween(7.6, 10.0)}<animate attributeName="stroke-opacity" dur="1.2s" repeatCount="indefinite" values="1;0.25;1"/></rect>
-<rect class="anim" x="640" y="422" width="92" height="22" rx="11" fill="var(--gold)" opacity="0">${showBetween(9.4, 10.6)}</rect>
-<text class="anim" x="686" y="437" text-anchor="middle" style="font-size:13px;font-weight:700;fill:#12212C" opacity="0">you approve${showBetween(9.4, 10.6)}</text>
+<rect class="anim" x="640" y="422" width="92" height="22" rx="11" fill="var(--blue)" opacity="0">${showBetween(9.4, 10.6)}</rect>
+<text class="anim" x="686" y="437" text-anchor="middle" style="font-size:13px;font-weight:700;fill:#FFFFFF" opacity="0">you approve${showBetween(9.4, 10.6)}</text>
 
 <!-- SQLite -->
 <path d="M665,235 V345 A90,14 0 0 0 845,345 V235" fill="var(--dbbg)" stroke="var(--ocean)" stroke-width="2"/>
@@ -121,10 +137,10 @@ ${[["Pinned notes first", "at session start"], ["Private notes hidden", "from li
   .map(([a, b], i) => `<circle cx="931" cy="${229 + i * 44}" r="3.5" fill="var(--ocean)"/>${txt(943, 234 + i * 44, a, "s")}${txt(943, 252 + i * 44, b, "m")}`).join("\n")}
 
 <!-- you -->
-<rect x="400" y="575" width="250" height="66" rx="14" fill="var(--panel)" stroke="var(--gold)" stroke-width="2"/>
-${txt(525, 602, "You: dashboard and CLI", "serif h", "middle")}
-${txt(525, 625, "approve · distrust · roll back · blame", "m", "middle")}
-<rect class="anim" x="395" y="570" width="260" height="76" rx="17" fill="none" stroke="var(--gold)" stroke-width="3" opacity="0">${showBetween(9.4, 10.6)}</rect>
+<rect x="400" y="575" width="250" height="66" rx="14" fill="var(--navy)" stroke="var(--gold)" stroke-width="2"/>
+${txt(525, 602, "You: dashboard and CLI", "serif h w", "middle")}
+${txt(525, 625, "approve · distrust · roll back · blame", "m wl", "middle")}
+<rect class="anim" x="395" y="570" width="260" height="76" rx="17" fill="none" stroke="var(--ocean)" stroke-width="3" opacity="0">${showBetween(9.4, 10.6)}</rect>
 
 <!-- moving dots (on top; they jump across boxes) -->
 <g class="anim">
