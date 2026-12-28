@@ -108,7 +108,7 @@ leaves it running. On Windows the task is found by its `monomem-task.xml` in the
 | `uninstall --purge` | the final backup, `~/monomem-final-backup-<time>` (unless `--no-backup`) |
 | `sync --git <repo>` | `<repo>/monomem/` or `<repo>/monomem-enc/`, and git commits in that repo |
 | `sync setup <folder>` / `sync` | `<folder>/monomem-enc/` (sealed note files `*.enc` and this computer's sealed name `*.mach`) |
-| `npm run runner` (a Monomem checkout only, not in the npm package) | `<checkout>/data/runner.lock`, `runner-seen.json` |
+| `npm run runner`, and `npm run runner -- init` once at setup (a Monomem checkout only, not in the npm package) | `<checkout>/data/runner.lock`, `runner-seen.json` |
 
 ## Network calls and AI cost
 

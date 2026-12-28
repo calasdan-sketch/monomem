@@ -3,13 +3,14 @@
 // one that can still verify, new commands are refused in writing instead. And the store's result notes do NOT stop a re-run
 // once the ledger is lost (the runner never reads them back; a token holder can delete them), so a runner that starts with
 // its ledger missing or unreadable refuses, for one validity span, every command issued before its start plus one minute,
-// and records the refused ids. A record that cannot be saved refuses the command (fail closed). Number settings that are
-// not whole numbers in range stop the runner at start.
+// and records the refused ids. A record that cannot be saved refuses the command, and a command task (fail closed), after
+// trying a busy rename again for about a second; the refused id is kept. `npm run runner -- init` writes an empty record
+// at setup, so a first start needs no wait. Number settings that are not whole numbers in range stop the runner at start.
 import "./setup-env.js";
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROJECT_ROOT } from "../src/config.js";
@@ -18,16 +19,22 @@ import {
   FUTURE_SKEW_MS,
   Ledger,
   RUNNER,
+  acquireLock,
   buildCommand,
   pollOnce,
   processNote,
+  releaseLock,
   runnerNumbers,
+  setLedgerRename,
   signCommand,
   validitySpanMs,
   verifyCommand,
   type Allowlist,
   type CommandEnvelope,
 } from "../src/runner.js";
+import { pollTasks } from "../src/runner-tasks.js";
+import { runnerInit, writeFirstRecord } from "../src/runner-init.js";
+import { approveTask, getTask, putTask } from "../src/tasks.js";
 
 const SECRET = "ledger-test-secret";
 const SPAN = (): number => validitySpanMs();
@@ -182,7 +189,7 @@ describe("C2 a lost ledger cannot re-run a command", () => {
       post(JSON.stringify(cmd));
       await pollOnce({ store, secret: SECRET, allow, ledger: restarted, now: () => t1 + 70_000 });
       assert.equal(runs(), 1, "the copy does not run");
-      assert.ok(resultsFor(cmd.cmd_id).some((r) => r.status === "rejected" && /was refused before, when this PC could not tell whether it had already run/.test(r.reason!)));
+      assert.ok(resultsFor(cmd.cmd_id).some((r) => r.status === "rejected" && /was refused before, so it does not run: its first result says why, and when a new command may be sent/.test(r.reason!)));
       // Sent within the first minute after the start: refused too (a command that ran just before it can carry such a time).
       const early = signedAt(t1 + 30_000);
       post(JSON.stringify(early));
@@ -258,30 +265,100 @@ describe("C2 a lost ledger cannot re-run a command", () => {
 });
 
 describe("C3 a record that cannot be saved refuses the command", () => {
-  test("the save fails: nothing runs, a signed result says why, no temp file is left; once it can be saved, commands run", async () => {
+  test("the save fails: nothing runs, a signed result says why and when to send it again; the id is kept as refused", async () => {
     const p = join(dir, "seen.json");
     const ledger = goodLedger(p);
     // Make the rename over the record fail: the record's path is now a folder.
     rmSync(p);
     mkdirSync(p);
-    const cmd = buildCommand(SECRET, "tick", {});
-    const v = await processNote({ store, secret: SECRET, allow, ledger }, post(JSON.stringify(cmd)));
-    assert.match(v, /^refused: this PC could not save its record of the commands it has run \(E[A-Z]+\), so it will not run a command it might not remember having run\. Nothing ran\./);
+    const t0 = Date.now();
+    const cmd = signedAt(t0);
+    const v = await processNote({ store, secret: SECRET, allow, ledger, now: () => t0 + 1000 }, post(JSON.stringify(cmd)));
+    assert.match(v, /^refused: this PC could not save its record of the commands it has run \(E[A-Z]+\), so it did not run this command\./);
     assert.equal(runs(), 0, "before this fix the command ran anyway");
     const [res] = resultsFor(cmd.cmd_id);
     assert.equal(res.status, "refused");
-    assert.match(res.reason!, /Nothing ran\. Check the runner's data folder/);
+    assert.match(res.reason!, /Check the runner's data folder/);
+    // Accurate about the one way it could still run: a restart before a save works, while it still verifies.
+    assert.ok(res.reason!.includes(`Send it again after ${new Date(t0 + SPAN()).toISOString()}, when this one can no longer run`), res.reason);
+    assert.match(res.reason!, /a restart of the runner could still run it, and then both would run/);
     assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "the temp file is removed");
-    assert.equal(ledger.has(cmd.cmd_id), false, "the id is not kept: it did not run, so sending it again is safe");
+    assert.deepEqual([ledger.has(cmd.cmd_id), ledger.wasRefused(cmd.cmd_id)], [true, true], "kept as refused (before: forgotten, so a copy ran)");
     assert.match(ledger.lastWriteError, /^E[A-Z]+$/);
+    // A copy in this process is refused as a replay of a refused id.
+    assert.equal(await processNote({ store, secret: SECRET, allow, ledger, now: () => t0 + 2000 }, post(JSON.stringify(cmd))), "rejected: replay");
+    assert.ok(resultsFor(cmd.cmd_id).some((r) => r.status === "rejected" && /was refused before, so it does not run: its first result says why/.test(r.reason!)));
+    assert.equal(runs(), 0);
     assert.equal(ledger.add("x"), false, "add() reports the failure");
-    // The folder can be written again: a new command runs, and the record is a whole file.
+    // The folder can be written again: a new command runs, and the refused ids are written down with it.
     rmSync(p, { recursive: true });
-    const next = buildCommand(SECRET, "tick", {});
-    assert.equal(await processNote({ store, secret: SECRET, allow, ledger }, post(JSON.stringify(next))), "ok");
+    const next = signedAt(t0 + 3000);
+    assert.equal(await processNote({ store, secret: SECRET, allow, ledger, now: () => t0 + 4000 }, post(JSON.stringify(next))), "ok");
     assert.equal(runs(), 1);
     assert.equal(ledger.lastWriteError, "");
-    assert.deepEqual(JSON.parse(readFileSync(p, "utf8")).cmds, [next.cmd_id]);
+    const file = JSON.parse(readFileSync(p, "utf8"));
+    assert.deepEqual(file.cmds, [cmd.cmd_id, "x", next.cmd_id]);
+    assert.deepEqual(file.refused, [cmd.cmd_id, "x"]);
+    // After a restart, the original note (posted again) still does not run.
+    const restarted = new Ledger(p, undefined, undefined, t0 + 5000);
+    assert.equal(await processNote({ store, secret: SECRET, allow, ledger: restarted, now: () => t0 + 6000 }, post(JSON.stringify(cmd))), "rejected: replay");
+    assert.equal(runs(), 1);
+  });
+
+  test("a command task whose record cannot be saved is refused too, and does not run", async () => {
+    const p = join(dir, "seen.json");
+    const ledger = goodLedger(p);
+    rmSync(p);
+    mkdirSync(p);
+    const NS = "tasks";
+    const t = putTask(store, { title: "tick", namespace: NS, command: { action: "tick", params: {} }, target: "pc-1" }).task;
+    approveTask(store, { id: t.id, if_rev: store.read(t.id)!.rev });
+    await pollTasks({ store, secret: SECRET, allow, ledger, runnerId: "pc-1", taskNamespace: NS });
+    assert.equal(runs(), 0, "before this fix the task ran (RUNNER.md said it would not)");
+    const after = getTask(store, t.id);
+    assert.equal(after.status, "failed");
+    assert.equal(after.result!.status, "refused");
+    assert.match(String(after.result!.reason), /could not save its record of the commands it has run \(E[A-Z]+\), so it did not run the task/);
+    assert.equal(after.approval, "none", "the approval was used: it cannot run later");
+  });
+
+  test("a rename the file system refuses as busy (a virus scanner holding the file) is tried again for about a second", async () => {
+    const p = join(dir, "seen.json");
+    const ledger = goodLedger(p);
+    const busy = (code: string): Error => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+    let calls = 0;
+    try {
+      setLedgerRename((from, to) => {
+        if (++calls <= 2) throw busy("EPERM");
+        renameSync(from, to);
+      });
+      const cmd = buildCommand(SECRET, "tick", {});
+      assert.equal(await processNote({ store, secret: SECRET, allow, ledger }, post(JSON.stringify(cmd))), "ok", "held twice, then saved: it runs");
+      assert.equal(calls, 3);
+      assert.equal(runs(), 1);
+      // Held the whole time: the save fails after about a second, and the command is refused.
+      calls = 0;
+      setLedgerRename(() => {
+        calls++;
+        throw busy("EBUSY");
+      });
+      const started = Date.now();
+      assert.equal(ledger.add("held-file"), false);
+      assert.ok(Date.now() - started >= 900, `waited ${Date.now() - started} ms`);
+      assert.equal(calls, 6, "the first try and five more");
+      assert.equal(ledger.lastWriteError, "EBUSY");
+      // Any other error is not tried again.
+      calls = 0;
+      setLedgerRename(() => {
+        calls++;
+        throw busy("ENOSPC");
+      });
+      assert.equal(ledger.add("full-disk"), false);
+      assert.deepEqual([calls, ledger.lastWriteError], [1, "ENOSPC"]);
+    } finally {
+      setLedgerRename(undefined);
+    }
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "no temp file is left");
   });
 
   test("the record is replaced in one step: a temp file next to it, then a rename", () => {
@@ -290,6 +367,68 @@ describe("C3 a record that cannot be saved refuses the command", () => {
     for (let i = 0; i < 50; i++) assert.equal(l.add(`id-${i}`), true);
     assert.deepEqual(readdirSync(dir).sort(), ["seen.json"], "no temp file is left after good saves");
     assert.equal(JSON.parse(readFileSync(p, "utf8")).cmds.length, 50);
+  });
+});
+
+describe("C5 the first start: npm run runner -- init writes an empty record, so a missing one always means lost", () => {
+  test("after init the first start has no guard: a command sent at once runs", async () => {
+    assert.equal(writeFirstRecord(dir), "created");
+    const p = join(dir, "runner-seen.json");
+    const first = new Ledger(p);
+    assert.equal(first.guard(), null);
+    const cmd = buildCommand(SECRET, "tick", {});
+    assert.equal(await processNote({ store, secret: SECRET, allow, ledger: first }, post(JSON.stringify(cmd))), "ok", "without init: refused for the first minute");
+    assert.equal(runs(), 1);
+    const saved = readFileSync(p, "utf8");
+    assert.equal(writeFirstRecord(dir), "exists", "never overwritten");
+    assert.equal(readFileSync(p, "utf8"), saved);
+    // Without init (or with the record lost) the guard starts as before.
+    rmSync(p);
+    assert.ok(new Ledger(p).guard());
+  });
+
+  test("the command: asks first, writes once, and refuses while a runner holds the lock", async () => {
+    const said: string[] = [];
+    const io = { dataDir: dir, out: (t: string) => said.push(t), err: (t: string) => said.push(t) };
+    let asked = 0;
+    const gate = async (what: string): Promise<void> => void (asked++, assert.equal(what, "Writing an empty data/runner-seen.json"));
+    acquireLock(join(dir, "runner.lock")); // this process holds it, like a running runner
+    assert.equal(await runnerInit({ ...io, gate }), 1);
+    assert.match(said.join("\n"), /A runner is running on this PC \(data\/runner\.lock\): stop it first\. Nothing was changed\./);
+    assert.equal(existsSync(join(dir, "runner-seen.json")), false);
+    releaseLock(join(dir, "runner.lock"));
+    said.length = 0;
+    assert.equal(await runnerInit({ ...io, gate }), 0);
+    assert.equal(asked, 2);
+    assert.match(said.join("\n"), /Do it only when you set the runner up\. If the runner's record was lost, do not/);
+    assert.match(said.join("\n"), /Created data\/runner-seen\.json/);
+    said.length = 0;
+    assert.equal(await runnerInit({ ...io, gate }), 0);
+    assert.equal(asked, 2, "a record is there: nothing is asked");
+    assert.match(said.join("\n"), /is there already, so nothing was changed/);
+  });
+
+  test("from a script it is refused, and a typed no changes nothing; an unknown argument is not echoed", () => {
+    const record = join(PROJECT_ROOT, "data", "runner-seen.json");
+    const had = existsSync(record);
+    const start = join(PROJECT_ROOT, "dist", "src", "runner-start.js");
+    const env = { ...process.env, MONOMEM_DB_PATH: join(dir, "never.db") };
+    if (!had) {
+      const script = spawnSync(process.execPath, [start, "init"], { encoding: "utf8", timeout: 20_000, env, input: "yes\n" });
+      assert.equal(script.status, 1, script.stderr);
+      assert.match(script.stderr, /Refused: Writing an empty data\/runner-seen\.json lowers this store's protection, so a person must run it in a terminal/);
+      const tty = "data:text/javascript,Object.assign(process.stdin,{isTTY:true});Object.assign(process.stdout,{isTTY:true})";
+      const no = spawnSync(process.execPath, ["--import", tty, start, "init"], { encoding: "utf8", timeout: 20_000, env, input: "no\n" });
+      assert.equal(no.status, 1, no.stderr);
+      assert.match(no.stdout + no.stderr, /Type "yes" to continue/);
+      assert.match(no.stderr, /Not confirmed; nothing changed\./);
+      assert.equal(existsSync(record), false, "nothing was written");
+    }
+    const odd = spawnSync(process.execPath, [start, "--secret-value-typo"], { encoding: "utf8", timeout: 20_000, env });
+    assert.equal(odd.status, 1);
+    assert.match(odd.stderr, /unknown argument/);
+    assert.equal(odd.stderr.includes("secret-value-typo"), false);
+    assert.equal(existsSync(join(dir, "never.db")), false, "nothing was started");
   });
 });
 

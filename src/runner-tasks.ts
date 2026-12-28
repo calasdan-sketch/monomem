@@ -114,8 +114,17 @@ export async function pollTasks(deps: RunnerDeps): Promise<number> {
         finishCommandTask(deps.store, note.id, { ok: false, status: "rejected", reason: "this approval was already used" });
         continue;
       }
-      // Record BEFORE running: a crash mid-command must not re-run it on restart.
-      deps.ledger.add(cmdId);
+      // Record BEFORE running: a crash mid-command must not re-run it on restart. A record that cannot be saved refuses the
+      // task, as it refuses a command note (the approval was already used by markCommandRunning: it never runs again).
+      if (!deps.ledger.add(cmdId)) {
+        audit({ op: "runner.refuse", id: note.id, kind: "command-task", detail: "ledger-write" });
+        finishCommandTask(deps.store, note.id, {
+          ok: false,
+          status: "refused",
+          reason: `this PC could not save its record of the commands it has run (${deps.ledger.lastWriteError || "error"}), so it did not run the task. Check the runner's data folder, then queue the task again and approve it.`,
+        });
+        continue;
+      }
       const done = await executeCommand(deps, verdict.cmd, note.id, note.namespace);
       finishCommandTask(deps.store, note.id, {
         ok: done.ok,

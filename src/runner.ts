@@ -624,6 +624,28 @@ interface LedgerEntry {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
+let renameFile: (from: string, to: string) => void = renameSync;
+/** Tests only: stand in for the rename that puts a saved record in place (undefined restores the real one). */
+export function setLedgerRename(f: ((from: string, to: string) => void) | undefined): void {
+  renameFile = f ?? renameSync;
+}
+/** The waits between tries of a rename the file system refused as busy (ms): about a second in all. */
+const RENAME_WAITS = [50, 100, 150, 250, 450];
+/**
+ * Put the saved record in place. On Windows a virus scanner, an indexer or a sync tool can hold the file for a moment, and
+ * the rename fails with EPERM, EACCES or EBUSY: try again for about a second before the save counts as failed.
+ */
+function renameRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      return renameFile(from, to);
+    } catch (e) {
+      if (i >= RENAME_WAITS.length || !/^(?:EPERM|EACCES|EBUSY)$/.test(String((e as NodeJS.ErrnoException).code ?? ""))) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS[i]);
+    }
+  }
+}
+
 /** Flush a folder's entry for a renamed file to disk (POSIX; best effort). */
 function syncDir(dir: string): void {
   if (process.platform === "win32") return;
@@ -758,20 +780,19 @@ export class Ledger {
   /**
    * Record a command id before it runs (`refused`: one the lost-record guard refused) and save at once. Kept until `issuedMs`
    * plus the span. Over the cap it drops only ids that can no longer verify. Returns false when the record could not be
-   * saved (lastWriteError says why): the command must not run then, and the id is forgotten again (it did not run). A
-   * refused id is kept in memory either way: the safe side.
+   * saved (lastWriteError says why): the command must not run then. Its id is kept anyway, marked refused, so a copy is
+   * refused too, and the next save that works writes it down. (Until one does, only this process knows it: a restart before
+   * then could run the command once, so its result says to wait until it can no longer verify before sending it again.)
    */
   add(id: string, issuedMs?: number, now: number = Date.now(), refused = false): boolean {
     const issued = issuedMs !== undefined && Number.isFinite(issuedMs) ? issuedMs : now;
     const before = this.cmds.get(id);
     if (!before) this.trim(now);
-    this.cmds.set(id, { issued: Math.max(before?.issued ?? 0, issued), ...((before ? before.refused : refused) ? { refused: true as const } : {}) });
+    const entry: LedgerEntry = { issued: Math.max(before?.issued ?? 0, issued), ...((before ? before.refused : refused) ? { refused: true as const } : {}) };
+    this.cmds.set(id, entry);
     this.dirty = true;
     if (this.flush()) return true;
-    if (!refused) {
-      if (before) this.cmds.set(id, before);
-      else this.cmds.delete(id);
-    }
+    if (!before) this.cmds.set(id, { issued: entry.issued, refused: true }); // it will not run: kept as refused
     return false;
   }
   hasNote(id: number): boolean {
@@ -806,7 +827,7 @@ export class Ledger {
       } finally {
         closeSync(fd);
       }
-      renameSync(tmp, this.path);
+      renameRetry(tmp, this.path);
     } catch (e) {
       this.lastWriteError = String((e as NodeJS.ErrnoException).code ?? "error").replace(/[^A-Z0-9_]/gi, "").slice(0, 20) || "error";
       try {
@@ -1156,7 +1177,7 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
     writeResult(deps.store, deps.secret, cmd.cmd_id, {
       status: "rejected",
       reason: refusedBefore
-        ? "this command id was refused before, when this PC could not tell whether it had already run; it does not run. Send the command again."
+        ? "this command id was refused before, so it does not run: its first result says why, and when a new command may be sent."
         : "this command id has already been executed",
     });
     return "rejected: replay";
@@ -1177,9 +1198,12 @@ export async function processNote(deps: RunnerDeps, note: NoteRecord): Promise<s
   // Record BEFORE running (add() saves at once): if the machine dies mid-command we would rather not run it a second time on
   // restart. Kept until the command can no longer verify. A record that cannot be saved refuses the command (fail closed).
   if (!deps.ledger.add(cmd.cmd_id, issuedMs, now())) {
+    // The id is kept as refused (add), but only in memory until a save works: a restart before then could still run this
+    // command once while it verifies, so a new one sent before that time could make two runs.
     const why =
-      `this PC could not save its record of the commands it has run (${deps.ledger.lastWriteError || "error"}), so it will not run a command it ` +
-      "might not remember having run. Nothing ran. Check the runner's data folder (a full disk, or a program holding data/runner-seen.json open), then send the command again.";
+      `this PC could not save its record of the commands it has run (${deps.ledger.lastWriteError || "error"}), so it did not run this command. ` +
+      "Check the runner's data folder (a full disk, or a program holding data/runner-seen.json open). Send it again after " +
+      `${iso(issuedMs + validitySpanMs())}, when this one can no longer run: before then, a restart of the runner could still run it, and then both would run.`;
     claimNote(deps.store, note);
     audit({ op: "runner.refuse", id: note.id, detail: "ledger-write" });
     writeResult(deps.store, deps.secret, cmd.cmd_id, { status: "refused", reason: why });
@@ -1484,7 +1508,8 @@ export function main(): void {
   const guard = ledger.guard();
   if (guard) {
     console.error(
-      `[monomem:runner] data/runner-seen.json was missing or unreadable, so this PC cannot tell which recent commands already ran. ` +
+      `[monomem:runner] data/runner-seen.json was missing or unreadable (at the very first start, run "npm run runner -- init" before it to skip this), ` +
+        `so this PC cannot tell which recent commands already ran. ` +
         `Until ${new Date(guard.until).toISOString()}, a command sent before ${new Date(guard.from + FUTURE_SKEW_MS).toISOString()} ` +
         `(this start plus one minute) is refused in writing; send it again after that.`
     );

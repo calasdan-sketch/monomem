@@ -97,20 +97,33 @@ setx MONOMEM_RUNNER_SECRET "a-long-random-string-you-keep-private"
 `data/runner-allow.json` and edit it. Start with one harmless action and add
 more once you trust it. An empty file means nothing is allowed.
 
-**3. Start it** (from your clone of the repo).
+**3. Make its record, once** (from your clone of the repo, in a terminal).
 
 ```
 npm run build
+npm run runner -- init
+```
+
+This writes an empty `data/runner-seen.json`: it tells the runner that no
+command has run on this PC yet. Type `yes` when it asks. Do it only now,
+when you set the runner up. Never use it to replace a record that was lost:
+then the runner must not believe that nothing ran (see
+[Which commands have been handled](#which-commands-have-been-handled)). It
+does nothing if the record is there, and it refuses from a script or while
+the runner is running.
+
+**4. Start it.**
+
+```
 npm run runner
 ```
 
 To have it running all the time, use `scripts\install-runner-task.ps1`
 (above). Only one copy can run at once — a second one sees the lock and exits.
 
-The first start has no record of past commands, so for six minutes it
-refuses any command sent before it started or in the minute after. Wait a
-minute before you send the first one. See
-[Which commands have been handled](#which-commands-have-been-handled).
+If you skip step 3, the first start has no record of past commands, so for
+six minutes it refuses any command sent before it started or in the minute
+after. Wait a minute before you send the first one.
 
 ## Sending a command from your phone
 
@@ -325,9 +338,16 @@ even past 5,000 instead of refusing the task.
 
 **If the record cannot be saved.** The record is written to a new file, flushed
 to disk, then put in place of the old one, so a crash never leaves half a
-file. If that fails (a full disk, or on Windows a sync tool or virus scanner
-holding `data/runner-seen.json`), the command is not run: its result note
-says why. Send it again once the folder can be written.
+file. When a virus scanner, an indexer or a sync tool holds
+`data/runner-seen.json` for a moment, the runner tries again for about a
+second. If the save still fails (the file stays held, or the disk is full),
+the command is not run, and neither is an approved command task: the result
+says why. The command's id is kept as refused, so a copy of it does not run,
+and it is written down with the next save that works. Until then only the
+running runner knows it, so a restart could still run that command once
+while it is fresh. That is why its result says to send it again only after
+the time it names (by default six minutes after it was sent), when it can no
+longer run. A refused task must be queued and approved again.
 
 **If the record is lost.** The result notes in the store do not stop a
 re-run: the runner never reads them back, and a store token can delete them.
@@ -340,8 +360,10 @@ Each refused command gets a result note that says why and when to send it
 again, and its id is kept, so a copy of it is refused too. The rule is
 written into the new record, so a second restart within those six minutes
 keeps it. If the clock was wrong when the rule was written (it ends more than
-six minutes from now), the rule starts again from now instead. The very
-first start has no record either, so it begins the same way.
+six minutes from now), the rule starts again from now instead. A first
+start without `npm run runner -- init` has no record either, so it begins
+the same way. Nothing in the store can stand in for that step: a store token
+can delete notes, so a store with no note about a command proves nothing.
 
 **Where the history is.** The record only stops a command from running twice.
 It is not a history. What ran, and when, is in the audit log (`audit.log`:
