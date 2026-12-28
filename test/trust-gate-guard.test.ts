@@ -163,7 +163,8 @@ export function rawSites(text: string): Array<[number, string]> {
 const INTERNAL_OPT_IN: Record<string, number> = {
   "api.ts": 1,
   // 1 + 2 (1.5.0 U-02): search counts how many matches the distrust list hid (the type and the call); only the count is printed.
-  "cli.ts": 4, // + 1 (blame-cmd.ts): `monomem blame`/`ask` from the operator terminal (the local shell owner) sees every note like `show`; the REST routes use the caller scope instead.
+  // + 1 (find-ref.ts): `search --ref` counts the matches the distrust list hid, like search; only the count is printed.
+  "cli.ts": 5, // + 1 (blame-cmd.ts): `monomem blame`/`ask` from the operator terminal (the local shell owner) sees every note like `show`; the REST routes use the caller scope instead.
   // 1.5.0 U-15: tidiness counts notes in any state, so an empty store loses no points for a missing backup; a count only.
   "digest.ts": 1,
   // show/edit: the local shell is the owner, as in label; + 1 (1.5.0 U-02): ls counts the notes the distrust list hid.

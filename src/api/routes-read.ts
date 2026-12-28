@@ -12,6 +12,7 @@ import { runSearch, runSearchExplained, semanticNotice, parseMode, runRelevantSe
 import { parseTimePhrase } from "../time-parse.js";
 import { listWithDisputes } from "../facts.js";
 import { meterStats } from "../meter.js";
+import { REFS_UNOPENED, findByFileRef, parseRefQuery } from "../store/file-refs.js";
 import { sendError, sendJson, WriterFilter, writerFilter, supersededFilter, flagParam, intParam, parseJsonBody } from "./shared.js";
 import type { ApiCtx, ApiReq } from "./context.js";
 
@@ -94,6 +95,21 @@ export async function readRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
       limit = intParam(url, "limit", 1);
     } catch (e) {
       sendError(res, e);
+      return true;
+    }
+    // ?ref=rcpt-9f31 or ?ref=receipt=rcpt-9f31: the notes whose import file gave that id for itself (store/file-refs.ts).
+    const refRaw = url.searchParams.get("ref");
+    if (refRaw !== null) {
+      const ref = parseRefQuery(refRaw);
+      if (!ref || ["q", "mode", "when", "explain", "written_by", "not_written_by", "include_superseded"].some((k) => url.searchParams.has(k))) {
+        sendJson(res, 400, { error: ref ? "ref looks up one exact id: only namespace, limit and include_distrusted go with it" : "ref must be one id, or a name and an id (receipt=rcpt-9f31)" });
+        return true;
+      }
+      const hint = nsCtx.active ? trustedHint(nsCtx, namespace) : namespace;
+      const spaces = hint ? [hint] : nsCtx.active ? readable(nsCtx) : undefined;
+      const { includeDistrusted } = writerFilter(url);
+      const hits = findByFileRef(store, ref, { ...(spaces ? { namespaces: spaces } : {}), ...(includeDistrusted ? { includeDistrusted: true } : {}), limit: clampInt(limit, 20, 1, 200) });
+      sendJson(res, 200, { ref, results: hits.notes.map((n) => annotRead(n)), searchedNamespaces: spaces ?? [], ...(hits.unopened ? { notice: REFS_UNOPENED } : {}) });
       return true;
     }
     const modeRaw = (url.searchParams.get("mode") ?? "").trim().toLowerCase();

@@ -3,7 +3,8 @@
 // keeps them in its ledger, so they trace the note back there even when the file names no writer. Monomem keeps them on the
 // note as an UNVERIFIED claim, "references from the file", and shows them wherever it shows where a note came from
 // (memory_read, `why`, `blame`, the provenance lines), inside the untrusted framing: "the import file said ... (not checked
-// by Monomem)". They are never used for trust, matching or search.
+// by Monomem)". They are never used for trust or matching, and word search does not see them. An exact id can be looked up
+// (findByFileRef: `monomem search --ref`, `GET /search?ref=`), to go from the other system's ledger to the note.
 //
 // Only the names in FILE_REF_KEYS; at most MAX_FILE_REFS. A value must be an id: one word of letters, digits and
 // . _ : / # @ + = ~ - (at most MAX_FILE_REF_CHARS), or a whole number. No space, quote or bracket, so a value cannot read
@@ -18,6 +19,7 @@
 
 import type { NoteRecord, NoteRow, Store } from "../store.js";
 import { decryptV3, encryptV3, isV3Envelope } from "../crypto.js";
+import { NoteUnreadableError } from "../errors.js";
 import { secretIn } from "./rejections.js";
 import type { Unopened } from "./side-seal.js";
 
@@ -86,6 +88,62 @@ export function fileRefsFrom(src: unknown, check = true): { refs: FileRefs; secr
   }
   return { refs, secrets, notIds };
 }
+
+/** What a lookup asks for: `rcpt-9f31` (under any name) or `receipt=rcpt-9f31` (under that one). null when it is no id. */
+export function parseRefQuery(raw: string): { key?: FileRefKey; value: string } | null {
+  const q = raw.trim();
+  const key = FILE_REF_KEYS.find((k) => q.startsWith(`${k}=`));
+  const value = refValue(key ? q.slice(key.length + 1) : q);
+  return value === null ? null : { ...(key ? { key } : {}), value: String(value) };
+}
+
+/** What a lookup found, and whether it could look at everything in scope. */
+export interface RefHits {
+  notes: NoteRecord[];
+  /** Notes in scope whose references, or whose text, did not open here (no key, another key, damaged): not looked at. */
+  unopened: number;
+}
+
+/**
+ * The notes whose import file gave exactly this id for itself, newest first: a claim of the file, like every reference.
+ * The namespaces are applied before anything is opened, so a note outside them can neither slow the lookup nor break it.
+ * Every match goes through readVisible: what this caller may not see (a distrusted writer, a note above its ceiling, a
+ * forgotten one) reads as not found. A replaced note is returned, with its `superseded_by`: the other ledger still points
+ * at it. Ids are sealed at rest with a key, so this opens each set in scope; there is no index of them.
+ */
+export function findByFileRef(
+  s: Store,
+  q: { key?: FileRefKey; value: string },
+  opts: { namespaces?: readonly string[]; includeDistrusted?: boolean; limit?: number } = {}
+): RefHits {
+  const out: RefHits = { notes: [], unopened: 0 };
+  if (!anyRefs(s) || opts.namespaces?.length === 0) return out;
+  const visible = (id: number): NoteRecord | null | "unopened" => {
+    try {
+      return s.readVisible(id, { hideArchived: true, ...(opts.includeDistrusted ? { includeDistrusted: true } : {}) });
+    } catch (e) {
+      if (e instanceof NoteUnreadableError) return "unopened"; // one damaged note must not hide the others
+      throw e;
+    }
+  };
+  const scope = opts.namespaces ? ` WHERE n.namespace IN (${opts.namespaces.map(() => "?").join(",")})` : "";
+  const rows = s.db.prepare(`SELECT n.id AS id FROM note_file_refs r JOIN notes n ON n.id = r.note_id${scope} ORDER BY n.id DESC`).all(...(opts.namespaces ?? [])) as Array<{ id: number }>;
+  for (const r of rows) {
+    const id = Number(r.id);
+    const refs = fileRefsOf(s, id);
+    const match = refs !== undefined && refs !== "sealed" && FILE_REF_KEYS.some((k) => (!q.key || q.key === k) && refs[k] !== undefined && String(refs[k]) === q.value);
+    if (!match && refs !== "sealed") continue;
+    const n = visible(id);
+    if (n === null) continue;
+    if (n === "unopened" || refs === "sealed") out.unopened++;
+    else out.notes.push(n);
+    if (out.notes.length >= (opts.limit ?? 20)) break;
+  }
+  return out;
+}
+
+/** Said with a lookup's answer when `unopened` is not 0: an empty answer must not read as "no such note". */
+export const REFS_UNOPENED = "some notes could not be looked at: their references or text do not open here (is the encryption key missing, or another one?)";
 
 /** The report entries for one file: the names left out, by why. */
 export function leftOutOf(file: string, r: { secrets: FileRefKey[]; notIds: FileRefKey[] }): Array<{ file: string; names: FileRefKey[]; why: RefLeftOut }> {
