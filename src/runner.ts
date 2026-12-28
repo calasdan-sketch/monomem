@@ -1565,10 +1565,10 @@ export function main(): void {
   const guard = ledger.guard();
   if (guard) {
     console.error(
-      `[monomem:runner] data/runner-seen.json was missing or unreadable (at the very first start, run "npm run runner -- init" before it to skip this), ` +
-        `so this PC cannot tell which recent commands already ran. ` +
+      `[monomem:runner] this PC's record of the commands it has run (data/runner-seen.json) is new: it was missing or unreadable ` +
+        `(as at a first start), or "npm run runner -- init" made it a moment ago. So this PC cannot tell which recent commands already ran. ` +
         `Until ${new Date(guard.until).toISOString()}, a command sent before ${new Date(guard.from + FUTURE_SKEW_MS).toISOString()} ` +
-        `(this start plus one minute) is refused in writing; send it again after that.`
+        `is refused in writing; send it again after that.`
     );
   }
   const handle = startRunner({ store, secret, allow, ledger });

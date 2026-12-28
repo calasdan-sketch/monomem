@@ -370,21 +370,38 @@ describe("C3 a record that cannot be saved refuses the command", () => {
   });
 });
 
-describe("C5 the first start: npm run runner -- init writes an empty record, so a missing one always means lost", () => {
-  test("after init the first start has no guard: a command sent at once runs", async () => {
-    assert.equal(writeFirstRecord(dir), "created");
+describe("C5 npm run runner -- init: an empty record that carries the lost-record rule from that moment, safe at any time", () => {
+  test("after init the rule runs from init time: a command sent at once is refused, one sent a minute later runs", async () => {
+    const t0 = Date.now();
+    assert.equal(writeFirstRecord(dir, t0), "created");
     const p = join(dir, "runner-seen.json");
-    const first = new Ledger(p);
-    assert.equal(first.guard(), null);
-    const cmd = buildCommand(SECRET, "tick", {});
-    assert.equal(await processNote({ store, secret: SECRET, allow, ledger: first }, post(JSON.stringify(cmd))), "ok", "without init: refused for the first minute");
+    const first = new Ledger(p, undefined, undefined, t0 + 2000);
+    assert.deepEqual(first.guard(t0 + 2000), { from: t0, until: t0 + SPAN() }, "from init, not from the start");
+    assert.match(await processNote({ store, secret: SECRET, allow, ledger: first, now: () => t0 + 3000 }, post(JSON.stringify(signedAt(t0 + 1000)))), /^refused: /);
+    assert.equal(await processNote({ store, secret: SECRET, allow, ledger: first, now: () => t0 + FUTURE_SKEW_MS + 2000 }, post(JSON.stringify(signedAt(t0 + FUTURE_SKEW_MS + 1000)))), "ok");
     assert.equal(runs(), 1);
+    // Started after the rule's end (init a few minutes before the first start): nothing is refused.
+    rmSync(p);
+    writeFirstRecord(dir, t0 - SPAN() - 1000);
+    assert.equal(new Ledger(p, undefined, undefined, t0).guard(t0), null);
     const saved = readFileSync(p, "utf8");
     assert.equal(writeFirstRecord(dir), "exists", "never overwritten");
     assert.equal(readFileSync(p, "utf8"), saved);
-    // Without init (or with the record lost) the guard starts as before.
-    rmSync(p);
-    assert.ok(new Ledger(p).guard());
+  });
+
+  test("init after a lost record: the same command does not run twice (before: init turned the rule off)", async () => {
+    const p = join(dir, "runner-seen.json");
+    const t0 = Date.now();
+    const cmd = signedAt(t0);
+    post(JSON.stringify(cmd));
+    await pollOnce({ store, secret: SECRET, allow, ledger: goodLedger(p), now: () => t0 + 1000 });
+    assert.equal(runs(), 1);
+    unlinkSync(p); // the record is lost while the runner is stopped
+    assert.equal(writeFirstRecord(dir, t0 + 5000), "created"); // and someone runs init (a pseudo-terminal passes the typed yes)
+    const restarted = new Ledger(p, undefined, undefined, t0 + 6000);
+    await pollOnce({ store, secret: SECRET, allow, ledger: restarted, now: () => t0 + 7000 });
+    assert.equal(runs(), 1, "the note in the store is seen again, and refused");
+    assert.ok(resultsFor(cmd.cmd_id).some((r) => r.status === "refused"), "and told so in writing");
   });
 
   test("the command: asks first, writes once, and refuses while a runner holds the lock", async () => {
@@ -400,8 +417,8 @@ describe("C5 the first start: npm run runner -- init writes an empty record, so 
     said.length = 0;
     assert.equal(await runnerInit({ ...io, gate }), 0);
     assert.equal(asked, 2);
-    assert.match(said.join("\n"), /Do it only when you set the runner up\. If the runner's record was lost, do not/);
-    assert.match(said.join("\n"), /Created data\/runner-seen\.json/);
+    assert.match(said.join("\n"), /It is safe to run at any time\./);
+    assert.match(said.join("\n"), /Created data\/runner-seen\.json\. Until \S+ the runner refuses commands sent before \S+\./);
     said.length = 0;
     assert.equal(await runnerInit({ ...io, gate }), 0);
     assert.equal(asked, 2, "a record is there: nothing is asked");
@@ -416,7 +433,7 @@ describe("C5 the first start: npm run runner -- init writes an empty record, so 
     if (!had) {
       const script = spawnSync(process.execPath, [start, "init"], { encoding: "utf8", timeout: 20_000, env, input: "yes\n" });
       assert.equal(script.status, 1, script.stderr);
-      assert.match(script.stderr, /Refused: Writing an empty data\/runner-seen\.json lowers this store's protection, so a person must run it in a terminal/);
+      assert.match(script.stderr, /Refused: Writing an empty data\/runner-seen\.json is a setup step for a person, so a person must run it in a terminal/);
       const tty = "data:text/javascript,Object.assign(process.stdin,{isTTY:true});Object.assign(process.stdout,{isTTY:true})";
       const no = spawnSync(process.execPath, ["--import", tty, start, "init"], { encoding: "utf8", timeout: 20_000, env, input: "no\n" });
       assert.equal(no.status, 1, no.stderr);

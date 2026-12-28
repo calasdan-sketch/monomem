@@ -97,20 +97,23 @@ setx MONOMEM_RUNNER_SECRET "a-long-random-string-you-keep-private"
 `data/runner-allow.json` and edit it. Start with one harmless action and add
 more once you trust it. An empty file means nothing is allowed.
 
-**3. Make its record, once** (from your clone of the repo, in a terminal).
+**3. Make its record** (from your clone of the repo, in a terminal; you can
+skip this step).
 
 ```
 npm run build
 npm run runner -- init
 ```
 
-This writes an empty `data/runner-seen.json`: it tells the runner that no
-command has run on this PC yet. Type `yes` when it asks. Do it only now,
-when you set the runner up. Never use it to replace a record that was lost:
-then the runner must not believe that nothing ran (see
-[Which commands have been handled](#which-commands-have-been-handled)). It
-does nothing if the record is there, and it refuses from a script or while
-the runner is running.
+This writes an empty `data/runner-seen.json`. Type `yes` when it asks. The
+runner cannot know what ran before the record existed, so for six minutes
+from then it refuses any command sent before then or in the minute after
+(the same rule as after a lost record: see
+[Which commands have been handled](#which-commands-have-been-handled)). Do
+it a few minutes before the first start and the first start refuses
+nothing. It is safe to run at any time, also after a record was lost. It
+does nothing if the record is there, and it refuses while the runner is
+running.
 
 **4. Start it.**
 
@@ -397,9 +400,11 @@ again, and its id is kept, so a copy of it is refused too. The rule is
 written into the new record, so a second restart within those six minutes
 keeps it. If the clock was wrong when the rule was written (it ends more than
 six minutes from now), the rule starts again from now instead. A first
-start without `npm run runner -- init` has no record either, so it begins
-the same way. Nothing in the store can stand in for that step: a store token
-can delete notes, so a store with no note about a command proves nothing.
+start has no record either, so it begins the same way.
+`npm run runner -- init` writes a record that starts the same rule at the
+moment it runs, so it cannot switch the rule off. Nothing in the store can
+stand in for the record: a store token can delete notes, so a store with no
+note about a command proves nothing.
 
 **Where the history is.** The record only stops a command from running twice.
 It is not a history. What ran, and when, is in the audit log (`audit.log`:
