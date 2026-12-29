@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Store } from "./store.js";
 import { redact } from "./redact.js";
-import { captureAad, encrypt, spoolAad } from "./crypto.js";
+import { captureAad, encrypt, keyFileProblem, spoolAad } from "./crypto.js";
 import { currentWriter } from "./actor.js";
 import { isOutsideTool } from "./taint.js";
 import { isShellFetch } from "./shell-fetch.js";
@@ -294,7 +294,8 @@ export function drainSpool(store: Store, dataDir: string, now = Date.now()): num
     /* no data dir */
   }
   let stored = 0;
-  let dropped = 0;
+  // Why events were let go, each counted on its own, so the audit line says only what is true.
+  const lost = { tries: 0, full: 0, unsealable: 0 };
   for (const taken of files) {
     try {
       for (const line of readFileSync(taken, "utf8").split("\n")) {
@@ -306,16 +307,17 @@ export function drainSpool(store: Store, dataDir: string, now = Date.now()): num
           continue; // a torn line (a hook killed mid-write) is dropped
         }
         let ev: SpooledEvent;
-        if (raw && typeof raw.sealed === "string") {
+        const sealedLine = raw && typeof raw.sealed === "string" ? raw : null;
+        if (sealedLine) {
           // A sealed line opens only with the key and under the spool id it was sealed with; the id it carries is the one used.
-          const id = String(raw.spool_id ?? "");
+          const id = String(sealedLine.spool_id ?? "");
           try {
-            ev = { ...(JSON.parse(store.openCapture("", raw.sealed, spoolAad(id))) as SpooledEvent), spool_id: id, tries: Number(raw.tries) || 0 };
+            ev = { ...(JSON.parse(store.openCapture("", sealedLine.sealed as string, spoolAad(id))) as SpooledEvent), spool_id: id, tries: Number(sealedLine.tries) || 0, ...(sealedLine.retro_only ? { retro_only: true } : {}) };
           } catch {
             // Key gone, or the line was moved under another id: kept as it is until the try limit, never opened.
-            const tries = (Number(raw.tries) || 0) + 1;
-            if (tries < SPOOL_MAX_TRIES) appendSpool(dataDir, { ...raw, tries });
-            else dropped++;
+            const tries = (Number(sealedLine.tries) || 0) + 1;
+            if (tries >= SPOOL_MAX_TRIES) lost.tries++;
+            else if (!appendSpool(dataDir, { ...sealedLine, tries })) lost.full++;
             continue;
           }
         } else ev = raw as unknown as SpooledEvent;
@@ -323,15 +325,26 @@ export function drainSpool(store: Store, dataDir: string, now = Date.now()): num
         const respool = (extra: Partial<SpooledEvent>): void => {
           const tries = (Number(ev.tries) || 0) + 1;
           if (tries >= SPOOL_MAX_TRIES) {
-            dropped++;
+            lost.tries++;
             return;
           }
-          // Put back sealed when the store seals (an old plain line comes back sealed too).
-          try {
-            appendSpool(dataDir, spoolLine({ ...ev, ...extra, tries }, (plain, aad) => store.sealCapture(plain, aad).enc));
-          } catch {
-            dropped++; // the store refuses to write plaintext (its key went missing): never spooled in the clear
+          // A sealed line goes back as it was, with its count of tries (kept outside the seal, as is retro_only): it needs
+          // no new seal, so a key file that cannot be read right now loses nothing. A plain line comes back sealed when the
+          // store seals; while the key file cannot be read it goes back as it was (it was plain in the spool already).
+          let back: object;
+          if (sealedLine) back = { ...sealedLine, tries, ...(extra.retro_only ? { retro_only: true } : {}) };
+          else {
+            try {
+              back = spoolLine({ ...ev, ...extra, tries }, (plain, aad) => store.sealCapture(plain, aad).enc);
+            } catch (e) {
+              if (!keyFileProblem(e)) {
+                lost.unsealable++; // the store refuses to write plaintext (its key went missing): never spooled in the clear
+                return;
+              }
+              back = { ...ev, ...extra, tries };
+            }
           }
+          if (!appendSpool(dataDir, back)) lost.full++;
         };
         if (!ev.retro_only) {
           try {
@@ -365,7 +378,12 @@ export function drainSpool(store: Store, dataDir: string, now = Date.now()): num
       }
     }
   }
-  if (dropped > 0) audit({ op: "spool-drop", kind: "capture", detail: `${dropped} event(s) dropped after ${SPOOL_MAX_TRIES} tries` });
+  const why = [
+    lost.tries ? `${lost.tries} event(s) dropped after ${SPOOL_MAX_TRIES} tries` : "",
+    lost.full ? `${lost.full} event(s) dropped: the spool is full` : "",
+    lost.unsealable ? `${lost.unsealable} event(s) dropped: they could not be kept sealed (the key file is missing)` : "",
+  ].filter(Boolean);
+  if (why.length) audit({ op: "spool-drop", kind: "capture", detail: why.join("; ") });
   return stored;
 }
 

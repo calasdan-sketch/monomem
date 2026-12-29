@@ -345,36 +345,42 @@ const obsTitle = (n: { title: string; body: string }): string => (n.title.endsWi
 
 /**
  * Write one capture note. A write the linter holds or refuses is skipped (the linter doing its job): null. Any other failure
- * (the key file cannot be read, a full disk) is thrown, so the caller never counts those events as done in silence.
+ * (the key file cannot be read, a full disk) is thrown, so the caller never counts those events as done in silence. The
+ * note's files are linked after it is stored: a link that fails goes to `linkFailed` and the note still counts as written
+ * (it is never written twice, nor called lost).
  */
-function write(store: Store, s: SessionRow, kind: "observation" | "summary", type: string, title: string, body: string, files: Observation["files"], extraTags: string[] = []): NoteRecord | null {
+function write(store: Store, s: SessionRow, kind: "observation" | "summary", type: string, title: string, body: string, files: Observation["files"], extraTags: string[] = [], linkFailed?: (e: Error) => void): NoteRecord | null {
   const sealed = store.sealsWrites();
   if (sealed) {
     // The summary's request is already in its body ("Request: ..."); an observation's title becomes its first body line.
     if (kind === "observation") body = `${title}\n${body}`;
     title = kind === "observation" ? sealedObsTitle(type) : sealedSessionTitle(s.started_at);
   }
-  const attempt = (extra: string[]): NoteRecord => {
-    const note = store.create(
+  const attempt = (extra: string[]): NoteRecord =>
+    store.create(
       { namespace: s.namespace || DEFAULT_NAMESPACE, title, body, tags: [...tagsFor(kind, type, sealed ? "" : `${title} ${body}`), ...extra], source: CAPTURE_SOURCE },
       { kind, sessionId: s.id, obsType: kind === "observation" ? type : "", skipEdges: true }
     );
-    linkFiles(store, note.id, files);
-    return note;
-  };
+  let note: NoteRecord;
   try {
-    return attempt(extraTags);
+    note = attempt(extraTags);
   } catch (e) {
     if (!(e instanceof ValidationError)) throw e;
     // A tool name the linter dislikes must not cost the session its summary: retry once with the plain "other" stamp.
     if (!extraTags.length) return null;
     try {
-      return attempt([ORIGIN_TOOL_PREFIX + OTHER_TOOL]);
+      note = attempt([ORIGIN_TOOL_PREFIX + OTHER_TOOL]);
     } catch (e2) {
       if (!(e2 instanceof ValidationError)) throw e2;
       return null;
     }
   }
+  try {
+    linkFiles(store, note.id, files);
+  } catch (e) {
+    linkFailed?.(e as Error);
+  }
+  return note;
 }
 
 function linkFiles(store: Store, noteId: number, files: Observation["files"]): void {
@@ -495,6 +501,8 @@ export function distillSession(store: Store, sessionId: string): { observations:
   let written = 0;
   let seq = s.distilled_seq;
   const problems: string[] = [];
+  const unlinked: string[] = []; // notes stored whose files could not be linked (said on their own: the notes are not lost)
+  const linkFailed = (e: Error): void => void unlinked.push(e.message);
   const markDone = (to: number): void => void store.captureDb().prepare("UPDATE sessions SET distilled_seq = ? WHERE id = ?").run(to, sessionId);
   for (;;) {
     const batch = eventsAfter(store, sessionId, seq);
@@ -503,7 +511,7 @@ export function distillSession(store: Store, sessionId: string): { observations:
     let tried = 0;
     try {
       for (const o of obs) {
-        if (write(store, s, "observation", o.type, o.title, o.body, o.files)) written++;
+        if (write(store, s, "observation", o.type, o.title, o.body, o.files, [], linkFailed)) written++;
         tried++;
       }
     } catch (e) {
@@ -518,7 +526,10 @@ export function distillSession(store: Store, sessionId: string): { observations:
     markDone(seq);
     if (batch.length < BATCH) break;
   }
-  const done = (summaryId: number | null) => ({ observations: written, summaryId, ...(problems.length ? { problem: problems.join("; ") } : {}) });
+  const done = (summaryId: number | null) => {
+    if (unlinked.length) problems.push(`the files of ${unlinked.length} note${unlinked.length === 1 ? " were" : "s were"} not linked (${unlinked[0]}); the notes are stored`);
+    return { observations: written, summaryId, ...(problems.length ? { problem: problems.join("; ") } : {}) };
+  };
   const all = eventsAfter(store, sessionId, 0, SUMMARY_EVENT_WINDOW);
   const titles = store.list({ kinds: ["observation"], sessionId, limit: 50, order: "created_asc" }).notes.map(obsTitle);
   const sum = summarize(all, s.cwd, titles, { windowFull: all.length >= SUMMARY_EVENT_WINDOW });
@@ -551,9 +562,13 @@ export function distillSession(store: Store, sessionId: string): { observations:
           store.update(existing.id, { title: sum.title, body: sum.body, tags: kept.includes(other) ? kept : [...kept, other] });
         }
       }
-      linkFiles(store, existing.id, sum.files);
+      try {
+        linkFiles(store, existing.id, sum.files);
+      } catch (e) {
+        linkFailed(e as Error);
+      }
     } else {
-      id = write(store, s, "summary", "session", sum.title, sum.body, sum.files, origin)?.id ?? null;
+      id = write(store, s, "summary", "session", sum.title, sum.body, sum.files, origin, linkFailed)?.id ?? null;
       if (id !== null) store.captureDb().prepare("UPDATE sessions SET summary_note_id = ? WHERE id = ?").run(id, sessionId);
     }
   } catch (e) {

@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureKey, keyPath, KeyFileUnreadableError } from "../src/crypto.js";
+import { ensureKey, keyPath, KeyFileUnreadableError, loadKey } from "../src/crypto.js";
 import { Store } from "../src/store.js";
 import { captureHook } from "../src/hook.js";
-import { normalizeHookInput, recordEvent } from "../src/capture.js";
+import { drainSpool, normalizeHookInput, recordEvent, SPOOL_FILE, spoolEvent } from "../src/capture.js";
+import { auditPath } from "../src/security.js";
 import { distillSession } from "../src/extract.js";
 import { keyBusy } from "./key-busy.js";
 
@@ -134,4 +135,52 @@ test("distill: a write fails part way: what was written is not written again, an
     assert.match(String(r.problem), /2 observations were lost \(injected: disk full\)/);
     distillSession(store, "d2");
     assert.equal(observations(store, "d2"), 1, "an observation was written twice");
+  }));
+
+// ---- 1.14.0 review, round 2 ---------------------------------------------------------------------------------------------
+
+const auditText = (): string => (existsSync(auditPath()) ? readFileSync(auditPath(), "utf8") : "");
+const spoolLines = (dir: string): string[] => (existsSync(join(dir, SPOOL_FILE)) ? readFileSync(join(dir, SPOOL_FILE), "utf8").split("\n").filter((l) => l.trim()) : []);
+
+// MEDIUM: a line that could not be stored was sealed again to go back to the spool. With the key file unreadable that
+// threw too, so the event counted as dropped on its first try, and the audit said "dropped after 5 tries".
+test("spooled events drained while the key file cannot be read are kept for the next drain, and the audit says nothing false", () =>
+  withSealed(({ dir, kp, store }) => {
+    const key = loadKey(dir)!;
+    for (let i = 0; i < 3; i++) spoolEvent(dir, { session_id: "sp1", cwd: dir, event: "user-prompt", tool: "", input: `prompt ${i}`, output: "", ok: true, bytes: 8, at: new Date().toISOString(), namespace: "work" } as never, key);
+    const before = auditText().length;
+    const stored = keyBusy(kp, (_n, look) => (look === "stat" ? "EBUSY" : false), () => drainSpool(store, dir));
+    assert.equal(stored, 0);
+    const kept = spoolLines(dir);
+    assert.equal(kept.length, 3, "spooled events were lost");
+    assert.ok(kept.every((l) => typeof JSON.parse(l).sealed === "string" && JSON.parse(l).tries === 1), "a line was not kept sealed, as it was, with one try counted");
+    assert.doesNotMatch(auditText().slice(before), /dropped/, "the audit says events were dropped");
+    assert.equal(drainSpool(store, dir), 3, "the next drain did not store them");
+    assert.deepEqual(spoolLines(dir), []);
+    const n = store.captureDb().prepare("SELECT count(*) AS n FROM capture_events WHERE session_id = ?").get("sp1") as { n: number };
+    assert.equal(Number(n.n), 3, "an event was stored twice or not at all");
+  }));
+
+// LOW: a note stored and then a failure linking its files counted as "not written": the next distill wrote it again, and
+// the report called it lost.
+test("distill: a note stored whose files could not be linked counts as written, is never written again, and the report says only that", () =>
+  withSealed(({ store }) => {
+    playSession(store, "d3");
+    const real = store.linkNoteFiles.bind(store);
+    let calls = 0;
+    store.linkNoteFiles = ((...a: Parameters<typeof store.linkNoteFiles>) => {
+      if (++calls === 1) throw new Error("injected: link failed");
+      return real(...a);
+    }) as typeof store.linkNoteFiles;
+    let r: ReturnType<typeof distillSession>;
+    try {
+      r = distillSession(store, "d3");
+    } finally {
+      store.linkNoteFiles = real;
+    }
+    assert.equal(r.observations, 3);
+    assert.match(String(r.problem), /the files of 1 note were not linked \(injected: link failed\); the notes are stored/);
+    assert.doesNotMatch(String(r.problem), /lost|not written/);
+    distillSession(store, "d3");
+    assert.equal(observations(store, "d3"), 3, "an observation was written twice");
   }));
