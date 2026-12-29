@@ -159,12 +159,20 @@ in addition to, not instead of, this.
   says so. Hook events in the spool stay there for the next drain.
   `monomem check`, `doctor` and `encrypt status` say what is wrong with
   the key file and what to do.
-- A captured event is never spooled unsealed while the notes are sealed.
-  With no key file, the hook keeps one in the spool only when the store
-  says it has no sealed notes, or cannot be read and shows no sign of
-  encryption: the marker `state.db.sealed` beside the database,
-  `MONOMEM_KEY_FILE`, a key moved aside by `encrypt disable`, or sealed
-  events in the spool. Otherwise it drops the event and says why.
+- With no key file, the hook keeps a captured event in the spool,
+  unsealed, only when the store says it has no sealed notes, or when the
+  store cannot be read and shows no sign of encryption. The signs are the
+  marker `state.db.sealed` beside the database, `MONOMEM_KEY_FILE`, a key
+  moved aside by `encrypt disable`, and sealed events in the spool.
+  Otherwise it drops the event and says why. The marker is written by
+  `encrypt enable`, by a store that opens with its key and sealed notes,
+  and each time sealed notes are seen with no key file: a write or read
+  that is refused for that, or an event the hook drops for that.
+- One case is left. The key file goes missing (or the database is copied
+  or restored without it) before Monomem 1.14.0 has seen the sealed
+  notes, so there is no marker yet. If the database then cannot be read
+  when an event comes, and no other sign is there, that event is spooled
+  unsealed. The first run that can read the store writes the marker.
 - A key file set with `MONOMEM_KEY_FILE` that is not there (on a drive
   that is not connected, say) counts as missing: with sealed notes, writes
   are refused, and the message says that `MONOMEM_KEY_FILE` points there.
