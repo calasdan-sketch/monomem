@@ -154,3 +154,16 @@ test("MCP: a missing key file is said in words about the key, with no path", () 
     assert.ok(!text.includes(p) && !text.includes("somewhere"), text);
   }
 });
+
+// ---- 1.14.0 review, round 4 ---------------------------------------------------------------------------------------------
+
+// LOW (wording): for a refused write the words gave the reason for a read first ("sealed notes cannot be opened"). A write
+// now says first that nothing was changed, then why; a read says which note could not be opened.
+test("a refused write says first that nothing was changed, then why; a read says which note cannot be opened", () => {
+  const p = join(tmpdir(), "somewhere", ".key");
+  const text = (e: unknown): string => JSON.parse(JSON.stringify(errorFor(e))).content[0].text as string;
+  for (const e of [new MissingKeyError(p, `Restore ${p}`, `the key file ${p} is missing`), new KeyFileUnreadableError(p, "EBUSY"), new KeyFileUnreadableError(p, "EACCES")]) {
+    assert.match(text(e), /"error":"Nothing was changed: /, text(e));
+  }
+  assert.match(text(new NoteUnreadableError(4, "x", new MissingKeyError(p, `Restore ${p}`, `the key file ${p} is missing`))), /"error":"note 4 cannot be opened: /);
+});

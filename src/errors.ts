@@ -52,8 +52,11 @@ export function keyProblemForRemote(e: unknown): { message: string; temporary: b
   if (unreadable) return { message: e instanceof NoteUnreadableError ? e.message : unreadable.remote, temporary: unreadable.temporary };
   const note = e instanceof NoteUnreadableError && e.missingKey !== undefined ? e : null;
   if (!note && !(e instanceof MissingKeyError)) return null;
+  // A refused write leads with what happened to it; a read says which note could not be opened.
   return {
-    message: `${note ? `note ${note.noteId} cannot be opened: ` : ""}Monomem's encryption key file is missing, so sealed notes cannot be opened and nothing was changed. The person who runs Monomem needs to put the key back.`,
+    message: note
+      ? `note ${note.noteId} cannot be opened: Monomem's encryption key file is missing. The person who runs Monomem needs to put the key back.`
+      : "Nothing was changed: Monomem's encryption key file is missing, and a note is never stored unsealed next to sealed ones. The person who runs Monomem needs to put the key back.",
     temporary: false,
   };
 }

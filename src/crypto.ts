@@ -176,7 +176,7 @@ export class KeyFileUnreadableError extends Error {
     this.why = why;
     this.temporary = TEMPORARY.has(why);
     this.remote =
-      `Monomem cannot read its encryption key file right now (${why === DANGLING_LINK ? "a link that points nowhere" : why}), so nothing was changed. ` +
+      `Nothing was changed: Monomem cannot read its encryption key file right now (${why === DANGLING_LINK ? "a link that points nowhere" : why}). ` +
       (this.temporary ? "Try again in a moment." : "The person who runs Monomem needs to check the key file.");
   }
 }
