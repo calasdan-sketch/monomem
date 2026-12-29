@@ -6,48 +6,18 @@
 import "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey } from "../src/crypto.js";
+import { DANGLING_LINK, encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey } from "../src/crypto.js";
 import { Store, type NoteRecord } from "../src/store.js";
+import { MissingKeyError } from "../src/errors.js";
+import { keyBusy } from "./key-busy.js";
 import { spySql } from "./sql-spy.js";
 
 /** One long word that no hex or base64 text spells by chance: found wherever a copy of the note's text is. */
 const WORD = "quillomarvendite";
 const TEXT = `Staging listens on ${WORD}.`;
-
-type Look = "stat" | "exists" | "read";
-
-/**
- * Run `fn` while the key file at `p` cannot be looked at (EBUSY) on the looks for which `busy` says so. `n` counts every
- * look at that file from 1: a stat, an exists check (which says "no file" on any error, as it always has) or a read.
- */
-function keyBusy<T>(p: string, busy: (n: number, look: Look) => boolean, fn: () => T): T {
-  const real = { statSync: fs.statSync, existsSync: fs.existsSync, readFileSync: fs.readFileSync };
-  let n = 0;
-  const fails = (path: unknown, look: Look): boolean => String(path) === p && busy(++n, look);
-  const ebusy = (look: Look): Error => Object.assign(new Error(`EBUSY: resource busy or locked, ${look} '${p}'`), { code: "EBUSY" });
-  Object.assign(fs, {
-    statSync: (path: string, ...a: unknown[]) => {
-      if (fails(path, "stat")) throw ebusy("stat");
-      return (real.statSync as (...x: unknown[]) => unknown)(path, ...a);
-    },
-    existsSync: (path: string) => (fails(path, "exists") ? false : real.existsSync(path)),
-    readFileSync: (path: string, ...a: unknown[]) => {
-      if (fails(path, "read")) throw ebusy("read");
-      return (real.readFileSync as (...x: unknown[]) => unknown)(path, ...a);
-    },
-  });
-  syncBuiltinESMExports();
-  try {
-    return fn();
-  } finally {
-    Object.assign(fs, real);
-    syncBuiltinESMExports();
-  }
-}
 
 /** An encrypted store in a new folder. After `fn`, the store is closed and no file in the folder holds WORD. */
 function withStore(fn: (store: Store, dir: string) => void): void {
@@ -148,5 +118,106 @@ test("loadKey tries a failed read again; while the key file cannot be looked at,
     assert.equal(loadKey(dir), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 1.14.0 review, LOW: the file is there at the stat and gone at the read. That is "no key" now, and a store with sealed
+// notes then refuses the write, as it does for a missing file (35e4aa6 skipped that check here and stored the note plain).
+test("a key file gone between the stat and the read: the sealed-rows check refuses the write, nothing plain is stored", () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
+  const db = join(dir, "state.db");
+  const server = new Store(db); // a long-running process, opened before encryption was turned on
+  try {
+    server.create({ namespace: "work", title: "a", body: "first" });
+    const key = ensureKey(dir); // `monomem encrypt enable` from another process: a key, every body sealed
+    const cli = new Store(db);
+    cli.encryptAll(key);
+    cli.close();
+    let reads = 0;
+    assert.throws(() => keyBusy(keyPath(dir), (_n, look) => (look === "read" && ++reads === 1 ? "ENOENT" : false), () => write(server)), MissingKeyError);
+    const plain = server.db.prepare("SELECT count(*) AS n FROM notes WHERE body_enc IS NULL").get() as { n: number };
+    assert.equal(Number(plain.n), 0, "a note was stored in plain text next to sealed ones");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 1.14.0 review, LOW: only a failure that can clear by itself is tried again, and a failure is remembered for about a
+// second, so a lasting one does not cost a second-long wait on every write and every search.
+test("a lasting permission error fails at once: one look, no wait", () => {
+  withStore((store, dir) => {
+    let looks = 0;
+    const t0 = performance.now();
+    assert.throws(() => keyBusy(keyPath(dir), () => (looks++, "EACCES"), () => write(store)), (e: unknown) => e instanceof KeyFileUnreadableError && e.why === "EACCES");
+    assert.equal(looks, 1, `the key file was looked at ${looks} times`);
+    assert.ok(performance.now() - t0 < 500, "it waited before failing");
+  });
+});
+
+test("after a failure, looks at the key file fail at once for about a second (no second wait); a temporary one is still tried again", () => {
+  withStore((store, dir) => {
+    let looks = 0;
+    keyBusy(keyPath(dir), () => (looks++, "EBUSY"), () => {
+      assert.throws(() => write(store), KeyFileUnreadableError);
+      assert.ok(looks > 1, "a temporary failure was not tried again");
+      const first = looks;
+      const t0 = performance.now();
+      assert.throws(() => write(store), KeyFileUnreadableError);
+      assert.equal(looks, first, "the second write looked at the key file again");
+      assert.ok(performance.now() - t0 < 200, "the second write waited");
+    });
+  });
+});
+
+// 1.14.0 review, LOW: ensureKey looked, then renamed its new key into place, so a key file made in between was replaced.
+test("ensureKey never writes over a key file that appeared after it looked: it takes that key", () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
+  try {
+    const key = ensureKey(dir);
+    // The first look says "no file" (as if another process made the key just after it), the file is there all along.
+    const got = keyBusy(keyPath(dir), (n) => (n === 1 ? "ENOENT" : false), () => ensureKey(dir));
+    assert.ok(got.equals(key), "ensureKey gave a new key");
+    assert.ok(readFileSync(keyPath(dir)).equals(key), "the key file was replaced");
+    assert.deepEqual(readdirSync(dir).filter((f) => f.includes(".tmp-")), [], "a temp key file was left behind");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 1.14.0 review, MEDIUM: a key kept on a removable drive, linked from the data folder. With the drive gone the link points
+// nowhere: that is "cannot be read", never "no key", so nothing is stored plain and `encrypt enable` makes no new key.
+test("a link to a key file that is not there is \"cannot be read\", not \"no key\"", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
+  try {
+    try {
+      symlinkSync(join(dir, "drive", ".key"), keyPath(dir));
+    } catch {
+      return void t.skip("this system does not let the test make a symbolic link");
+    }
+    assert.equal(encryptionEnabled(dir), true);
+    assert.throws(() => loadKey(dir), (e: unknown) => e instanceof KeyFileUnreadableError && e.why === DANGLING_LINK && /Do not make a new key/.test(e.message));
+    assert.throws(() => ensureKey(dir), KeyFileUnreadableError);
+    assert.ok(lstatSync(keyPath(dir)).isSymbolicLink(), "the link was replaced by a new key file");
+    assert.throws(() => new Store(join(dir, "state.db")).close(), KeyFileUnreadableError);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the error's words fit the cause, and the words for another machine name no path", () => {
+  const p = join(tmpdir(), "x", ".key");
+  const busy = new KeyFileUnreadableError(p, "EBUSY");
+  assert.match(busy.message, /Another program may hold it for a moment \(for example a virus scanner/);
+  assert.equal(busy.temporary, true);
+  const denied = new KeyFileUnreadableError(p, "EACCES");
+  assert.match(denied.message, /Check its permissions/);
+  assert.doesNotMatch(denied.message, /virus scanner/);
+  assert.equal(denied.temporary, false);
+  assert.match(new KeyFileUnreadableError(p, DANGLING_LINK).message, /Connect the drive/);
+  for (const e of [busy, denied, new KeyFileUnreadableError(p, DANGLING_LINK)]) {
+    assert.ok(e.message.includes(p), "the local message names the file");
+    assert.ok(!e.remote.includes(p) && !e.remote.includes(".key"), `the remote words name the file: ${e.remote}`);
+    assert.equal((e as { code?: unknown }).code, undefined, "a code would make Store.isReadOnlyError call it a read-only folder");
   }
 });

@@ -3125,35 +3125,34 @@ export class Store {
    */
   /** @internal */ writeKey(): Buffer | null {
     const stamp = this.stampOf();
-    if (stamp === "") {
-      // No key. Fine for a plaintext store; but if encrypted rows exist the key
-      // went missing (crashed `encrypt disable`, deleted file): refuse to write
-      // plaintext rows next to ciphertext.
-      if (this.keyChecked === "") {
-        if (!this.hasEncryptedRows()) {
-          this.keyChecked = "x";
-        } else {
-          const r = this.recoverStrandedKey();
-          if (r === "restored") {
-            this.keyStamp = this.stampOf();
-            return this.lastKey;
-          }
-          if (r !== "live") {
-            const aside = this.asideKeys().map((a) => a.path).join(", ");
-            const kp = keyPath(this.keyDir);
-            const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : `Restore the key file ${kp} from your backup.`;
-            throw new MissingKeyError(kp, fix, `this database holds encrypted notes but the key file ${kp} is missing; refusing to write plaintext next to ciphertext. ${fix}`);
-          }
+    if (stamp !== "") {
+      const key = stamp === this.keyStamp && this.lastKey ? this.lastKey : loadKey(this.keyDir);
+      this.keyChecked = "";
+      if (key) {
+        if (key !== this.lastKey) [this.lastKey, this.keyStamp] = [key, this.stampOf()];
+        return key;
+      } // gone between the stat and the read: no key now, so the sealed-rows check below decides, as for a missing file
+    }
+    // No key. Fine for a plaintext store; but if encrypted rows exist the key went missing (crashed `encrypt disable`,
+    // deleted file): refuse to write plaintext rows next to ciphertext.
+    if (this.keyChecked === "") {
+      if (!this.hasEncryptedRows()) {
+        this.keyChecked = "x";
+      } else {
+        const r = this.recoverStrandedKey();
+        if (r === "restored") {
+          this.keyStamp = this.stampOf();
+          return this.lastKey;
+        }
+        if (r !== "live") {
+          const aside = this.asideKeys().map((a) => a.path).join(", ");
+          const kp = keyPath(this.keyDir);
+          const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : `Restore the key file ${kp} from your backup.`;
+          throw new MissingKeyError(kp, fix, `this database holds encrypted notes but the key file ${kp} is missing; refusing to write plaintext next to ciphertext. ${fix}`);
         }
       }
-      return null;
     }
-    this.keyChecked = "";
-    if (stamp !== this.keyStamp || !this.lastKey) {
-      this.lastKey = loadKey(this.keyDir);
-      this.keyStamp = this.stampOf();
-    }
-    return this.lastKey;
+    return null;
   }
 
   /** Whether a write made now is sealed (a key file is present). The capture writer uses it to keep user text out of titles. */

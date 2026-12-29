@@ -21,15 +21,18 @@
 
 import {
   chmodSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
 import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
-import { renameSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { restrictFile } from "./private-dir.js";
 
 /**
@@ -107,49 +110,147 @@ export function keyPath(dataDir: string): string {
  * printed while the Store kept sealing by the key file. It is not read.
  */
 export function encryptionEnabled(dataDir: string): boolean {
+  return keyFilePresent(keyPath(dataDir));
+}
+
+/** Whether a key file is at `p`. True also when it is there but cannot be read: the safe answer (nothing goes out decrypted, no new key over it). */
+export function keyFilePresent(p: string): boolean {
   try {
-    return statKeyFile(keyPath(dataDir)) !== null;
+    return statKeyFile(p) !== null;
   } catch {
-    return true; // there, but it cannot be looked at: treat encryption as on (the safe answer: nothing goes out decrypted)
+    return true;
   }
 }
 
-/** Waits (ms) between tries when the key file is there but cannot be looked at: about a second in all. */
+/** For reports and checks: "on" (a key file), "off" (none), or the error when it is there but cannot be read. */
+export function keyFileState(dataDir: string): "on" | "off" | KeyFileUnreadableError {
+  try {
+    return statKeyFile(keyPath(dataDir)) ? "on" : "off";
+  } catch (e) {
+    if (e instanceof KeyFileUnreadableError) return e;
+    throw e;
+  }
+}
+
+/** Codes that can clear by themselves (another program holds the file for a moment): tried again for about a second. */
+const TEMPORARY = new Set(["EBUSY", "EAGAIN", "EMFILE", "ENFILE", "EIO", ...(process.platform === "win32" ? ["EPERM"] : [])]);
+/** Waits (ms) between those tries. */
 const KEY_RETRY_WAITS = [20, 40, 80, 160, 320, 480];
-/** "There is no key file", as opposed to "it could not be looked at right now". */
+/** After a look that failed, every look at that file fails at once for this long: one wait, not one per write or search. */
+const FAILURE_MEMORY_MS = 1000;
+const recentFailures = new Map<string, { until: number; why: string }>();
+/** "There is no key file", as opposed to "it could not be read". A link that points nowhere is not "no file". */
 const NO_FILE = /^(?:ENOENT|ENOTDIR)$/;
+/** Why a key file that is a link to nothing cannot be read (a drive that is not connected, say). */
+export const DANGLING_LINK = "a link to a file that is not there";
 
 /**
- * A key file that cannot be looked at. Never read as "no key": that turned a write to an encrypted store into a plain one
- * (Windows can refuse to stat or read a file for a moment while a virus scanner or an indexer holds it, for example the
- * key file just after it was written).
+ * A key file that is there but cannot be read. Never read as "no key": that turned a write to an encrypted store into a
+ * plain one, and let `encrypt enable` or a sync write a new key over the one that opens the notes. On Windows, for example,
+ * a virus scanner or an indexer can hold a file for a moment.
  */
 export class KeyFileUnreadableError extends Error {
-  constructor(p: string, code: string) {
-    super(
-      `monomem: the encryption key file ${p} is there but cannot be read (${code}). Nothing was changed: without the key a ` +
-        "note would be stored unsealed. Try again; if this keeps happening, find what holds the file (a virus scanner, a backup or sync tool)."
-    );
+  /** The system's code (EBUSY, EACCES, ...) or DANGLING_LINK. Not named `code`: Store.isReadOnlyError takes an EACCES or EPERM `code` for a read-only folder. */
+  readonly why: string;
+  /** The same for a caller on another machine (MCP, REST): no file path. */
+  readonly remote: string;
+  /** Whether trying again soon can work (the 503 answer's Retry-After). */
+  readonly temporary: boolean;
+  /** What to do, in plain words (it depends on the cause). */
+  readonly advice: string;
+  constructor(p: string, why: string) {
+    const what = why === DANGLING_LINK ? `is ${DANGLING_LINK}` : `is there but cannot be read (${why})`;
+    const advice = keyAdvice(why);
+    super(`monomem: the encryption key file ${p} ${what}. Nothing was changed: without the key a note would be stored unsealed. ${advice}`);
+    this.advice = advice;
+    this.why = why;
+    this.temporary = TEMPORARY.has(why);
+    this.remote =
+      `Monomem cannot read its encryption key file right now (${why === DANGLING_LINK ? "a link that points nowhere" : why}), so nothing was changed. ` +
+      (this.temporary ? "Try again in a moment." : "The person who runs Monomem needs to check the key file.");
   }
 }
 
-/** Run `fn` on the key file at `p`; null when there is none. Any other failure is tried again for about a second, then thrown. */
+/** The KeyFileUnreadableError behind `e`: itself, or the cause of a note that could not be opened. Null for anything else. */
+export function keyFileProblem(e: unknown): KeyFileUnreadableError | null {
+  if (e instanceof KeyFileUnreadableError) return e;
+  const inner = (e as { keyUnreadable?: unknown } | null)?.keyUnreadable;
+  return inner instanceof KeyFileUnreadableError ? inner : null;
+}
+
+function keyAdvice(why: string): string {
+  if (why === DANGLING_LINK) return "Connect the drive it is on, or point the link at the key. Do not make a new key: the notes sealed with this one could not be opened.";
+  if (why === "EMFILE" || why === "ENFILE") return "Too many files are open on this computer: close some programs, then try again.";
+  if (why === "EIO") return "The disk reported an error: check the drive (a network or removable drive may have dropped), then try again.";
+  if (TEMPORARY.has(why)) return "Another program may hold it for a moment (for example a virus scanner, or a backup or sync tool). Try again; if this keeps happening, find what holds the file.";
+  if (why === "EACCES" || why === "EPERM") return "Check its permissions: the user that runs Monomem must be able to read it. Do not copy a key from a backup over it unless you know it is the same key.";
+  return "Check the file, then try again.";
+}
+
+/** A link at `p` itself (symbolic link or junction), whatever it points at. */
+function isLink(p: string): boolean {
+  try {
+    return lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Run `fn` on the key file at `p`; null when there is none. A temporary failure is tried again for about a second; any
+ * other failure, or one still there after that, is a KeyFileUnreadableError, and so is every look for a second after it.
+ */
 function onKeyFile<T>(p: string, fn: () => T): T | null {
+  const known = recentFailures.get(p);
+  if (known && known.until > Date.now()) throw new KeyFileUnreadableError(p, known.why);
   for (let i = 0; ; i++) {
+    let why: string;
     try {
-      return fn();
+      const v = fn();
+      recentFailures.delete(p);
+      return v;
     } catch (e) {
       const code = String((e as NodeJS.ErrnoException).code ?? "");
-      if (NO_FILE.test(code)) return null;
-      if (!code || i >= KEY_RETRY_WAITS.length) throw code ? new KeyFileUnreadableError(p, code) : e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KEY_RETRY_WAITS[i]);
+      if (!code) throw e;
+      if (NO_FILE.test(code) && !isLink(p)) {
+        recentFailures.delete(p);
+        return null;
+      }
+      if (TEMPORARY.has(code) && i < KEY_RETRY_WAITS.length) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KEY_RETRY_WAITS[i]);
+        continue;
+      }
+      why = NO_FILE.test(code) ? DANGLING_LINK : code;
     }
+    recentFailures.set(p, { until: Date.now() + FAILURE_MEMORY_MS, why });
+    throw new KeyFileUnreadableError(p, why);
   }
 }
 
-/** The key file's stat, or null when there is no key file. Throws KeyFileUnreadableError when it is there but cannot be looked at. */
+/** @internal Tests only: forget the remembered failures (a test that makes the file readable again looks at once). */
+export function forgetKeyFileFailures(): void {
+  recentFailures.clear();
+}
+
+/** The key file's stat, or null when there is no key file. Throws KeyFileUnreadableError when it is there but cannot be read. */
 export function statKeyFile(p: string): Stats | null {
   return onKeyFile(p, () => statSync(p));
+}
+
+/**
+ * The bytes of the key file at `p`, or null when there is none. Throws KeyFileUnreadableError when it is there but cannot
+ * be read, and an error when it is a folder. The caller checks the size (its own words).
+ */
+export function readKeyFile(p: string): Buffer | null {
+  const st = statKeyFile(p);
+  if (!st) return null;
+  if (st.isDirectory()) {
+    throw new Error(
+      `monomem: the encryption key path ${p} is a directory, not a file. ` +
+        `Point MONOMEM_KEY_FILE at a file (or unset it to use <data dir>/${KEY_FILENAME}).`
+    );
+  }
+  return onKeyFile(p, () => readFileSync(p)); // null: removed between the two looks (encrypt disable moved it aside)
 }
 
 /**
@@ -159,22 +260,13 @@ export function statKeyFile(p: string): Stats | null {
  * cleanly when encryption is off. A key file that exists but is the wrong
  * size IS an error (corrupt/partial write) -- silently ignoring it would
  * write new notes with no key while old ones stay encrypted. So is one that
- * is there but cannot be looked at (KeyFileUnreadableError): only a missing
+ * is there but cannot be read (KeyFileUnreadableError): only a missing
  * file means "no key".
  */
 export function loadKey(dataDir: string): Buffer | null {
   const p = keyPath(dataDir);
-  const st = statKeyFile(p);
-  if (!st) return null;
-  if (st.isDirectory()) {
-    throw new Error(
-      `monomem: the encryption key path ${p} is a directory, not a file. ` +
-        `Point MONOMEM_KEY_FILE at a file (or unset it to use <data dir>/${KEY_FILENAME}).`
-    );
-  }
-  const raw = onKeyFile(p, () => readFileSync(p));
-  if (!raw) return null; // removed between the two looks (encrypt disable moved it aside): no key now
-  if (raw.length !== KEY_BYTES) {
+  const raw = readKeyFile(p);
+  if (raw && raw.length !== KEY_BYTES) {
     throw new Error(
       `monomem: encryption key at ${p} is ${raw.length} bytes, expected ${KEY_BYTES}. ` +
         `Restore it from a backup, or run \`monomem encrypt disable --wipe\` to start over ` +
@@ -185,34 +277,68 @@ export function loadKey(dataDir: string): Buffer | null {
 }
 
 /**
- * Create the key file if absent and return the key. Owner-only (0600),
- * written via a temp file + rename so a crash can't leave a truncated key
- * that would silently fail to decrypt existing notes.
+ * Make a new random key file at `p`, owner-only (0600), unless a file is there: never over one. A key file made by another
+ * process since the caller looked is loaded and returned (`created: false`). Written to a temp file, then linked into
+ * place: a reader sees no key or a whole one, and the link fails instead of replacing a file that appeared meanwhile. A
+ * file system without links (FAT, some network drives) gets the file made with "fail if it exists" instead.
+ */
+export function createKeyFile(p: string): { key: Buffer; created: boolean } {
+  mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+  const key = randomBytes(KEY_BYTES);
+  const tmp = `${p}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const there = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === "EEXIST";
+  try {
+    writeFileSync(tmp, key, { mode: 0o600, flag: "wx" });
+    restrictFile(tmp); // Windows ACL: the current user only (best effort); the link is the same file
+    try {
+      chmodSync(tmp, 0o600); // no-op-ish on win32, best effort elsewhere
+    } catch {
+      /* best effort */
+    }
+    try {
+      linkSync(tmp, p);
+    } catch (e) {
+      if (!there(e)) {
+        writeFileSync(p, key, { mode: 0o600, flag: "wx" }); // no links here: EEXIST is caught below like the link's
+        restrictFile(p);
+      } else throw e;
+    }
+  } catch (e) {
+    if (!there(e)) throw e;
+    const existing = readKeyFile(p);
+    if (!existing) throw new Error(`monomem: the key file ${p} changed while a new one was being made. Nothing was changed; run the command again.`);
+    if (existing.length !== KEY_BYTES) throw new Error(`monomem: the key file ${p} is ${existing.length} bytes, expected ${KEY_BYTES}. It was left as it is.`);
+    return { key: existing, created: false };
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return { key, created: true };
+}
+
+/**
+ * Put a key file that was moved aside back at `p`, never over a file there (then the aside copy stays where it is, and the
+ * store puts it back when it finds the key missing).
+ */
+export function putKeyBack(aside: string, p: string): void {
+  try {
+    linkSync(aside, p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
+    if (statKeyFile(p) !== null) return; // no links on this file system: look, then move
+    renameSync(aside, p);
+    return;
+  }
+  rmSync(aside, { force: true });
+}
+
+/**
+ * Create the key file if absent and return the key (createKeyFile: never over a key file that appeared meanwhile).
  */
 export function ensureKey(dataDir: string): Buffer {
   const existing = loadKey(dataDir);
   if (existing) return existing;
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const key = randomBytes(KEY_BYTES);
-  const p = keyPath(dataDir);
-  const tmp = `${p}.tmp-${process.pid}`;
-  writeFileSync(tmp, key, { mode: 0o600 });
-  restrictFile(tmp); // Windows ACL: the current user only (best effort); the rename keeps it
-  try {
-    chmodSync(tmp, 0o600); // no-op-ish on win32, best effort elsewhere
-  } catch {
-    /* best effort */
-  }
-  // renameSync is atomic within a directory: a reader sees either no key or
-  // a complete one, never a half-written file that would fail to decrypt
-  // every existing note the next time the server starts.
-  renameSync(tmp, p);
-  try {
-    chmodSync(p, 0o600);
-  } catch {
-    /* best effort */
-  }
-  return key;
+  return createKeyFile(keyPath(dataDir)).key;
 }
 
 /** True when `s` is an encryption envelope we produced. */
