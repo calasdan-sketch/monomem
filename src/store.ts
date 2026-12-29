@@ -48,7 +48,7 @@ import { cjkTopUp, hasCjk } from "./store/cjk-search.js";
 import { CHANGE_LOG_RETENTION_DAYS, FTS_PREFIX_OPT, SQL_NOW, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
 import { expandIdentifiers } from "./query-expand.js";
 export { CHANGE_LOG_RETENTION_DAYS, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
-import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad } from "./crypto.js";
+import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad, statKeyFile } from "./crypto.js";
 import { currentActor, currentChat, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
 import { redact } from "./redact.js";
 import {
@@ -3106,14 +3106,13 @@ export class Store {
     return live ? "live" : "none";
   }
 
-  /** Cheap fingerprint of the key file (size+mtime+inode), "" when absent. */
+  /**
+   * Cheap fingerprint of the key file (size+mtime+inode), "" when there is none. A key file that is there but cannot be
+   * looked at throws (statKeyFile): read as "no key", it made the write after it plain on an encrypted store.
+   */
   private stampOf(): string {
-    try {
-      const st = statSync(keyPath(this.keyDir));
-      return `${st.size}:${st.mtimeMs}:${st.ino}`;
-    } catch {
-      return "";
-    }
+    const st = statKeyFile(keyPath(this.keyDir));
+    return st ? `${st.size}:${st.mtimeMs}:${st.ino}` : "";
   }
 
   /**

@@ -11,6 +11,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - Find a note by the id another system's import file gave it: `monomem search --ref rcpt-9f31` (or `--ref receipt=rcpt-9f31` for one name) and `GET /search?ref=`. It goes from the other system's ledger to the note; before, only the way from the note to the ledger worked. A whole id only, the same letter case. Each match shows the file's claim as "not checked by Monomem". A distrusted writer's or a forgotten note is not found, as in every read; a replaced one is, with the note that replaced it. No MCP option yet. See docs/provenance.md, "Import and export".
 
+### Security
+- With encryption on, a note could be stored in plain text when the key file was there but could not be read for a moment (on Windows a virus scanner or an indexer can hold a file, such as a key file just written): Monomem took that for "no key file". The same moment could make `monomem encrypt enable` write a new key over the one that opens your notes. Now only a missing key file means "no key". Anything else is tried again for about a second; then the write is refused with an error and nothing changes. The checks that keep your words out of titles (chat import, session summaries) get the same answer, and the daily readable copy takes a key file it cannot read as encryption on. See docs/encryption-retention.md, "Guarantees and failure modes".
+
 ## [1.13.0] - 2026-12-28
 
 ### Added

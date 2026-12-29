@@ -148,6 +148,12 @@ in addition to, not instead of, this.
 - A corrupt (wrong-size) key file is a **hard error at startup**, not a
   silent fallback — degrading would write new notes with no key while old
   ones stay encrypted.
+- A key file that is there but **cannot be read** (another program holds it
+  for a moment, as a virus scanner can on Windows) is never taken for "no
+  key file". Monomem tries again for about a second, then stops with an
+  error and changes nothing. Before 1.14.0, a note written in that moment
+  was stored in plain text, and `monomem encrypt enable` could write a new
+  key over the one that opens your notes.
 
 ### Export
 

@@ -21,11 +21,11 @@
 
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   statSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { renameSync } from "node:fs";
@@ -108,10 +108,48 @@ export function keyPath(dataDir: string): string {
  */
 export function encryptionEnabled(dataDir: string): boolean {
   try {
-    return existsSync(keyPath(dataDir));
+    return statKeyFile(keyPath(dataDir)) !== null;
   } catch {
-    return false;
+    return true; // there, but it cannot be looked at: treat encryption as on (the safe answer: nothing goes out decrypted)
   }
+}
+
+/** Waits (ms) between tries when the key file is there but cannot be looked at: about a second in all. */
+const KEY_RETRY_WAITS = [20, 40, 80, 160, 320, 480];
+/** "There is no key file", as opposed to "it could not be looked at right now". */
+const NO_FILE = /^(?:ENOENT|ENOTDIR)$/;
+
+/**
+ * A key file that cannot be looked at. Never read as "no key": that turned a write to an encrypted store into a plain one
+ * (Windows can refuse to stat or read a file for a moment while a virus scanner or an indexer holds it, for example the
+ * key file just after it was written).
+ */
+export class KeyFileUnreadableError extends Error {
+  constructor(p: string, code: string) {
+    super(
+      `monomem: the encryption key file ${p} is there but cannot be read (${code}). Nothing was changed: without the key a ` +
+        "note would be stored unsealed. Try again; if this keeps happening, find what holds the file (a virus scanner, a backup or sync tool)."
+    );
+  }
+}
+
+/** Run `fn` on the key file at `p`; null when there is none. Any other failure is tried again for about a second, then thrown. */
+function onKeyFile<T>(p: string, fn: () => T): T | null {
+  for (let i = 0; ; i++) {
+    try {
+      return fn();
+    } catch (e) {
+      const code = String((e as NodeJS.ErrnoException).code ?? "");
+      if (NO_FILE.test(code)) return null;
+      if (!code || i >= KEY_RETRY_WAITS.length) throw code ? new KeyFileUnreadableError(p, code) : e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KEY_RETRY_WAITS[i]);
+    }
+  }
+}
+
+/** The key file's stat, or null when there is no key file. Throws KeyFileUnreadableError when it is there but cannot be looked at. */
+export function statKeyFile(p: string): Stats | null {
+  return onKeyFile(p, () => statSync(p));
 }
 
 /**
@@ -120,22 +158,22 @@ export function encryptionEnabled(dataDir: string): boolean {
  * Returns null rather than throwing so read paths can degrade to plaintext
  * cleanly when encryption is off. A key file that exists but is the wrong
  * size IS an error (corrupt/partial write) -- silently ignoring it would
- * write new notes with no key while old ones stay encrypted.
+ * write new notes with no key while old ones stay encrypted. So is one that
+ * is there but cannot be looked at (KeyFileUnreadableError): only a missing
+ * file means "no key".
  */
 export function loadKey(dataDir: string): Buffer | null {
   const p = keyPath(dataDir);
-  if (!existsSync(p)) return null;
-  try {
-    if (statSync(p).isDirectory()) {
-      throw new Error(
-        `monomem: the encryption key path ${p} is a directory, not a file. ` +
-          `Point MONOMEM_KEY_FILE at a file (or unset it to use <data dir>/${KEY_FILENAME}).`
-      );
-    }
-  } catch (e) {
-    if ((e as Error).message.startsWith("monomem:")) throw e;
+  const st = statKeyFile(p);
+  if (!st) return null;
+  if (st.isDirectory()) {
+    throw new Error(
+      `monomem: the encryption key path ${p} is a directory, not a file. ` +
+        `Point MONOMEM_KEY_FILE at a file (or unset it to use <data dir>/${KEY_FILENAME}).`
+    );
   }
-  const raw = readFileSync(p);
+  const raw = onKeyFile(p, () => readFileSync(p));
+  if (!raw) return null; // removed between the two looks (encrypt disable moved it aside): no key now
   if (raw.length !== KEY_BYTES) {
     throw new Error(
       `monomem: encryption key at ${p} is ${raw.length} bytes, expected ${KEY_BYTES}. ` +
