@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { ensureKey, keyPath } from "../src/crypto.js";
 import { CHAT_TAG, SEALED_CHAT_TITLE, chatNotes, readClaudeCodeChats, REPLY_CONTEXT_CHARS } from "../src/chat-import.js";
 import { injectContext, rankContext } from "../src/context-inject.js";
@@ -15,6 +15,7 @@ import { FOREIGN_SOURCES, runForeignImport, tagFor } from "../src/foreign-import
 import { replyContextIsClean } from "../src/claude-import.js";
 import { Store } from "../src/store.js";
 import { spySql } from "./sql-spy.js";
+import { spyFsWrites } from "./fs-spy.js";
 
 describe("chatNotes", () => {
   test("each message carries the message it replied to; the first has none", () => {
@@ -171,10 +172,21 @@ describe("import --from claude-code-chats on an encrypted store", () => {
     const dbPath = join(dir, "state.db");
     const out: string[] = [];
     const io = { out: (s: string) => out.push(s), err: (s: string) => out.push(s), interactive: false, ask: async () => "" };
+    // Every file the store or anything it ran can have written, read whole (free pages and any -wal too), in lower case:
+    // the data folder, the Monomem home and the temp folder. Not the chat files the import reads, nor the key (random bytes).
+    const scanFiles = (when: string): void => {
+      for (const f of new Set(filesUnder(dir, process.env.MONOMEM_HOME ?? dir, tmpdir()))) {
+        if (f === keyPath(dir) || f.startsWith(root + sep)) continue;
+        const text = readFileSync(f).toString("latin1").toLowerCase();
+        for (const w of WORDS) assert.ok(!text.includes(w), `${when}: message text leaked into ${f}`);
+      }
+    };
     try {
-      // No SQL text or value sent to SQLite during the import and a read holds a message word, so none was written,
-      // not even for a moment before it was sealed (a scan of the file afterwards cannot see an overwritten page).
+      // No SQL text, value or SQL function result sent to SQLite during the import and a read holds a message word, so
+      // none was written, not even for a moment before it was sealed (a scan of the file afterwards cannot see an
+      // overwritten page); and no file write holds one (a temp file written and then deleted is gone before a scan).
       const spy = spySql(WORDS);
+      const files = spyFsWrites(WORDS);
       try {
         assert.equal(await runForeignImport({ home: dir, env: {}, cwd: dir }, io as never, { from: "claude-code-chats", path: root, dryRun: false, yes: true, dbPath }), 0, out.join("\n"));
         const store = new Store(dbPath);
@@ -187,21 +199,21 @@ describe("import --from claude-code-chats on an encrypted store", () => {
           store.close();
         }
       } finally {
+        files.stop();
         spy.stop();
       }
       assert.deepEqual(spy.hits, [], "a message word was sent to SQLite in plain text");
-      // Every file the store wrote, read whole (free pages and any -wal too), in lower case. The key file is random bytes.
-      for (const f of filesUnder(dir, process.env.MONOMEM_HOME ?? dir)) {
-        if (f === keyPath(dir)) continue;
-        const text = readFileSync(f).toString("latin1").toLowerCase();
-        for (const w of WORDS) assert.ok(!text.includes(w), `message text leaked into ${f}`);
-      }
+      assert.deepEqual(files.hits, [], "a message word was written to a file");
+      scanFiles("after the import");
       // The rows are sealed, and the search index in the file holds only the words of the sealed title and the tags.
       const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
         const rows = db.prepare("SELECT body, body_enc, tags FROM notes WHERE namespace = 'chats'").all() as Array<{ body: string; body_enc: string | null; tags: string }>;
         assert.equal(rows.length, 3);
         assert.ok(rows.every((r) => r.body === "" && typeof r.body_enc === "string" && r.body_enc.length > 0), "every chat row is sealed");
+        // ...really sealed: no part of the envelope (base64) decodes to the message text.
+        const decoded = rows.flatMap((r) => r.body_enc!.split(":").map((part) => Buffer.from(part, "base64").toString("latin1").toLowerCase()));
+        assert.ok(!decoded.some((d) => WORDS.some((w) => d.includes(w))), "the sealed body holds the message text in base64");
         db.exec("CREATE VIRTUAL TABLE temp.vocab USING fts5vocab(main, notes_fts, 'row')");
         const allowed = new Set([SEALED_CHAT_TITLE, ...rows.map((r) => r.tags)].join(" ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
         const terms = (db.prepare("SELECT term FROM temp.vocab").all() as Array<{ term: string }>).map((r) => r.term);
@@ -210,7 +222,12 @@ describe("import --from claude-code-chats on an encrypted store", () => {
       } finally {
         db.close();
       }
-      // Search still finds a word of the sealed text, from the index held in memory only.
+      // Search still finds a word of the sealed text, from the index held in memory only. Building that index puts the
+      // words through SQLite (om_index_body, into memory): no other SQL function result and no file write holds one, and
+      // after the search and the close no file does either. (The search's own query is a bound value: only function
+      // results are looked at here.)
+      const fnSpy = spySql(WORDS, { functionsOnly: true });
+      const files2 = spyFsWrites(WORDS);
       const store = new Store(dbPath);
       try {
         const hits = store.search(WORDS[2], { namespace: "chats" });
@@ -218,7 +235,12 @@ describe("import --from claude-code-chats on an encrypted store", () => {
         assert.ok(hits[0].body.startsWith(`Claude: Staging listens on ${WORDS[2]}.\n`));
       } finally {
         store.close();
+        files2.stop();
+        fnSpy.stop();
       }
+      assert.deepEqual(fnSpy.hits, [], "a SQL function returned a message word during the search");
+      assert.deepEqual(files2.hits, [], "a message word was written to a file during the search");
+      scanFiles("after the search");
     } finally {
       cleanup();
       rmSync(dir, { recursive: true, force: true });
