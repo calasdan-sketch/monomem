@@ -3,7 +3,7 @@
 // (429) at once, but Node kept the socket open while the client kept dripping the body it announced, up to
 // requestTimeout (300 s). A few hundred such sockets fill MONOMEM_MAX_CONNECTIONS (512) without any key. Now a refused
 // request whose body has not fully arrived is closed as soon as its answer is sent, on both the REST and the MCP port.
-import "./setup-env.js";
+import { slow } from "./setup-env.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -12,8 +12,46 @@ import type { Server } from "node:http";
 import { Store } from "../src/store.js";
 import { createApiServer } from "../src/api.js";
 import { createMcpHttpServer } from "../src/mcp-http.js";
+import { REFUSED_LINGER_MS } from "../src/http-common.js";
 
 const TOKEN = "audit-1215-token-0123456789abcdef0123";
+
+/**
+ * Like dripRequest, but the client keeps its own side open after the server ends (allowHalfOpen) and keeps sending for
+ * `keepSendingMs` after the reply has arrived, then ends. Resolves with the status line, whether the server ended the
+ * connection normally, the error code if the connection was reset, and how long after the reply the socket closed.
+ */
+function sendAfterReply(port: number, head: string, keepSendingMs: number): Promise<{ status: string; ended: boolean; resetCode: string; closedAfterReplyMs: number }> {
+  return new Promise((resolve) => {
+    let got = "";
+    let ended = false;
+    let resetCode = "";
+    let repliedAt = 0;
+    let drip: NodeJS.Timeout | undefined;
+    const s = net.connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    s.on("data", (d) => {
+      got += d.toString();
+      if (repliedAt || !got.includes("\r\n\r\n")) return;
+      repliedAt = Date.now();
+      drip = setInterval(() => {
+        if (s.destroyed || s.writableEnded) return;
+        if (Date.now() - repliedAt >= keepSendingMs) {
+          clearInterval(drip);
+          s.end();
+          return;
+        }
+        s.write("a");
+      }, 20);
+    });
+    s.on("end", () => (ended = true));
+    s.on("error", (e: NodeJS.ErrnoException) => (resetCode = e.code ?? "error"));
+    s.on("close", () => {
+      clearInterval(drip);
+      resolve({ status: got.split("\r\n")[0] ?? "", ended, resetCode, closedAfterReplyMs: repliedAt ? Date.now() - repliedAt : -1 });
+    });
+    s.write(head + "Content-Type: application/json\r\nContent-Length: 100000000\r\n\r\n{");
+  });
+}
 
 /** Send headers announcing a big body, then drip it. Resolves with how long the socket lived (-1: still open at `waitMs`) and the status line. */
 function dripRequest(port: number, head: string, waitMs = 3000): Promise<{ closedAfterMs: number; status: string }> {
@@ -80,6 +118,29 @@ describe("a refused request cannot hold its connection by dripping a body", () =
     const r = await dripRequest(mcpPort, "POST /nope HTTP/1.1\r\nHost: 127.0.0.1\r\n");
     assert.match(r.status, /^HTTP\/1\.1 404/);
     assert.ok(r.closedAfterMs >= 0 && r.closedAfterMs < 2500, `socket stayed open (${r.closedAfterMs})`);
+  });
+
+  // Closing a socket that still has unread input makes the system reset the connection, and on Windows a reset can throw
+  // away the reply before the client reads it: a CI run once got "" instead of the 401. The reply is now followed by a
+  // normal end, and what the client still sends is read and dropped for a moment, so nothing answers it with a reset.
+  test("REST: after the 401 the connection ends normally, and what the client still sends gets no reset", { timeout: 10_000 }, async () => {
+    const r = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", 300);
+    assert.match(r.status, /^HTTP\/1\.1 401/);
+    assert.ok(r.ended, "the server did not end the connection normally");
+    assert.equal(r.resetCode, "", "the client's bytes after the reply were answered with a reset");
+  });
+
+  test("MCP: after the 401 the connection ends normally, and what the client still sends gets no reset", { timeout: 10_000 }, async () => {
+    const r = await sendAfterReply(mcpPort, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n", 300);
+    assert.match(r.status, /^HTTP\/1\.1 401/);
+    assert.ok(r.ended, "the server did not end the connection normally");
+    assert.equal(r.resetCode, "", "the client's bytes after the reply were answered with a reset");
+  });
+
+  test("a client that ignores the end and keeps sending is still cut off soon after the reply", { timeout: 15_000 }, async () => {
+    const r = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", 60_000);
+    assert.match(r.status, /^HTTP\/1\.1 401/);
+    assert.ok(r.closedAfterReplyMs >= 0 && r.closedAfterReplyMs < slow(REFUSED_LINGER_MS + 1500), `the socket stayed open ${r.closedAfterReplyMs} ms after the reply`);
   });
 
   test("a signed-in upload is not cut off (it keeps requestTimeout and its body cap)", async () => {

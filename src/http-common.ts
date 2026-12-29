@@ -132,10 +132,22 @@ export function readPreAuthBody(req: IncomingMessage, maxBytes = PRE_AUTH_BODY_B
  * (300 s): a client with no key could drip a body to any route and fill MONOMEM_MAX_CONNECTIONS (audit 2026-12-15; the
  * 2026-11-23 fix covered only the routes that read a body before sign-in). Once the reply is sent, a request whose body
  * has not fully arrived is closed, unless `keep()` says the caller signed in (its body has requestTimeout and a body cap).
+ *
+ * The close is gentle for REFUSED_LINGER_MS: the reply is followed by a normal end of the connection, and what the client
+ * is still sending is read and dropped. Destroying a socket that still has unread input makes the system answer the
+ * client with a reset, and a reset can throw away the reply before the client has read it (a Windows CI run lost the 401
+ * that way). After REFUSED_LINGER_MS the socket is destroyed even if the client keeps sending.
  */
+export const REFUSED_LINGER_MS = 1000;
 export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerResponse, keep: () => boolean): void {
   res.once("finish", () => {
-    if (!req.complete && !keep()) req.socket?.destroySoon();
+    const socket = req.socket;
+    if (req.complete || keep() || !socket || socket.destroyed) return;
+    req.resume(); // read and drop the rest of the body
+    socket.end();
+    const cut = setTimeout(() => socket.destroy(), REFUSED_LINGER_MS);
+    cut.unref();
+    socket.once("close", () => clearTimeout(cut));
   });
 }
 
