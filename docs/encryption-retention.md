@@ -148,12 +148,23 @@ in addition to, not instead of, this.
 - A corrupt (wrong-size) key file is a **hard error at startup**, not a
   silent fallback — degrading would write new notes with no key while old
   ones stay encrypted.
-- A key file that is there but **cannot be read** (another program holds it
-  for a moment, as a virus scanner can on Windows) is never taken for "no
-  key file". Monomem tries again for about a second, then stops with an
-  error and changes nothing. Before 1.14.0, a note written in that moment
-  was stored in plain text, and `monomem encrypt enable` could write a new
-  key over the one that opens your notes.
+- A key file that is there but **cannot be read** is never taken for "no
+  key file". For example, another program holds it for a moment (a virus
+  scanner can do this on Windows), its permissions are wrong, or it is a
+  link to a drive that is not connected. A failure that can clear by itself
+  is tried again for about a second. Then, as for any other failure,
+  Monomem stops with an error and changes nothing, and for a second after
+  that it does not look again. Search keeps using the body index it has
+  already built; if it cannot search the bodies, the reply says so.
+- A new key never replaces a file that is there: `monomem encrypt enable`
+  and a sync use a key that appeared meanwhile. `encrypt enable` makes no
+  key for a store that holds sealed notes, and a sync never makes the
+  database's own key.
+- Before 1.14.0, a key file that could not be read counted as missing. A
+  note written in that moment, on a store with no sealed notes yet, was
+  stored in plain text. `monomem encrypt enable` or a sync could write a
+  new key over the one that opens your notes. A hook event could go to
+  the spool in plain text.
 
 ### Export
 
