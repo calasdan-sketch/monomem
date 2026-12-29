@@ -53,14 +53,17 @@ export function spySql(words: string[], opts: { functionsOnly?: boolean } = {}):
     for (const m of ["run", "get", "all", "iterate"]) wrap(StatementSync.prototype, m, seeing(m));
   }
   // A function's result goes wherever its SQL puts it (a table in the file, say): look at it, unless it is allowed.
-  const results = (name: string, fn: unknown) =>
-    typeof fn !== "function" || ALLOWED_FUNCTIONS.has(name)
-      ? fn
-      : function (this: unknown, ...a: unknown[]): unknown {
-          const r = (fn as (...x: unknown[]) => unknown).apply(this, a);
-          look(`fn ${name}`, r);
-          return r;
-        };
+  const results = (name: string, fn: unknown): unknown => {
+    if (typeof fn !== "function" || ALLOWED_FUNCTIONS.has(name)) return fn;
+    const wrapped = function (this: unknown, ...a: unknown[]): unknown {
+      const r = (fn as (...x: unknown[]) => unknown).apply(this, a);
+      look(`fn ${name}`, r);
+      return r;
+    };
+    // node:sqlite registers a function for fn.length arguments: keep it, or one that takes arguments stops working.
+    Object.defineProperty(wrapped, "length", { value: fn.length });
+    return wrapped;
+  };
   wrap(DatabaseSync.prototype, "function", (orig) =>
     function (this: unknown, name: unknown, ...rest: unknown[]): unknown {
       const i = rest.findIndex((x) => typeof x === "function");
@@ -83,8 +86,8 @@ export function spySql(words: string[], opts: { functionsOnly?: boolean } = {}):
   const db = new DatabaseSync(":memory:");
   try {
     if (!opts.functionsOnly) db.prepare("SELECT ? AS v").get(probe);
-    db.function("sqlspy_probe", () => probe);
-    db.prepare("SELECT sqlspy_probe() AS v").get();
+    db.function("sqlspy_probe", (a: unknown, b: unknown) => (a === 1 && b === 2 ? probe : "wrong arguments"));
+    db.prepare("SELECT sqlspy_probe(1, 2) AS v").get();
   } finally {
     db.close();
   }
