@@ -364,7 +364,7 @@ export function createApiServer(
   return applyServerLimits(createServer((req, res) => {
     const actor: ActorRef = { label: "" };
     // A caller with no valid key that is still sending a body is not kept connected once it has its answer.
-    closeUnreadBodyAfterReply(req, res, () => actor.authed === true);
+    if (closeUnreadBodyAfterReply(req, res, () => actor.authed === true)) return;
     void actorStore.run(actor, () => handle(req, res));
   }));
 }

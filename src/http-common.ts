@@ -132,11 +132,45 @@ export function readPreAuthBody(req: IncomingMessage, maxBytes = PRE_AUTH_BODY_B
  * (300 s): a client with no key could drip a body to any route and fill MONOMEM_MAX_CONNECTIONS (audit 2026-12-15; the
  * 2026-11-23 fix covered only the routes that read a body before sign-in). Once the reply is sent, a request whose body
  * has not fully arrived is closed, unless `keep()` says the caller signed in (its body has requestTimeout and a body cap).
+ *
+ * The close is gentle: the reply is followed by a normal end of the connection, and what the client is still sending is
+ * read and dropped. Destroying a socket that still has unread input makes the system answer the client with a reset, and
+ * a reset can throw away the reply before the client has read it (a Windows CI run lost the 401 that way). The socket is
+ * destroyed anyway REFUSED_LINGER_MS after the reply, or as soon as the client has sent REFUSED_LINGER_BYTES more.
+ *
+ * After a refused reply nothing more on the connection is parsed as a request. Returns true if a request still arrives
+ * on a connection already ended that way; it must not run (its answer could never be delivered), and the connection is
+ * closed at once.
  */
-export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerResponse, keep: () => boolean): void {
+export const REFUSED_LINGER_MS = 1000;
+export const REFUSED_LINGER_BYTES = 1024 * 1024;
+export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerResponse, keep: () => boolean): boolean {
+  if (req.socket?.writableEnded) {
+    req.socket.destroy();
+    return true;
+  }
   res.once("finish", () => {
-    if (!req.complete && !keep()) req.socket?.destroySoon();
+    const socket = req.socket;
+    if (req.complete || keep() || !socket || socket.destroyed) return;
+    // A reply that closes the connection (Connection: close, or HTTP/1.0) has had Node ask for the socket to be destroyed
+    // as soon as the reply is flushed: cancel that, so this request gets the same normal end as the others.
+    socket.removeListener("finish", socket.destroy);
+    req.resume(); // Node drops an unread body by itself; this covers a handler that had started reading it
+    socket.end();
+    // Nothing more on this connection is read as a request: Node's parser is taken off the socket (as Node itself does when
+    // it hands a socket over for an upgrade), so requests piped in behind this one are neither run nor answered, not even
+    // the ones Node would answer itself. A 'data' listener of our own then counts the incoming bytes as they come.
+    socket.removeAllListeners("data");
+    let dropped = 0;
+    socket.on("data", (chunk: Buffer) => {
+      dropped += chunk.length;
+      if (dropped > REFUSED_LINGER_BYTES) socket.destroy();
+    });
+    const cut = setTimeout(() => socket.destroy(), REFUSED_LINGER_MS);
+    cut.unref();
+    socket.once("close", () => clearTimeout(cut));
   });
+  return false;
 }
 
 // Accept either the historical single admin token (a string) or a scoped list.
