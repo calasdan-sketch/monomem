@@ -415,8 +415,23 @@ test("the sweep removes only the exact temp names a key creation writes, as file
     ensureKey(dir);
     const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
     const kp = keyPath(dir);
+    // Windows and macOS folders usually ignore case: there ".tmp-<pid>-0A1B2C3D" is the same file as the lowercase name
+    // that is removed, so the upper-case name is only checked where case counts.
+    writeFileSync(join(dir, "case-probe"), "");
+    const caseCounts = !existsSync(join(dir, "CASE-PROBE"));
+    rmSync(join(dir, "case-probe"));
     const removed = [`${gone}-0a1b2c3d`, `${gone}`, `${process.pid}-0a1b2c3d`];
-    const kept = [`${process.ppid}-0a1b2c3d`, "backup-copy", "0", "0-0a1b2c3d", `${gone}-cccc`, `${gone}-0A1B2C3D`, `${gone}-0a1b2c3d.bak`, ""];
+    const kept = [
+      `${process.ppid}-0a1b2c3d`,
+      "backup-copy",
+      "0",
+      "0-0a1b2c3d",
+      `${gone}-cccc`,
+      `${gone}-0a1b2c3g`,
+      ...(caseCounts ? [`${gone}-0A1B2C3D`] : []),
+      `${gone}-0a1b2c3d.bak`,
+      "",
+    ];
     for (const n of [...removed, ...kept]) writeFileSync(`${kp}.tmp-${n}`, "x");
     mkdirSync(`${kp}.tmp-${gone}-1a2b3c4d`); // a folder with a temp name
     const t0 = performance.now();
