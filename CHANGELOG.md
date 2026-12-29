@@ -7,7 +7,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
-- A request refused before sign-in (no key, a Host that is not ours, an unknown route) whose body is still arriving now gets a normal end after its reply, also with `Connection: close` or HTTP/1.0, and what the client still sends is read and dropped. Before, the socket was destroyed at once; on Windows the reset that caused could throw away the reply before the client read it, so the client saw an empty answer instead of the 401. A client that keeps sending is still cut off a second after the reply, or as soon as it has sent 1 MiB more. A request it sends behind the refused one on the same connection is not run, and closes the connection at once.
+- A request refused before sign-in (no key, a Host that is not ours, an unknown route) whose body is still arriving now gets a normal end after its reply, also with `Connection: close` or HTTP/1.0, and what the client still sends is read and dropped. Before, the socket was destroyed at once; on Windows the reset that caused could throw away the reply before the client read it, so the client saw an empty answer instead of the 401. A client that keeps sending is still cut off a second after the reply, or as soon as it has sent 1 MiB more. A request it sends behind the refused one on the same connection is never read as a request (so it is neither run nor answered); its bytes count toward the same limits.
 
 ## [1.14.0] - 2026-12-28
 

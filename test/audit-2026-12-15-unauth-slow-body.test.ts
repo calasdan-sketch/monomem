@@ -222,20 +222,33 @@ describe("a refused request cannot hold its connection by dripping a body", () =
   });
 
   // Skipping requests piped in behind a refused one would let a client with no key pour in thousands of them, each parsed
-  // and kept until the socket closes, and stall the server (a review measured /health at seconds). The first one closes
-  // the connection instead.
-  test("requests piped in behind a refused one close the connection at once", { timeout: 20_000 }, async () => {
-    const get = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
-    const drip = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", { keepSendingMs: 60_000 });
-    const piped = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", {
-      rest: "Content-Type: application/json\r\nContent-Length: 5\r\n\r\n{",
-      after: `"a"}${get.repeat(200)}`,
-      chunk: get, // keep piping whole requests (bytes that are not a request would end the connection another way)
-      keepSendingMs: 60_000,
-    });
-    assert.match(piped.status, /^HTTP\/1\.1 401/);
-    assert.equal(piped.got.split("HTTP/1.1 ").length - 1, 1, "an answer came back for a request piped in behind the refused one");
-    assert.ok(piped.closedAfterReplyMs >= 0 && piped.closedAfterReplyMs < drip.closedAfterReplyMs / 2, `the piping client lasted ${piped.closedAfterReplyMs} ms, the dripping one ${drip.closedAfterReplyMs} ms`);
+  // and kept until the socket closes, and stall the server (a review measured /health at seconds). After the refused reply
+  // Node's parser is taken off the connection, so none of them is even read as a request, not even the ones Node would
+  // answer itself (no Host: 400; an unknown Expect: 417).
+  test("requests piped in behind a refused one are never read as requests", { timeout: 20_000 }, async () => {
+    const piped = [
+      "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+      "GET /health HTTP/1.1\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: nope\r\n\r\n",
+    ].join("");
+    let requests = 0;
+    const count = (): void => {
+      requests++;
+    };
+    api.on("request", count);
+    try {
+      const r = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", {
+        rest: "Content-Type: application/json\r\nContent-Length: 5\r\n\r\n{",
+        after: `"a"}${piped.repeat(100)}`,
+        chunk: piped,
+        keepSendingMs: 300,
+      });
+      assert.match(r.status, /^HTTP\/1\.1 401/);
+      assert.equal(r.got.split("HTTP/1.1 ").length - 1, 1, "an answer came back for a request piped in behind the refused one");
+    } finally {
+      api.off("request", count);
+    }
+    assert.equal(requests, 1, `${requests - 1} request(s) piped in behind the refused one were read`);
   });
 
   test("a signed-in upload is not cut off (it keeps requestTimeout and its body cap)", async () => {

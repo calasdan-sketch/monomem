@@ -138,9 +138,9 @@ export function readPreAuthBody(req: IncomingMessage, maxBytes = PRE_AUTH_BODY_B
  * a reset can throw away the reply before the client has read it (a Windows CI run lost the 401 that way). The socket is
  * destroyed anyway REFUSED_LINGER_MS after the reply, or as soon as the client has sent REFUSED_LINGER_BYTES more.
  *
- * Returns true when the connection was already ended after an earlier refused reply. A request sent behind it on the same
- * connection must not run (its answer could never be delivered), and the connection is closed at once: skipping such
- * requests one by one would let a client with no key pour in thousands of them and stall the server.
+ * After a refused reply nothing more on the connection is parsed as a request. Returns true if a request still arrives
+ * on a connection already ended that way; it must not run (its answer could never be delivered), and the connection is
+ * closed at once.
  */
 export const REFUSED_LINGER_MS = 1000;
 export const REFUSED_LINGER_BYTES = 1024 * 1024;
@@ -157,7 +157,10 @@ export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerRespo
     socket.removeListener("finish", socket.destroy);
     req.resume(); // Node drops an unread body by itself; this covers a handler that had started reading it
     socket.end();
-    // A 'data' listener makes Node hand the incoming bytes up through JavaScript, so they can be counted as they come.
+    // Nothing more on this connection is read as a request: Node's parser is taken off the socket (as Node itself does when
+    // it hands a socket over for an upgrade), so requests piped in behind this one are neither run nor answered, not even
+    // the ones Node would answer itself. A 'data' listener of our own then counts the incoming bytes as they come.
+    socket.removeAllListeners("data");
     let dropped = 0;
     socket.on("data", (chunk: Buffer) => {
       dropped += chunk.length;
