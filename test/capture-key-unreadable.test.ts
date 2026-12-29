@@ -4,7 +4,7 @@
 import "./setup-env.js"; // throwaway MONOMEM_HOME before src loads, so a file run alone never touches the real data folder
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureKey, keyPath, KeyFileUnreadableError, loadKey } from "../src/crypto.js";
@@ -183,4 +183,26 @@ test("distill: a note stored whose files could not be linked counts as written, 
     assert.doesNotMatch(String(r.problem), /lost|not written/);
     distillSession(store, "d3");
     assert.equal(observations(store, "d3"), 3, "an observation was written twice");
+  }));
+
+// ---- 1.14.0 review, round 3 ---------------------------------------------------------------------------------------------
+
+// MEDIUM: the store refused the event (sealed notes, key file missing), loadKey said "no key", and the hook spooled the
+// event in plain text (1.5.0 to 1.13.0).
+test("hook: a sealed store whose key file is missing: the event is dropped and said so, never spooled in plain text", () =>
+  withSealed(async ({ dir, db, kp }) => {
+    renameSync(kp, join(dir, "key-moved-elsewhere"));
+    const said: string[] = [];
+    const realWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((x: string) => (said.push(String(x)), true)) as typeof process.stderr.write;
+    let r: string;
+    try {
+      r = await captureHook("user-prompt", { session_id: "s9", cwd: dir, prompt: "my private plan is zorbquintavelle" }, { dataDir: dir, dbPath: db, env: { MONOMEM_CAPTURE: "on" } });
+    } finally {
+      process.stderr.write = realWrite;
+    }
+    assert.equal(r, "dropped", said.join(""));
+    const spool = join(dir, SPOOL_FILE);
+    assert.ok(!existsSync(spool) || !readFileSync(spool, "utf8").includes("zorbquintavelle"), "the prompt was spooled in plain text");
+    assert.match(said.join(""), /the event was dropped: this store holds sealed notes and its key file is missing, and an event is never kept unsealed/);
   }));

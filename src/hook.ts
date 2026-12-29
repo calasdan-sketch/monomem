@@ -66,6 +66,24 @@ async function postCapture(env: NodeJS.ProcessEnv, ev: CaptureEvent & { namespac
   }
 }
 
+/** Whether the store at `dbPath` holds sealed notes: the open store's count, or a read-only look. Unsure is yes. */
+async function holdsSealedNotes(store: { encryptedCount(): number } | null, dbPath: string): Promise<boolean> {
+  try {
+    if (store) return store.encryptedCount() > 0;
+    if (!existsSync(dbPath)) return false; // no store yet: nothing is sealed
+    const { DatabaseSync } = await import("node:sqlite");
+    const { sealedRowsExist } = await import("./store/write-lock.js");
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return sealedRowsExist(db);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Record one hook event. Returns quietly in every case; what happened is reported for the tests (and on stderr only).
  */
@@ -145,6 +163,12 @@ export async function captureHook(
       key = loadKey(dirname(dbPath));
     } catch {
       process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: the key file cannot be read, and an event is never kept unsealed\n`);
+      return "dropped";
+    }
+    // No key file. On a store with sealed notes that is a missing key, not "encryption off": the event is never kept
+    // unsealed (1.5.0 to 1.13.0 spooled it in plain text). Unsure whether notes are sealed counts as sealed.
+    if (!key && (await holdsSealedNotes(store, dbPath))) {
+      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: this store holds sealed notes and its key file is missing, and an event is never kept unsealed\n`);
       return "dropped";
     }
     const spooled = spoolEvent(dataDir, { ...ev, namespace }, key);
