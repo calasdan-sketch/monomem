@@ -3,6 +3,7 @@
 // store.ts re-exports every one of them, so existing `from "./store.js"` imports keep working.
 
 import { describeFindings } from "./lint-describe.js";
+import { KeyFileUnreadableError } from "./crypto.js";
 import type { LintFinding } from "./lint.js";
 import type { RejectedBeforeInfo } from "./store/rejections.js";
 
@@ -22,6 +23,8 @@ export class ValidationError extends Error {}
 export class NoteUnreadableError extends Error {
   /** The key file's path when the cause is that it is missing (not a wrong key or altered data). */
   public readonly missingKey?: string;
+  /** The key file could not be read just now: nothing is wrong with the note (REST answers 503; the words name no path). */
+  public readonly keyUnreadable?: KeyFileUnreadableError;
   constructor(
     public readonly noteId: number,
     detail: string,
@@ -31,9 +34,12 @@ export class NoteUnreadableError extends Error {
     super(
       cause instanceof MissingKeyError
         ? `the key file ${cause.keyFile} is missing, so note ${noteId} cannot be read. ${cause.fix}`
-        : `note ${noteId} cannot be decrypted (wrong key file, or the stored data was altered): ${detail}`
+        : cause instanceof KeyFileUnreadableError
+          ? `note ${noteId} cannot be opened right now: the encryption key file cannot be read (${cause.why}); nothing is wrong with the note. ${cause.temporary ? "Try again in a moment." : "The person who runs Monomem needs to check the key file."}`
+          : `note ${noteId} cannot be decrypted (wrong key file, or the stored data was altered): ${detail}`
     );
     if (cause instanceof MissingKeyError) this.missingKey = cause.keyFile;
+    if (cause instanceof KeyFileUnreadableError) this.keyUnreadable = cause;
   }
 }
 

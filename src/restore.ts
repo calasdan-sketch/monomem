@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, renameSync, rmSync, statSync, unlinkSync, chm
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SCHEMA_VERSION } from "./store.js";
+import { keyFileProblem } from "./crypto.js";
 
 export interface RestorePlan {
   source: string;
@@ -59,8 +60,9 @@ export function inspectBackup(input: string): RestorePlan {
 export const BUSY_MESSAGE =
   "Monomem looks like it is running (or an app is using the database). Close Claude Code, Claude Desktop and any other app that uses Monomem, stop the server (monomem stop), then run this again. Nothing was changed.";
 
-/** SQLITE_BUSY (5) or SQLITE_LOCKED (6), by code or by wording. */
+/** SQLITE_BUSY (5) or SQLITE_LOCKED (6), by code or by wording. A key file that cannot be read ("EBUSY") is not one. */
 export function isBusyError(e: unknown): boolean {
+  if (keyFileProblem(e)) return false;
   const code = Number((e as { errcode?: unknown })?.errcode);
   return (Number.isFinite(code) && ((code & 0xff) === 5 || (code & 0xff) === 6)) || /locked|busy/i.test(String((e as Error)?.message ?? e));
 }

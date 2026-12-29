@@ -3,6 +3,7 @@
 // mcp-server-core.ts unchanged.
 
 import { diskProblem, isBusyError } from "../restore.js";
+import { KeyFileUnreadableError, keyFileProblem } from "../crypto.js";
 import type { Sensitivity } from "../sensitivity.js";
 import { z } from "zod";
 import { Store, ValidationError, QuarantinedError, type NoteRecord } from "../store.js";
@@ -302,6 +303,12 @@ export function untrustedError(message: string, extra: Record<string, unknown>) 
 // generic message so SQLite/internal details never leak to the MCP caller.
 export function errorFor(e: unknown, extra?: Record<string, unknown>) {
   if (e instanceof ValidationError) return errorResult(e.message, extra);
+  // The key file cannot be read just now (or cannot be read at all): words about the key, no file path, nothing changed.
+  const key = keyFileProblem(e);
+  if (key) {
+    console.error("[monomem] mcp tool error:", (e as Error).message);
+    return errorResult(e instanceof KeyFileUnreadableError ? key.remote : (e as Error).message);
+  }
   // 1.5.0 (U-09): another program held the database lock past the wait. Retryable, not a fault; same words as REST's 503.
   if (isBusyError(e)) return errorResult(BUSY_TOOL_MESSAGE);
   const disk = diskProblem(e);

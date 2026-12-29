@@ -24,7 +24,7 @@ import { redeemLogin } from "./login-code.js";
 import { loginGuard } from "./api/login-guard.js";
 import { randomBytes } from "node:crypto";
 import { ORIGIN_DECLARED, ReadTaint, unconfirmedIdsIn } from "./taint.js";
-import { SIGN_PAGES, signAsset, DASHBOARD_SESSION_TTL_MS, requiredScope, isReadRoute, pendingReads, sendJson, flagParam, parseJsonBody } from "./api/shared.js";
+import { SIGN_PAGES, signAsset, DASHBOARD_SESSION_TTL_MS, requiredScope, isReadRoute, pendingReads, sendJson, flagParam, parseJsonBody, sendKeyUnreadable } from "./api/shared.js";
 import { apiContext, type ApiReq } from "./api/context.js";
 import { accountRoutes } from "./api/routes-account.js";
 import { noteRoutes } from "./api/routes-notes.js";
@@ -341,6 +341,7 @@ export function createApiServer(
         sendJson(res, 413, { error: "payload too large" });
         return;
       }
+      if (sendKeyUnreadable(res, e)) return; // the key file cannot be read just now: 503, about the key, no path
       // A body that cannot be decrypted names the note (clear, actionable,
       // contains no content) instead of a bare "internal error".
       if (e instanceof NoteUnreadableError) {
