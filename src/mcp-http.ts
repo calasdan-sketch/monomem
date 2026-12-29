@@ -75,7 +75,7 @@ export function createMcpHttpServer(
     // A caller with no valid key that is still sending a body is not kept connected once it has its answer (OAuth routes
     // read their own small bodies with readPreAuthBody before answering).
     let signedIn = false;
-    closeUnreadBodyAfterReply(req, res, () => signedIn);
+    if (closeUnreadBodyAfterReply(req, res, () => signedIn)) return;
 
     if (req.method === "GET" && url.pathname === "/health") {
       sendJson(res, 200, healthBody(authenticateEntry(req, tokens, "mcp") !== null));
