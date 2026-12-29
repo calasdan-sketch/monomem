@@ -163,9 +163,12 @@ in addition to, not instead of, this.
   that is not connected, say) counts as missing: with sealed notes, writes
   are refused, and the message says that `MONOMEM_KEY_FILE` points there.
 - If no copy of the key is left, the sealed note bodies cannot be read
-  again; titles and tags still can. Put back a database backup made before
-  encryption was on (`monomem backup restore <folder>`), or move state.db
-  aside and start a new store. A new key cannot open the old notes.
+  again. With the key file missing, titles and tags still can. A damaged
+  key file, or a link to a drive that is gone, must be moved aside first:
+  nothing opens while it is there. Then put back a database backup made
+  before encryption was on (`monomem backup restore <folder>`), or move
+  state.db aside and start a new store. A new key cannot open the old
+  notes.
 - A new key never replaces a file that is there: `monomem encrypt enable`
   and a sync use a key that appeared meanwhile. `encrypt enable` makes no
   key for a store that holds sealed notes, and a sync never makes the
@@ -174,7 +177,7 @@ in addition to, not instead of, this.
   note written in that moment, on a store with no sealed notes yet, was
   stored in plain text. `monomem encrypt enable` or a sync could write a
   new key over the one that opens your notes. A hook event could go to
-  the spool in plain text.
+  the spool in plain text, also when the key file was missing.
 
 ### Export
 
