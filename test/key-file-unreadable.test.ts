@@ -6,7 +6,7 @@
 import { slow } from "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -402,6 +402,30 @@ test("a damaged key file with no copy left: the steps work in their order (move 
     } finally {
       back.close();
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// OPTIONAL: the sweep removed any "<key>.tmp-*" file not owned by a running process, also names with no process id and
+// process id 0. Only the exact names a key creation writes are removed, and only files.
+test("the sweep removes only the exact temp names a key creation writes, as files of a stopped process (or this one)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
+  try {
+    ensureKey(dir);
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const kp = keyPath(dir);
+    const removed = [`${gone}-0a1b2c3d`, `${gone}`, `${process.pid}-0a1b2c3d`];
+    const kept = [`${process.ppid}-0a1b2c3d`, "backup-copy", "0", "0-0a1b2c3d", `${gone}-cccc`, `${gone}-0A1B2C3D`, `${gone}-0a1b2c3d.bak`, ""];
+    for (const n of [...removed, ...kept]) writeFileSync(`${kp}.tmp-${n}`, "x");
+    mkdirSync(`${kp}.tmp-${gone}-1a2b3c4d`); // a folder with a temp name
+    const t0 = performance.now();
+    sweepKeyTemps(kp);
+    for (const n of removed) assert.ok(!existsSync(`${kp}.tmp-${n}`), `left: .tmp-${n}`);
+    for (const n of kept) assert.ok(existsSync(`${kp}.tmp-${n}`), `removed: .tmp-${n}`);
+    assert.ok(existsSync(`${kp}.tmp-${gone}-1a2b3c4d`), "a folder was removed");
+    assert.ok(existsSync(kp), "the key itself was removed");
+    assert.ok(performance.now() - t0 < slow(150), "the sweep waited (it tried to remove something it cannot)");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

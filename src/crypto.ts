@@ -368,9 +368,13 @@ export function removeKeyCopy(p: string): boolean {
   return false;
 }
 
+/** The names a key creation gives its temp copy, after "<key>.tmp-": <pid>-<8 hex> (createKeyFile), or <pid> (before 1.14.0). */
+const KEY_TEMP = /^([1-9]\d*)(?:-[0-9a-f]{8})?$/;
+
 /**
- * Remove the temp copies of the key at `p` (`<key>.tmp-<pid>...`) that a key creation left behind: a crash, or a temp
- * file that could not be removed in time. One whose process still runs may be in use and is left. Never throws.
+ * Remove the temp copies of the key at `p` that a key creation left behind (a crash, or a temp file that could not be
+ * removed in time): files named exactly as KEY_TEMP says, and nothing else. One whose process still runs may be in use and
+ * is left. Never throws.
  */
 export function sweepKeyTemps(p: string): void {
   const prefix = `${basename(p)}.tmp-`;
@@ -381,9 +385,17 @@ export function sweepKeyTemps(p: string): void {
     return;
   }
   for (const f of names) {
-    const pid = Number(f.slice(prefix.length).split("-")[0]);
-    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && running(pid)) continue;
-    removeKeyCopy(join(dirname(p), f));
+    const m = KEY_TEMP.exec(f.slice(prefix.length));
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (pid !== process.pid && running(pid)) continue;
+    const full = join(dirname(p), f);
+    try {
+      if (!lstatSync(full).isFile()) continue;
+    } catch {
+      continue;
+    }
+    removeKeyCopy(full);
   }
 }
 
