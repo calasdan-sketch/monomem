@@ -3,6 +3,7 @@
 // in src see it too). existsSync answers false on any failure, as the real one does: that is how old code read a busy file.
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { spawnSync } from "node:child_process";
 import { forgetKeyFileFailures } from "../src/crypto.js";
 
 export type Look = "stat" | "exists" | "read";
@@ -51,4 +52,22 @@ export function keyBusy<T>(p: string, busy: (n: number, look: Look) => boolean |
   if (out instanceof Promise) return out.finally(restore) as T;
   restore();
   return out;
+}
+
+/**
+ * The id of a process that has stopped: an aside key or a temp copy named after it counts as a leftover. Checked with
+ * process.kill(pid, 0) (ESRCH: no such process), because Windows can give the same id to a new process at once; spawns
+ * again if it was taken.
+ */
+export function stoppedPid(): number {
+  for (let i = 0; i < 20; i++) {
+    const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+    if (!pid) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ESRCH") return pid;
+    }
+  }
+  throw new Error("could not find the id of a stopped process");
 }

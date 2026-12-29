@@ -12,13 +12,14 @@
 // file-context (PreToolUse on Read) prints what memory knows about the file about to be read (file-context.ts); advisory only.
 // action-guard (PreToolUse, opt-in) asks the person before a listed action once the session read outside content (action-guard.ts).
 // session-start also adds one line when AGENTS.md / CLAUDE.md changed since the last session (rules-watch.ts).
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
-import { loadKey } from "./crypto.js";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { keyPath, loadKey } from "./crypto.js";
+import { asideKeyFiles, sealedMarkerPath } from "./store/key-marks.js";
 import { spawn } from "node:child_process";
 import { selfCommand } from "./self.js";
 import { parsePayload } from "./hook-stdin.js";
-import { HOOK_EVENTS, type HookEvent, captureSettings, normalizeHookInput, shouldCapture, recordEvent, spoolEvent, drainSpool, type CaptureEvent } from "./capture.js";
+import { HOOK_EVENTS, type HookEvent, captureSettings, normalizeHookInput, shouldCapture, recordEvent, spoolEvent, drainSpool, SPOOL_FILE, type CaptureEvent } from "./capture.js";
 
 export { STDIN_MAX, readStdin, parsePayload } from "./hook-stdin.js";
 /** Lock wait for the hook's database open: a busy database means "spool it", never "make the agent wait". */
@@ -66,22 +67,48 @@ async function postCapture(env: NodeJS.ProcessEnv, ev: CaptureEvent & { namespac
   }
 }
 
-/** Whether the store at `dbPath` holds sealed notes: the open store's count, or a read-only look. Unsure is yes. */
-async function holdsSealedNotes(store: { encryptedCount(): number } | null, dbPath: string): Promise<boolean> {
+/**
+ * With no key file: does the store at `dbPath` hold sealed notes? The open store's count, else a short read-only look (it
+ * waits a little for a lock). When neither works, a sign read without opening the database says it may (`sign`): the
+ * sealed marker, MONOMEM_KEY_FILE, a key `encrypt disable` moved aside, or sealed events already in the spool.
+ */
+async function sealedState(store: { encryptedCount(): number } | null, dbPath: string, dataDir: string): Promise<{ sealed: boolean; known: boolean; sign?: string }> {
+  if (store) {
+    try {
+      return { sealed: store.encryptedCount() > 0, known: true };
+    } catch {
+      /* look below */
+    }
+  }
+  if (!existsSync(dbPath)) return { sealed: false, known: true }; // no store yet: nothing is sealed
   try {
-    if (store) return store.encryptedCount() > 0;
-    if (!existsSync(dbPath)) return false; // no store yet: nothing is sealed
     const { DatabaseSync } = await import("node:sqlite");
     const { sealedRowsExist } = await import("./store/write-lock.js");
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      return sealedRowsExist(db);
+      db.exec("PRAGMA busy_timeout = 500;");
+      return { sealed: sealedRowsExist(db), known: true };
     } finally {
       db.close();
     }
   } catch {
-    return true;
+    /* the store cannot be read (no permission, damaged, held): the signs below */
   }
+  const sign = sealedSign(dbPath, dataDir);
+  return sign ? { sealed: true, known: false, sign } : { sealed: false, known: false };
+}
+
+function sealedSign(dbPath: string, dataDir: string): string | null {
+  if (existsSync(sealedMarkerPath(dbPath))) return `the marker ${basename(sealedMarkerPath(dbPath))} beside it says its notes are sealed`;
+  if (process.env.MONOMEM_KEY_FILE?.trim()) return "MONOMEM_KEY_FILE is set, so it uses an encryption key";
+  if (asideKeyFiles(keyPath(dirname(dbPath))).length) return "a key that `encrypt disable` moved aside is beside it";
+  try {
+    const spools = readdirSync(dataDir).filter((f) => f === SPOOL_FILE || (f.startsWith(SPOOL_FILE + ".") && f.endsWith(".draining")));
+    if (spools.some((f) => readFileSync(join(dataDir, f), "utf8").includes('"sealed":"'))) return "the spool already holds sealed events";
+  } catch {
+    /* no spool */
+  }
+  return null;
 }
 
 /**
@@ -166,9 +193,11 @@ export async function captureHook(
       return "dropped";
     }
     // No key file. On a store with sealed notes that is a missing key, not "encryption off": the event is never kept
-    // unsealed (1.5.0 to 1.13.0 spooled it in plain text). Unsure whether notes are sealed counts as sealed.
-    if (!key && (await holdsSealedNotes(store, dbPath))) {
-      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: this store holds sealed notes and its key file is missing, and an event is never kept unsealed\n`);
+    // unsealed (1.5.0 to 1.13.0 spooled it in plain text). A store that cannot be read is taken as sealed only on a sign.
+    const state = key ? null : await sealedState(store, dbPath, dataDir);
+    if (state?.sealed) {
+      const what = state.known ? "this store holds sealed notes and its key file is missing" : `the store could not be read to see whether its notes are sealed, and ${state.sign}`;
+      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: ${what}, and an event is never kept unsealed\n`);
       return "dropped";
     }
     const spooled = spoolEvent(dataDir, { ...ev, namespace }, key);

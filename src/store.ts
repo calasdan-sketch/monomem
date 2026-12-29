@@ -123,6 +123,7 @@ import * as receiptOps from "./store/write-receipt.js";
 import { VectorCacheHolder, vectorNorm, vectorView } from "./store/vector-cache.js";
 import * as surfaceOps from "./store/surfaces.js";
 import * as clientKeyOps from "./store/client-keys.js";
+import { asideKeyFiles, markSealed, sealedMarkerAtOpen, unmarkSealed } from "./store/key-marks.js";
 import * as flagOps from "./store/flags.js";
 import * as codeAnchorOps from "./store/code-anchors.js";
 import * as attestImportOps from "./store/attest-import.js";
@@ -1715,6 +1716,7 @@ export class Store {
       this.upgradeV1Envelopes();
       this.ensureFtsPrefixIndex();
       this.enableFtsSecureDelete();
+      sealedMarkerAtOpen(dbPath, this.lastKey !== null, () => this.hasEncryptedRows()); // state.db.sealed (store/key-marks.ts)
       if (!this.noMigrate) backfillAtOpen(this);
     } catch (e) {
       // A constructor that throws never hands the caller a Store to close();
@@ -3045,21 +3047,9 @@ export class Store {
     }
   }
 
-  /** `.key.disabling-<pid>` files beside the key: [path, pid] (crash leftovers of `encrypt disable`). */
+  /** `.key.disabling-<pid>` files beside the key: [path, pid] (crash leftovers of `encrypt disable`; store/key-marks.ts). */
   private asideKeys(): Array<{ path: string; pid: number }> {
-    const kp = keyPath(this.keyDir);
-    const prefix = `${basename(kp)}.disabling-`;
-    const out: Array<{ path: string; pid: number }> = [];
-    try {
-      for (const f of readdirSync(dirname(kp))) {
-        if (!f.startsWith(prefix)) continue;
-        const pid = Number(f.slice(prefix.length));
-        if (Number.isInteger(pid) && pid > 0) out.push({ path: join(dirname(kp), f), pid });
-      }
-    } catch {
-      /* directory unreadable: nothing to recover */
-    }
-    return out;
+    return asideKeyFiles(keyPath(this.keyDir));
   }
 
   private hasEncryptedRows(): boolean {
@@ -4469,6 +4459,7 @@ export class Store {
       throw e;
     }
     this.scrubPlaintext();
+    markSealed(this.dbPath); // state.db.sealed: the store is sealed, readable without opening it (store/key-marks.ts)
     return count;
   }
 
@@ -4652,6 +4643,7 @@ export class Store {
       }
       throw e;
     }
+    unmarkSealed(this.dbPath); // committed: the store holds no sealed notes now (store/key-marks.ts)
     return count;
   }
 
