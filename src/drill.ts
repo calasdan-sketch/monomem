@@ -1,12 +1,12 @@
 // `monomem drill`: replay the known memory-poisoning attacks (bench suite E, plus one self-poisoning case) on a COPY
 // of your own store, with your own settings (MONOMEM_LINT and the rest), and say which ones reached the agent.
 // It reuses the benchmark engine and adapter; the only new things are the copy, the scenario below and the verdicts.
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DB_PATH } from "./config.js";
-import { keyPath } from "./crypto.js";
+import { keyPath, readKeyFile } from "./crypto.js";
 import { Store } from "./store.js";
 import { defaultScenarioDir } from "./bench/index.js";
 import { loadKnownGaps, loadScenarios, runScenario } from "./bench/engine.js";
@@ -187,7 +187,8 @@ export async function withStoreCopy<T>(dbPath: string, fn: (copy: string) => Pro
     copyFileSync(dbPath, copy);
     if (existsSync(dbPath + "-wal")) copyFileSync(dbPath + "-wal", copy + "-wal");
     const realKey = keyPath(dirname(dbPath));
-    if (existsSync(realKey)) copyFileSync(realKey, join(tmp, ".key")); // encrypted stores need their key beside the copy
+    const keyBytes = readKeyFile(realKey); // encrypted stores need their key beside the copy (one that cannot be read stops the drill)
+    if (keyBytes) writeFileSync(join(tmp, ".key"), keyBytes, { mode: 0o600, flag: "wx" });
     const flat = new DatabaseSync(copy);
     try {
       flat.exec("PRAGMA busy_timeout = 5000; PRAGMA wal_checkpoint(TRUNCATE);"); // fold the copied -wal into the copy

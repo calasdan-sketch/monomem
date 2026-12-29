@@ -12,13 +12,14 @@
 // file-context (PreToolUse on Read) prints what memory knows about the file about to be read (file-context.ts); advisory only.
 // action-guard (PreToolUse, opt-in) asks the person before a listed action once the session read outside content (action-guard.ts).
 // session-start also adds one line when AGENTS.md / CLAUDE.md changed since the last session (rules-watch.ts).
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
-import { loadKey } from "./crypto.js";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { keyPath, loadKey } from "./crypto.js";
+import { asideKeyFiles, markSealed, sealedMarkerPath } from "./store/key-marks.js";
 import { spawn } from "node:child_process";
 import { selfCommand } from "./self.js";
 import { parsePayload } from "./hook-stdin.js";
-import { HOOK_EVENTS, type HookEvent, captureSettings, normalizeHookInput, shouldCapture, recordEvent, spoolEvent, drainSpool, type CaptureEvent } from "./capture.js";
+import { HOOK_EVENTS, type HookEvent, captureSettings, normalizeHookInput, shouldCapture, recordEvent, spoolEvent, drainSpool, SPOOL_FILE, type CaptureEvent } from "./capture.js";
 
 export { STDIN_MAX, readStdin, parsePayload } from "./hook-stdin.js";
 /** Lock wait for the hook's database open: a busy database means "spool it", never "make the agent wait". */
@@ -67,6 +68,43 @@ async function postCapture(env: NodeJS.ProcessEnv, ev: CaptureEvent & { namespac
 }
 
 /**
+ * With no key file: does the store at `dbPath` hold sealed notes? The open store's count, else a short read-only look (one
+ * wait for a lock, LOOK_BUSY_MS). When neither works, a sign read without opening the database says it may (`sign`): the
+ * sealed marker, MONOMEM_KEY_FILE, a key `encrypt disable` moved aside, or sealed events already in the spool.
+ */
+async function sealedState(store: { encryptedCount(): number } | null, dbPath: string, dataDir: string): Promise<{ sealed: boolean; known: boolean; sign?: string }> {
+  if (store) {
+    try {
+      return { sealed: store.encryptedCount() > 0, known: true };
+    } catch {
+      /* look below */
+    }
+  }
+  if (!existsSync(dbPath)) return { sealed: false, known: true }; // no store yet: nothing is sealed
+  try {
+    const { lookForSealedRows } = await import("./store/write-lock.js");
+    return { sealed: lookForSealedRows(dbPath), known: true };
+  } catch {
+    /* the store cannot be read (no permission, damaged, held): the signs below */
+  }
+  const sign = sealedSign(dbPath, dataDir);
+  return sign ? { sealed: true, known: false, sign } : { sealed: false, known: false };
+}
+
+function sealedSign(dbPath: string, dataDir: string): string | null {
+  if (existsSync(sealedMarkerPath(dbPath))) return `the marker ${basename(sealedMarkerPath(dbPath))} beside it says its notes are sealed`;
+  if (process.env.MONOMEM_KEY_FILE?.trim()) return "MONOMEM_KEY_FILE is set, so it uses an encryption key";
+  if (asideKeyFiles(keyPath(dirname(dbPath))).length) return "a key that `encrypt disable` moved aside is beside it";
+  try {
+    const spools = readdirSync(dataDir).filter((f) => f === SPOOL_FILE || (f.startsWith(SPOOL_FILE + ".") && f.endsWith(".draining")));
+    if (spools.some((f) => readFileSync(join(dataDir, f), "utf8").includes('"sealed":"'))) return "the spool already holds sealed events";
+  } catch {
+    /* no spool */
+  }
+  return null;
+}
+
+/**
  * Record one hook event. Returns quietly in every case; what happened is reported for the tests (and on stderr only).
  */
 export async function captureHook(
@@ -90,10 +128,12 @@ export async function captureHook(
   const { DEFAULT_NAMESPACE, Store } = await import("./store.js");
   const namespace = res.kind === "resolved" ? res.namespace : DEFAULT_NAMESPACE;
   let store: InstanceType<typeof Store> | null = null;
+  let stored = false;
   try {
     if (!existsSync(dbPath)) throw new Error("no database yet");
     store = new Store(dbPath, { noMigrate: true, busyTimeoutMs: HOOK_BUSY_MS, bodyIndex: "off" });
     const { newSession } = recordEvent(store, ev, namespace);
+    stored = true;
     if (after) {
       try {
         await after(store);
@@ -108,7 +148,10 @@ export async function captureHook(
     }
     // pre-compact (R2-05): the context is about to be compacted, so the session so far becomes its (interim) summary now;
     // a later stop / session-end rebuilds the same summary note from the whole session.
-    if (event === "stop" || event === "session-end" || event === "pre-compact") distillSession(store, ev.session_id);
+    if (event === "stop" || event === "session-end" || event === "pre-compact") {
+      const d = distillSession(store, ev.session_id);
+      if (d.problem) process.stderr.write(`monomem hook ${event}: ${d.problem} (the event itself is stored)\n`);
+    }
     if (event === "session-end") {
       // Optional local model (llm.ts, off unless configured): one call per session; on any failure the summary above stays.
       const { llmConfig, llmSummarize } = await import("./llm.js");
@@ -123,17 +166,37 @@ export async function captureHook(
     }
     return "stored";
   } catch (e) {
-    process.stderr.write(`monomem hook ${event}: ${(e as Error).message}; keeping the event for later\n`);
-    if (await postCapture(env, { ...ev, namespace })) return "posted";
+    const why = (e as Error).message;
+    // A step after the event was stored (the distill, a sweep) failed: the event is kept already, so it is not kept twice.
+    if (stored) {
+      process.stderr.write(`monomem hook ${event}: ${why} (the event itself is stored)\n`);
+      return "stored";
+    }
+    if (await postCapture(env, { ...ev, namespace })) {
+      process.stderr.write(`monomem hook ${event}: ${why}; the event went to the running server\n`);
+      return "posted";
+    }
     // With a key beside the database the spool line is sealed (S-02b); a key file that cannot be read drops the event
     // rather than writing it in the clear.
     let key: Buffer | null;
     try {
       key = loadKey(dirname(dbPath));
     } catch {
+      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: the key file cannot be read, and an event is never kept unsealed\n`);
       return "dropped";
     }
-    return spoolEvent(dataDir, { ...ev, namespace }, key) ? "spooled" : "dropped";
+    // No key file. On a store with sealed notes that is a missing key, not "encryption off": the event is never kept
+    // unsealed (1.5.0 to 1.13.0 spooled it in plain text). A store that cannot be read is taken as sealed only on a sign.
+    const state = key ? null : await sealedState(store, dbPath, dataDir);
+    if (state?.sealed) {
+      if (state.known) markSealed(dbPath); // seen sealed with no key: the marker says so when the database cannot be read later
+      const what = state.known ? "this store holds sealed notes and its key file is missing" : `the store could not be read to see whether its notes are sealed, and ${state.sign}`;
+      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: ${what}, and an event is never kept unsealed\n`);
+      return "dropped";
+    }
+    const spooled = spoolEvent(dataDir, { ...ev, namespace }, key);
+    process.stderr.write(`monomem hook ${event}: ${why}; ${spooled ? "keeping the event for later" : "the event was dropped: it could not be kept for later"}\n`);
+    return spooled ? "spooled" : "dropped";
   } finally {
     try {
       store?.close();

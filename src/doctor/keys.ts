@@ -26,9 +26,10 @@ export async function keyFilesCheck(dr: Doctor): Promise<void> {
     const { appKeyFiles, realEnv } = await import("../setup.js");
     // Every key file that exists: the app keys, the encryption key and the signing key (1.5.0 final panel).
     const keyDir = (await import("node:path")).dirname(DB_PATH);
-    const { keyPath } = await import("../crypto.js");
+    const { keyPath, keyFilePresent } = await import("../crypto.js");
     const { attestKeyPath } = await import("../attest.js");
-    const files = [...new Set([resolvePath(DATA_DIR, ".token"), resolvePath(DATA_DIR, "tokens.json"), resolvePath(keyPath(keyDir)), resolvePath(attestKeyPath(keyDir)), ...appKeyFiles(realEnv(""))])].filter((f) => existsSync(f));
+    const encKey = resolvePath(keyPath(keyDir)); // listed also when it is there but cannot be read (keyFilePresent)
+    const files = [...new Set([resolvePath(DATA_DIR, ".token"), resolvePath(DATA_DIR, "tokens.json"), encKey, resolvePath(attestKeyPath(keyDir)), ...appKeyFiles(realEnv(""))])].filter((f) => (f === encKey ? keyFilePresent(f) : existsSync(f)));
     if (process.platform === "win32") {
       // 1.5.0 (R1-11): an existing data folder may be open to other accounts on this PC. Read once, here; never on the hot path.
       // On Windows the token file and database get the folder's inherited permissions (chmod does nothing there). Inside

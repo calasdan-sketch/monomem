@@ -11,6 +11,7 @@ import { assetsRoot } from "../self.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SupersedeError } from "../supersede.js";
+import { keyProblemForRemote } from "../errors.js";
 import { diskProblem, isBusyError } from "../restore.js";
 
 // The phone command page (docs/sign.html + docs/signer.js) is served from the
@@ -168,6 +169,8 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
     sendJson(res, 429, { error: e.message, ...r });
   } else if (e instanceof ValidationError) {
     sendJson(res, 400, { error: e.message, ...r });
+  } else if (sendKeyProblem(res, e)) {
+    /* answered: the key file is missing or cannot be read */
   } else if (e instanceof NoteUnreadableError) {
     console.error("[monomem] " + e.message);
     sendJson(res, 500, { error: e.message, id: e.noteId });
@@ -183,6 +186,19 @@ export function sendError(res: ServerResponse, e: unknown, receipt?: WriteReceip
     console.error("[monomem] write error:", (e as Error).message);
     sendJson(res, 500, { error: "internal error" });
   }
+}
+
+/**
+ * When `e` is a key file that is missing, or there but cannot be read: answer 503 with Retry-After, in words about the key
+ * and with no file path (the server's log has the whole message), and return true. Nothing was changed. False otherwise.
+ */
+export function sendKeyProblem(res: ServerResponse, e: unknown): boolean {
+  const key = keyProblemForRemote(e);
+  if (!key) return false;
+  console.error("[monomem] " + (e as Error).message);
+  res.setHeader("Retry-After", key.temporary ? "2" : "60");
+  sendJson(res, 503, { error: key.message, ...(e instanceof NoteUnreadableError ? { id: e.noteId } : {}) });
+  return true;
 }
 
 /**

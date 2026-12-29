@@ -3,6 +3,7 @@
 // store.ts re-exports every one of them, so existing `from "./store.js"` imports keep working.
 
 import { describeFindings } from "./lint-describe.js";
+import { KeyFileUnreadableError, keyFileProblem } from "./crypto.js";
 import type { LintFinding } from "./lint.js";
 import type { RejectedBeforeInfo } from "./store/rejections.js";
 
@@ -22,6 +23,8 @@ export class ValidationError extends Error {}
 export class NoteUnreadableError extends Error {
   /** The key file's path when the cause is that it is missing (not a wrong key or altered data). */
   public readonly missingKey?: string;
+  /** The key file could not be read just now: nothing is wrong with the note (REST answers 503; the words name no path). */
+  public readonly keyUnreadable?: KeyFileUnreadableError;
   constructor(
     public readonly noteId: number,
     detail: string,
@@ -31,10 +34,31 @@ export class NoteUnreadableError extends Error {
     super(
       cause instanceof MissingKeyError
         ? `the key file ${cause.keyFile} is missing, so note ${noteId} cannot be read. ${cause.fix}`
-        : `note ${noteId} cannot be decrypted (wrong key file, or the stored data was altered): ${detail}`
+        : cause instanceof KeyFileUnreadableError
+          ? `note ${noteId} cannot be opened right now: the encryption key file cannot be read (${cause.why}); nothing is wrong with the note. ${cause.temporary ? "Try again in a moment." : "The person who runs Monomem needs to check the key file."}`
+          : `note ${noteId} cannot be decrypted (wrong key file, or the stored data was altered): ${detail}`
     );
     if (cause instanceof MissingKeyError) this.missingKey = cause.keyFile;
+    if (cause instanceof KeyFileUnreadableError) this.keyUnreadable = cause;
   }
+}
+
+/**
+ * The key file is missing, or is there but cannot be read: the words for a caller on another machine (MCP, REST), which
+ * name no file path, and whether trying again soon can work (REST's Retry-After). Null for any other error.
+ */
+export function keyProblemForRemote(e: unknown): { message: string; temporary: boolean } | null {
+  const unreadable = keyFileProblem(e);
+  if (unreadable) return { message: e instanceof NoteUnreadableError ? e.message : unreadable.remote, temporary: unreadable.temporary };
+  const note = e instanceof NoteUnreadableError && e.missingKey !== undefined ? e : null;
+  if (!note && !(e instanceof MissingKeyError)) return null;
+  // A refused write leads with what happened to it; a read says which note could not be opened.
+  return {
+    message: note
+      ? `note ${note.noteId} cannot be opened: Monomem's encryption key file is missing. The person who runs Monomem needs to put the key back.`
+      : "Nothing was changed: Monomem's encryption key file is missing, and a note is never stored unsealed next to sealed ones. The person who runs Monomem needs to put the key back.",
+    temporary: false,
+  };
 }
 
 /** The database holds sealed bodies but the key file is gone. `fix` is the next step in plain words. */

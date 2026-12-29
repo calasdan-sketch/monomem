@@ -68,11 +68,12 @@ export function linksAmong(store: Store, ids: number[]): ConflictLink[] {
 
 /** store.create's last step: find and record what the new note contradicts. Off with MONOMEM_CONFLICT_LINKS=0; never throws. */
 export function afterCreate(store: Store, note: NoteRecord): void {
-  if ((process.env.MONOMEM_CONFLICT_LINKS ?? "").trim() === "0" || store.sealsWrites()) return; // sealed bodies are not searched inside a write
+  if ((process.env.MONOMEM_CONFLICT_LINKS ?? "").trim() === "0") return;
   try {
+    if (store.sealsWrites()) return; // sealed bodies are not searched inside a write
     recordConflictLinks(store, note.id, findConflictCandidates(store, note));
   } catch {
-    /* advisory only: the write already succeeded */
+    /* advisory only: the write already succeeded (also when the key file cannot be looked at now: no links, no error) */
   }
 }
 

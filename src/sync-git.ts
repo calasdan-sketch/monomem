@@ -7,11 +7,11 @@
 // ciphertext; the key stays in a file on your computers and is never written inside the repository.
 
 import { spawnSync } from "node:child_process";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path, { dirname, join, relative, resolve, sep } from "node:path";
-import { decrypt, encrypt, keyPath } from "./crypto.js";
+import { createKeyFile, decrypt, encrypt, encryptionEnabled, keyPath, readKeyFile, statKeyFile } from "./crypto.js";
 
 export const VAULT_PLAIN = "monomem";
 export const VAULT_ENC = "monomem-enc";
@@ -77,30 +77,24 @@ function mustGit(repo: string, args: string[], env: NodeJS.ProcessEnv, what: str
 export function syncKeyPath(opts: Pick<GitSyncOptions, "keyFile" | "dataDir" | "env">): string {
   if (opts.keyFile) return resolve(opts.keyFile);
   if (opts.env.MONOMEM_SYNC_KEY_FILE?.trim()) return resolve(opts.env.MONOMEM_SYNC_KEY_FILE.trim());
-  // Reuse the at-rest key when that is on, so there is one key to look after; otherwise a key of its own.
+  // Reuse the at-rest key when that is on, so there is one key to look after; otherwise a key of its own. A key file that
+  // is there but cannot be read stops the sync (statKeyFile throws): read as "no key", the repository got sealed with a
+  // second key.
   const rest = keyPath(opts.dataDir);
-  return existsSync(rest) ? rest : join(opts.dataDir, ".sync-key");
+  return statKeyFile(rest) ? rest : join(opts.dataDir, ".sync-key");
 }
 
+/** The sync key, or null when there is no file. One that is there but cannot be read throws: it is never "no key". */
 export function readKey(p: string): Buffer | null {
-  if (!existsSync(p)) return null;
-  const raw = readFileSync(p);
-  if (raw.length !== KEY_BYTES) throw new SyncStop(`the key file ${p} is ${raw.length} bytes; it must be ${KEY_BYTES}. Restore it from your other computer.`);
+  const raw = readKeyFile(p);
+  if (raw && raw.length !== KEY_BYTES) throw new SyncStop(`the key file ${p} is ${raw.length} bytes; it must be ${KEY_BYTES}. Restore it from your other computer.`);
   return raw;
 }
 
-function createKey(p: string): Buffer {
-  mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-  const key = randomBytes(KEY_BYTES);
-  const tmp = `${p}.tmp-${process.pid}`;
-  writeFileSync(tmp, key, { mode: 0o600 });
-  try {
-    chmodSync(tmp, 0o600);
-  } catch {
-    /* best effort on Windows */
-  }
-  renameSync(tmp, p);
-  return key;
+/** The same file, by its real path (links resolved; letter case ignored on Windows). */
+function samePath(a: string, b: string): boolean {
+  const fold = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
+  return fold(realPath(a)) === fold(realPath(b));
 }
 
 type PathFlavour = Pick<typeof path, "relative" | "isAbsolute" | "resolve">;
@@ -282,7 +276,7 @@ export async function runGitSync(io: GitSyncIO, o: GitSyncOptions): Promise<numb
     io.out(`  repository : ${repo}  (branch ${branch}, remote ${remote ?? "none: committing locally only"})`);
     io.out(`  files      : ${vaultName}/ ${o.encrypt ? "(sealed: names and text are encrypted; key stays in " + keyFile + ")" : "(PLAIN TEXT Markdown: use a private repository, or add --encrypt)"}`);
     // At-rest encryption covers the database only: a plain sync writes readable files. Say so where it matters.
-    if (!o.encrypt && existsSync(keyPath(o.dataDir))) io.err("  warning: your database is encrypted at rest, but these sync files are PLAIN TEXT. Add --encrypt (or use monomem sync setup, which always seals them).");
+    if (!o.encrypt && encryptionEnabled(o.dataDir)) io.err("  warning: your database is encrypted at rest, but these sync files are PLAIN TEXT. Add --encrypt (or use monomem sync setup, which always seals them).");
     if (!remote || o.noPush) io.out(`  push       : no (${!remote ? "no remote" : "--no-push"})`);
 
     if (!o.encrypt && !o.yes && !o.dryRun) {
@@ -425,8 +419,12 @@ export async function mergeVault(io: GitSyncIO, v: VaultRun): Promise<Buffer | n
   if (v.encrypt && !key) {
     const sealedHere = existsSync(v.vault) ? readdirSync(v.vault).filter((f) => f.endsWith(".enc")) : [];
     if (sealedHere.length > 0) throw new SyncStop(`This ${where} already holds sealed notes, but there is no key at ${v.keyFile}. Copy the key file from the computer that created it (never through the ${where}), then run sync again.`);
-    key = createKey(v.keyFile!);
-    io.out(`  Created a new key at ${v.keyFile}. Copy that file to your other computers (NOT into the ${where}) before syncing there; without it the sealed notes cannot be read.`);
+    // The database's own key is made by `monomem encrypt enable` only: a new one there could not open the notes sealed
+    // with the old one (it went missing a moment ago, or never was).
+    if (samePath(v.keyFile!, keyPath(v.dataDir))) throw new SyncStop(`There is no key at ${v.keyFile}, which is the database's own encryption key. Sync never makes that key: a new one could not open notes sealed with the old one. Put the key back, or give the sync a key of its own with --key-file. Nothing was changed.`);
+    const made = createKeyFile(v.keyFile!); // never over a key file that appeared meanwhile: that one is used
+    key = made.key;
+    if (made.created) io.out(`  Created a new key at ${v.keyFile}. Copy that file to your other computers (NOT into the ${where}) before syncing there; without it the sealed notes cannot be read.`);
   }
   const { Store } = await import("./store.js");
   const { importMarkdown, exportMarkdown } = await import("./sync.js");

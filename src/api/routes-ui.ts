@@ -347,7 +347,7 @@ export async function uiRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
       // The server's database file is copied on a worker thread (serving does not pause); a store with no file (tests) directly.
       const b = existsSync(DB_PATH) ? await backupStoreOffThread(DB_PATH, dir) : backupStore(store, DB_PATH, dir);
       writeBackupStatus({ ok: true, at, dir }, dirname(DB_PATH));
-      sendJson(res, 200, { ok: true, at, dir, notes: b.notes, key_left_out: b.keyLeftOut });
+      sendJson(res, 200, { ok: true, at, dir, notes: b.notes, key_left_out: b.keyLeftOut, key_missing: b.keyMissing });
     } catch (e) {
       writeBackupStatus({ ok: false, at, error: (e as Error).message }, dirname(DB_PATH));
       sendJson(res, 500, { ok: false, error: "The backup failed: " + (e as Error).message });

@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import { dirname, join } from "node:path";
 import type { Store } from "./store.js";
 import { backupStore, backupStoreOffThread } from "./backup.js";
-import { keyPath } from "./crypto.js";
+import { keyFilePresent, keyPath } from "./crypto.js";
 import { readBackupStatus, writeBackupStatus } from "./ui/settings.js";
 import { plainCopyOn, uiSwitch } from "./prompt/switches.js";
 
@@ -230,7 +230,7 @@ function afterDailyBackup(dbPath: string, now: Date, d: { root: string; day: str
   }
   let keyWarning: string | undefined;
   const kp = keyPath(data);
-  if (existsSync(kp) && !existsSync(join(data, KEY_WARNED))) {
+  if (keyFilePresent(kp) && !existsSync(join(data, KEY_WARNED))) {
     keyWarning =
       `Monomem now backs up your notes every day into ${root}. Your notes are encrypted and the key is NOT in those backups (on purpose): ` +
       `it is at ${kp}. Save a copy of that key somewhere else (a password manager or another drive); without it no backup can be read.`;

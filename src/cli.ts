@@ -782,7 +782,7 @@ async function backupCmd(): Promise<void> {
       console.log(`Your notes are encrypted. The key was NOT put in this backup folder (on purpose): it is at ${r.keyLeftOut}.`);
       console.log("Keep a copy of that key somewhere else (a password manager or another drive); without it this backup cannot be read.");
       console.log("To put the key in the backup folder anyway: monomem backup --include-key");
-    }
+    } else if (r.keyMissing) console.log(`WARNING: these notes are encrypted, but there is no key file at ${r.keyMissing}: without the key this backup cannot be read.`);
   } catch (e) {
     console.error(`Backup failed: ${(e as Error).message}`);
     process.exit(1);
@@ -1773,7 +1773,7 @@ async function encryptCmd(): Promise<void> {
   const { Store } = await import("./store.js");
   const crypto = await import("./crypto.js");
   const { dirname } = await import("node:path");
-  const { existsSync, renameSync, rmSync } = await import("node:fs");
+  const { renameSync } = await import("node:fs");
   // ONE key resolver: the directory the Store itself looks in (beside the database), so MONOMEM_DB_PATH
   // pointing elsewhere cannot split the key from the data.
   const keyDir = dirname(DB_PATH);
@@ -1786,7 +1786,14 @@ async function encryptCmd(): Promise<void> {
   const refusal = (await import("./cli/encrypt-args.js")).unknownEncryptArgs(action, process.argv.slice(4));
   if (refusal) return void (console.error(refusal), (process.exitCode = 1));
   if (action === "status") {
-    const store = new Store(DB_PATH); // opening restores a key stranded by a crashed `disable`
+    let store: InstanceType<typeof Store>;
+    try {
+      store = new Store(DB_PATH); // opening restores a key stranded by a crashed `disable`
+    } catch (e) {
+      if (!crypto.keyFileProblem(e)) throw e; // a key file that cannot be read, or a link to nothing: its state and the way out
+      const d = (await import("./db-problem.js")).describeDbFailure(DB_PATH, e);
+      return void (console.log(`encryption: on, but ${d.problem}`), console.log(`what to do: ${d.fix}`), (process.exitCode = 1));
+    }
     const enabled = crypto.encryptionEnabled(keyDir);
     const keyFile = crypto.keyPath(keyDir);
     try {
@@ -1805,7 +1812,7 @@ async function encryptCmd(): Promise<void> {
       const sealed = store.encryptedCount();
       // Sealed bodies with no key is not "off": it is on with the key gone (doctor FAILs on the same state).
       console.log(
-        enabled ? "encryption: on" : sealed > 0 ? `encryption: on, but the key file is missing at ${keyFile}: ${sealed} note bod${sealed === 1 ? "y" : "ies"} cannot be read until you restore it from your backup (check: monomem check --setup)` : "encryption: off"
+        enabled ? "encryption: on" : sealed > 0 ? `encryption: on, but the key file is missing at ${keyFile}: ${sealed} note bod${sealed === 1 ? "y" : "ies"} cannot be read until you restore it from your backup (check: monomem check --setup)${process.env.MONOMEM_KEY_FILE?.trim() ? `\nMONOMEM_KEY_FILE points there, and there is no file there: if it is on a drive that is not connected, connect it.` : ""}` : "encryption: off"
       );
       console.log(`key file:   ${keyFile}${enabled ? "" : " (not present)"}`);
       console.log(`encrypted bodies: ${sealed}`);
@@ -1829,12 +1836,20 @@ async function encryptCmd(): Promise<void> {
     // its next write (it checks per write, under the write lock), so notes
     // written meanwhile are sealed too -- and encryptAll picks up any that
     // slipped in as plaintext before the key existed.
-    const newKey = !existsSync(crypto.keyPath(keyDir));
-    const key = crypto.ensureKey(keyDir);
+    // The store is opened first: that puts back a key stranded by an interrupted `disable`, as status and disable do. A
+    // key file that is there but cannot be read (a link to a drive that is not connected, say) stops here (statKeyFile).
     const store = new Store(DB_PATH);
     try {
+      const keyFile = crypto.keyPath(keyDir);
+      const newKey = crypto.statKeyFile(keyFile) === null;
+      const sealed = store.encryptedCount();
+      if (newKey && sealed > 0) {
+        console.error(errorLine(`${sealed} note${sealed === 1 ? " is" : "s are"} sealed already, but there is no key file at ${keyFile}. A new key could not open them, so none was made. Nothing was changed.`, `Put the key back at ${keyFile} (from your backup or the computer it came from), then run monomem encrypt enable again.`));
+        return void (process.exitCode = 1);
+      }
+      const key = crypto.ensureKey(keyDir);
       // Verify the Store sees the very key we just made before touching data.
-      if (!existsSync(crypto.keyPath(keyDir))) throw new Error("key file vanished after creation");
+      if (!crypto.statKeyFile(keyFile)) throw new Error("key file vanished after creation");
       const n = store.encryptAll(key);
       console.log(`Enabled at-rest encryption. Encrypted ${n} note ${n === 1 ? "body" : "bodies"}.`);
       console.log(`Key file: ${crypto.keyPath(keyDir)} -- back it up; losing it loses the bodies.`);
@@ -1885,13 +1900,14 @@ async function encryptCmd(): Promise<void> {
       },
     });
   } catch (e) {
-    if (moved && !existsSync(keyFile)) renameSync(aside, keyFile); // commit failed: keep the key
+    if (moved) crypto.putKeyBack(aside, keyFile); // commit failed: keep the key (never over a key file there now)
     throw e;
   } finally {
     store.close();
   }
-  // Delete the key only after every body decrypted and the transaction committed.
-  rmSync(aside, { force: true });
+  // Delete the key only after every body decrypted and the transaction committed, and the temp copies a key creation left.
+  if (!crypto.removeKeyCopy(aside)) console.log(`The old key could not be removed from ${aside} (another program holds it): delete it yourself.`);
+  crypto.sweepKeyTemps(keyFile);
   console.log(`Disabled at-rest encryption. Decrypted ${decrypted} note ${decrypted === 1 ? "body" : "bodies"}.`);
   console.log("Key file removed. Bodies are plain again and in the on-disk search index; no in-memory body index is kept.");
 }

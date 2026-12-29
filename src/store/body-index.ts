@@ -14,7 +14,7 @@
 // A small class over the Store; Store keeps one-line delegates. Imports `type { Store }` only.
 
 import type { Store } from "../store.js";
-import { decryptIfEncrypted, noteAad } from "../crypto.js";
+import { decryptIfEncrypted, KeyFileUnreadableError, noteAad } from "../crypto.js";
 
 /**
  * Above this many notes the index is not built: search stays title and tags. Measured at the cap (bench --scale 100k,
@@ -82,13 +82,17 @@ export class BodyIndex {
   /** The FTS table search should read right now: the memory index when encryption is on and it can be made current. */
   table(): string {
     if (!this.enabled) return "notes_fts";
-    let key: Buffer | null;
+    let on: boolean;
     try {
-      key = this.s.writeKey();
-    } catch {
-      key = null; // sealed rows with the key missing: nothing can be decrypted anyway
+      on = this.s.writeKey() !== null;
+    } catch (e) {
+      // The key file cannot be read right now: the index already built stays (it opens bodies with the key loaded before).
+      // Not built yet: this search reads titles and tags, and its reply says so (never body matches dropped in silence).
+      const unreadable = e instanceof KeyFileUnreadableError;
+      if (unreadable && !(this.ready && this.attached)) return this.fallBack(`the encryption key file cannot be read right now (${(e as KeyFileUnreadableError).why}); the next search tries again`);
+      on = unreadable; // otherwise sealed rows with the key missing: nothing can be decrypted anyway
     }
-    if (!key) {
+    if (!on) {
       if (this.attached) this.teardown(); // `encrypt disable`: bodies are plain again, notes_fts covers them
       return "notes_fts";
     }

@@ -8,6 +8,7 @@ import { rng } from "./fuzz-model-lib.js";
 const [dbPath, seedArg, msArg, ackFile, writer] = process.argv.slice(2);
 const r = rng(Number(seedArg));
 const store = new Store(dbPath, { busyTimeoutMs: 10000 });
+process.stdout.write("ready\n"); // the parent's kill clock starts here, not at spawn
 const ack = (o: object): void => appendFileSync(ackFile, JSON.stringify(o) + "\n");
 const end = Date.now() + Number(msArg);
 const ids = (): number[] => (store.db.prepare("SELECT id FROM notes WHERE kind = 'note' ORDER BY id LIMIT 6").all() as Array<{ id: number }>).map((x) => x.id);

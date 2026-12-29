@@ -48,7 +48,7 @@ import { cjkTopUp, hasCjk } from "./store/cjk-search.js";
 import { CHANGE_LOG_RETENTION_DAYS, FTS_PREFIX_OPT, SQL_NOW, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
 import { expandIdentifiers } from "./query-expand.js";
 export { CHANGE_LOG_RETENTION_DAYS, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
-import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad } from "./crypto.js";
+import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad, statKeyFile, missingKeyAdvice, putKeyBack } from "./crypto.js";
 import { currentActor, currentChat, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
 import { redact } from "./redact.js";
 import {
@@ -123,6 +123,7 @@ import * as receiptOps from "./store/write-receipt.js";
 import { VectorCacheHolder, vectorNorm, vectorView } from "./store/vector-cache.js";
 import * as surfaceOps from "./store/surfaces.js";
 import * as clientKeyOps from "./store/client-keys.js";
+import { asideKeyFiles, markSealed, sealedMarkerAtOpen, unmarkSealed } from "./store/key-marks.js";
 import * as flagOps from "./store/flags.js";
 import * as codeAnchorOps from "./store/code-anchors.js";
 import * as attestImportOps from "./store/attest-import.js";
@@ -1715,6 +1716,7 @@ export class Store {
       this.upgradeV1Envelopes();
       this.ensureFtsPrefixIndex();
       this.enableFtsSecureDelete();
+      sealedMarkerAtOpen(dbPath, this.lastKey !== null, () => this.hasEncryptedRows()); // state.db.sealed (store/key-marks.ts)
       if (!this.noMigrate) backfillAtOpen(this);
     } catch (e) {
       // A constructor that throws never hands the caller a Store to close();
@@ -3045,21 +3047,9 @@ export class Store {
     }
   }
 
-  /** `.key.disabling-<pid>` files beside the key: [path, pid] (crash leftovers of `encrypt disable`). */
+  /** `.key.disabling-<pid>` files beside the key: [path, pid] (crash leftovers of `encrypt disable`; store/key-marks.ts). */
   private asideKeys(): Array<{ path: string; pid: number }> {
-    const kp = keyPath(this.keyDir);
-    const prefix = `${basename(kp)}.disabling-`;
-    const out: Array<{ path: string; pid: number }> = [];
-    try {
-      for (const f of readdirSync(dirname(kp))) {
-        if (!f.startsWith(prefix)) continue;
-        const pid = Number(f.slice(prefix.length));
-        if (Number.isInteger(pid) && pid > 0) out.push({ path: join(dirname(kp), f), pid });
-      }
-    } catch {
-      /* directory unreadable: nothing to recover */
-    }
-    return out;
+    return asideKeyFiles(keyPath(this.keyDir));
   }
 
   private hasEncryptedRows(): boolean {
@@ -3095,8 +3085,9 @@ export class Store {
         continue;
       }
       try {
-        renameSync(a.path, keyPath(this.keyDir));
+        putKeyBack(a.path, keyPath(this.keyDir)); // never over a key file that appeared meanwhile: then that one is used
         this.lastKey = loadKey(this.keyDir);
+        if (!this.lastKey) continue;
         process.stderr.write(`monomem: restored the encryption key from ${a.path} (an interrupted \`encrypt disable\`).\n`);
         return "restored";
       } catch {
@@ -3106,14 +3097,13 @@ export class Store {
     return live ? "live" : "none";
   }
 
-  /** Cheap fingerprint of the key file (size+mtime+inode), "" when absent. */
+  /**
+   * Cheap fingerprint of the key file (size+mtime+inode), "" when there is none. A key file that is there but cannot be
+   * looked at throws (statKeyFile): read as "no key", it made the write after it plain on an encrypted store.
+   */
   private stampOf(): string {
-    try {
-      const st = statSync(keyPath(this.keyDir));
-      return `${st.size}:${st.mtimeMs}:${st.ino}`;
-    } catch {
-      return "";
-    }
+    const st = statKeyFile(keyPath(this.keyDir));
+    return st ? `${st.size}:${st.mtimeMs}:${st.ino}` : "";
   }
 
   /**
@@ -3126,35 +3116,35 @@ export class Store {
    */
   /** @internal */ writeKey(): Buffer | null {
     const stamp = this.stampOf();
-    if (stamp === "") {
-      // No key. Fine for a plaintext store; but if encrypted rows exist the key
-      // went missing (crashed `encrypt disable`, deleted file): refuse to write
-      // plaintext rows next to ciphertext.
-      if (this.keyChecked === "") {
-        if (!this.hasEncryptedRows()) {
-          this.keyChecked = "x";
-        } else {
-          const r = this.recoverStrandedKey();
-          if (r === "restored") {
-            this.keyStamp = this.stampOf();
-            return this.lastKey;
-          }
-          if (r !== "live") {
-            const aside = this.asideKeys().map((a) => a.path).join(", ");
-            const kp = keyPath(this.keyDir);
-            const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : `Restore the key file ${kp} from your backup.`;
-            throw new MissingKeyError(kp, fix, `this database holds encrypted notes but the key file ${kp} is missing; refusing to write plaintext next to ciphertext. ${fix}`);
-          }
+    if (stamp !== "") {
+      this.keyChecked = ""; // a key file is there: forget "no sealed rows" before loading it, also when the load throws
+      const key = stamp === this.keyStamp && this.lastKey ? this.lastKey : loadKey(this.keyDir);
+      if (key) {
+        if (key !== this.lastKey) [this.lastKey, this.keyStamp] = [key, this.stampOf()];
+        return key;
+      } // gone between the stat and the read: no key now, so the sealed-rows check below decides, as for a missing file
+    }
+    // No key. Fine for a plaintext store; but if encrypted rows exist the key went missing (crashed `encrypt disable`,
+    // deleted file): refuse to write plaintext rows next to ciphertext.
+    if (this.keyChecked === "") {
+      if (!this.hasEncryptedRows()) {
+        this.keyChecked = "x";
+      } else {
+        const r = this.recoverStrandedKey();
+        if (r === "restored") {
+          this.keyStamp = this.stampOf();
+          return this.lastKey;
+        }
+        if (r !== "live") {
+          markSealed(this.dbPath); // sealed notes, no key: so a hook that later cannot open the database knows (store/key-marks.ts)
+          const aside = this.asideKeys().map((a) => a.path).join(", ");
+          const kp = keyPath(this.keyDir);
+          const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : missingKeyAdvice(kp);
+          throw new MissingKeyError(kp, fix, `this database holds encrypted notes but the key file ${kp} is missing; refusing to write plaintext next to ciphertext. ${fix}`);
         }
       }
-      return null;
     }
-    this.keyChecked = "";
-    if (stamp !== this.keyStamp || !this.lastKey) {
-      this.lastKey = loadKey(this.keyDir);
-      this.keyStamp = this.stampOf();
-    }
-    return this.lastKey;
+    return null;
   }
 
   /** Whether a write made now is sealed (a key file is present). The capture writer uses it to keep user text out of titles. */
@@ -4470,6 +4460,7 @@ export class Store {
       throw e;
     }
     this.scrubPlaintext();
+    markSealed(this.dbPath); // state.db.sealed: the store is sealed, readable without opening it (store/key-marks.ts)
     return count;
   }
 
@@ -4653,6 +4644,7 @@ export class Store {
       }
       throw e;
     }
+    unmarkSealed(this.dbPath); // committed: the store holds no sealed notes now (store/key-marks.ts)
     return count;
   }
 
