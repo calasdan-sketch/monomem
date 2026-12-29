@@ -150,12 +150,22 @@ in addition to, not instead of, this.
   ones stay encrypted.
 - A key file that is there but **cannot be read** is never taken for "no
   key file". For example, another program holds it for a moment (a virus
-  scanner can do this on Windows), its permissions are wrong, or it is a
-  link to a drive that is not connected. A failure that can clear by itself
-  is tried again for about a second. Then, as for any other failure,
-  Monomem stops with an error and changes nothing, and for a second after
-  that it does not look again. Search keeps using the body index it has
-  already built; if it cannot search the bodies, the reply says so.
+  scanner can do this on Windows), its permissions are wrong, or the key
+  file is a link to a drive that is not connected. A failure that can clear
+  by itself is tried again for about a second. Then, as for any other
+  failure, Monomem stops with an error and changes nothing, and for a
+  second after that it does not look again. Search keeps using the body
+  index it has already built; if it cannot search the bodies, the reply
+  says so. Hook events in the spool stay there for the next drain.
+  `monomem check`, `doctor` and `encrypt status` say what is wrong with
+  the key file and what to do.
+- A key file set with `MONOMEM_KEY_FILE` that is not there (on a drive
+  that is not connected, say) counts as missing: with sealed notes, writes
+  are refused, and the message says that `MONOMEM_KEY_FILE` points there.
+- If no copy of the key is left, the sealed note bodies cannot be read
+  again; titles and tags still can. Put back a database backup made before
+  encryption was on (`monomem backup restore <folder>`), or move state.db
+  aside and start a new store. A new key cannot open the old notes.
 - A new key never replaces a file that is there: `monomem encrypt enable`
   and a sync use a key that appeared meanwhile. `encrypt enable` makes no
   key for a store that holds sealed notes, and a sync never makes the
