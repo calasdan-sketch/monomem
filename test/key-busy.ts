@@ -10,10 +10,10 @@ export type Look = "stat" | "exists" | "read";
 /**
  * Run `fn` while the file at `p` cannot be looked at on the looks for which `busy` answers an error code ("EBUSY" for
  * true; false or undefined lets the look through). `n` counts every look at that file from 1. Works for async `fn` too.
- * On the way out the real functions are back, and so is the key module's memory of failures (forgetKeyFileFailures), so a
- * test that makes the file readable again sees it at once.
+ * On the way out the real functions are back, and the key module's memory of failures is cleared (forgetKeyFileFailures), so
+ * a test that makes the file readable again sees it at once; `remember` keeps that memory (a test of the memory itself).
  */
-export function keyBusy<T>(p: string, busy: (n: number, look: Look) => boolean | string | undefined, fn: () => T): T {
+export function keyBusy<T>(p: string, busy: (n: number, look: Look) => boolean | string | undefined, fn: () => T, opts: { remember?: boolean } = {}): T {
   const real = { statSync: fs.statSync, existsSync: fs.existsSync, readFileSync: fs.readFileSync };
   let n = 0;
   const fault = (path: unknown, look: Look): string | null => {
@@ -39,7 +39,7 @@ export function keyBusy<T>(p: string, busy: (n: number, look: Look) => boolean |
   const restore = (): void => {
     Object.assign(fs, real);
     syncBuiltinESMExports();
-    forgetKeyFileFailures();
+    if (!opts.remember) forgetKeyFileFailures();
   };
   let out: T;
   try {

@@ -48,7 +48,7 @@ import { cjkTopUp, hasCjk } from "./store/cjk-search.js";
 import { CHANGE_LOG_RETENTION_DAYS, FTS_PREFIX_OPT, SQL_NOW, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
 import { expandIdentifiers } from "./query-expand.js";
 export { CHANGE_LOG_RETENTION_DAYS, DEFAULT_NAMESPACE } from "./store/schema-constants.js";
-import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad, statKeyFile } from "./crypto.js";
+import { encrypt, decryptIfEncrypted, isEncrypted, loadKey, keyPath, noteAad, captureAad, statKeyFile, missingKeyAdvice, putKeyBack } from "./crypto.js";
 import { currentActor, currentChat, currentWriter, cleanWriter, currentCeiling, actorStore } from "./actor.js";
 import { redact } from "./redact.js";
 import {
@@ -3095,8 +3095,9 @@ export class Store {
         continue;
       }
       try {
-        renameSync(a.path, keyPath(this.keyDir));
+        putKeyBack(a.path, keyPath(this.keyDir)); // never over a key file that appeared meanwhile: then that one is used
         this.lastKey = loadKey(this.keyDir);
+        if (!this.lastKey) continue;
         process.stderr.write(`monomem: restored the encryption key from ${a.path} (an interrupted \`encrypt disable\`).\n`);
         return "restored";
       } catch {
@@ -3126,8 +3127,8 @@ export class Store {
   /** @internal */ writeKey(): Buffer | null {
     const stamp = this.stampOf();
     if (stamp !== "") {
+      this.keyChecked = ""; // a key file is there: forget "no sealed rows" before loading it, also when the load throws
       const key = stamp === this.keyStamp && this.lastKey ? this.lastKey : loadKey(this.keyDir);
-      this.keyChecked = "";
       if (key) {
         if (key !== this.lastKey) [this.lastKey, this.keyStamp] = [key, this.stampOf()];
         return key;
@@ -3147,7 +3148,7 @@ export class Store {
         if (r !== "live") {
           const aside = this.asideKeys().map((a) => a.path).join(", ");
           const kp = keyPath(this.keyDir);
-          const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : `Restore the key file ${kp} from your backup.`;
+          const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : missingKeyAdvice(kp);
           throw new MissingKeyError(kp, fix, `this database holds encrypted notes but the key file ${kp} is missing; refusing to write plaintext next to ciphertext. ${fix}`);
         }
       }
