@@ -12,7 +12,10 @@ export const sealedMarkerPath = (dbPath: string): string => `${dbPath}.sealed`;
 const MARKER_TEXT =
   "Monomem: this database holds sealed (encrypted) notes. This file says so without opening the database, so a captured event is never kept unsealed when the key file is missing. It holds no key and no note text.\n";
 
-/** Write the marker (`encrypt enable`, or a store that opens with a key and sealed notes). Best effort. */
+/**
+ * Write the marker: `encrypt enable`, a store that opens with a key and sealed notes, and sealed notes seen with no key file
+ * (Store.writeKey's refusal, the hook's drop), so a database copied or restored without its key gets one too. Best effort.
+ */
 export function markSealed(dbPath: string): void {
   if (dbPath === ":memory:") return;
   try {

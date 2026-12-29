@@ -15,7 +15,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { keyPath, loadKey } from "./crypto.js";
-import { asideKeyFiles, sealedMarkerPath } from "./store/key-marks.js";
+import { asideKeyFiles, markSealed, sealedMarkerPath } from "./store/key-marks.js";
 import { spawn } from "node:child_process";
 import { selfCommand } from "./self.js";
 import { parsePayload } from "./hook-stdin.js";
@@ -196,6 +196,7 @@ export async function captureHook(
     // unsealed (1.5.0 to 1.13.0 spooled it in plain text). A store that cannot be read is taken as sealed only on a sign.
     const state = key ? null : await sealedState(store, dbPath, dataDir);
     if (state?.sealed) {
+      if (state.known) markSealed(dbPath); // seen sealed with no key: the marker says so when the database cannot be read later
       const what = state.known ? "this store holds sealed notes and its key file is missing" : `the store could not be read to see whether its notes are sealed, and ${state.sign}`;
       process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: ${what}, and an event is never kept unsealed\n`);
       return "dropped";

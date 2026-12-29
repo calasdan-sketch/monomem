@@ -3136,6 +3136,7 @@ export class Store {
           return this.lastKey;
         }
         if (r !== "live") {
+          markSealed(this.dbPath); // sealed notes, no key: so a hook that later cannot open the database knows (store/key-marks.ts)
           const aside = this.asideKeys().map((a) => a.path).join(", ");
           const kp = keyPath(this.keyDir);
           const fix = aside ? `A key copy exists at ${aside} -- rename it back to ${kp}.` : missingKeyAdvice(kp);
