@@ -4,8 +4,7 @@ import type { Store } from "./store.js";
 import { qualityReport } from "./quality.js";
 import { backupAgeDays } from "./digest.js";
 import { isLoopback, type TokenEntry } from "./config.js";
-import { keyPath } from "./crypto.js";
-import { existsSync } from "node:fs";
+import { KeyFileUnreadableError, keyFileState } from "./crypto.js";
 import { dirname } from "node:path";
 
 export interface Check {
@@ -51,8 +50,10 @@ export async function safetyChecks(i: SafetyInput): Promise<Check[]> {
     ? { name: "Apps connected directly (stdio)", status: "Warn", detail: "Private notes exist, and an app wired the usual way (monomem mcp) is not limited: it sees them.", fix: "monomem connect <app> --max internal   (for any app that should not see private notes)" }
     : { name: "Apps connected directly (stdio)", status: "Pass", detail: priv ? `Direct connections are capped at ${i.stdioCeiling}.` : "No private notes exist, so a direct connection exposes nothing extra." });
 
-  const enc = existsSync(keyPath(dirname(i.dbPath)));
-  out.push(enc
+  const enc = keyFileState(dirname(i.dbPath));
+  out.push(enc instanceof KeyFileUnreadableError
+    ? { name: "Encryption at rest", status: "Warn", detail: `The key file is there but cannot be read (${enc.why}): new notes are refused until it can be read.`, fix: enc.advice }
+    : enc === "on"
     ? { name: "Encryption at rest", status: "Pass", detail: "Note bodies are encrypted in the database file. While a Monomem server runs, its body search index holds their words in memory, which the system can page to swap or a hibernation file: use whole-disk encryption too." }
     : { name: "Encryption at rest", status: "Warn", detail: "Note bodies are stored as plain text in the database file (anyone who can read the file can read them).", fix: "monomem encrypt enable (body search then runs from an index kept in memory only; the session-start hook matches titles and tags, plus body words when a Monomem server for this store is running)" });
 

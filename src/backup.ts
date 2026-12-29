@@ -13,7 +13,8 @@ import { randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "./store.js";
-import { keyPath } from "./crypto.js";
+import { keyPath, readKeyFile } from "./crypto.js";
+import { sealedRowsExist } from "./store/write-lock.js";
 import { attestKeyPath, copyKeyFileExclusive, peekSigningKey } from "./attest.js";
 import { copyInWorker, verifyCopy } from "./backup-worker.js";
 
@@ -25,6 +26,8 @@ export interface BackupResult {
   key: string | null;
   /** Where the live encryption key is, when there is one and it was not copied (the person must keep a copy elsewhere). */
   keyLeftOut: string | null;
+  /** Where the key should be, when the copy holds sealed notes and there was no key file (the backup cannot be read without it). */
+  keyMissing: string | null;
   /** True when the command-task approval key was copied into the backup (--include-approval-key). */
   approvalKey: boolean;
   /** Path of the copied attestation signing key (--include-attest-key), or null. */
@@ -100,21 +103,45 @@ export async function backupStoreOffThread(dbPath: string, outDir: string, opts:
   return finishBackup(b, dbPath, notes, opts);
 }
 
+/** Whether the copy at `db` holds sealed note bodies (read-only look, the store's own check; false when it cannot be opened). */
+function copyIsSealed(db: string): boolean {
+  try {
+    const c = new DatabaseSync(db, { readOnly: true });
+    try {
+      return sealedRowsExist(c);
+    } finally {
+      c.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Keys (copied only on request), README.txt and the .last-backup stamp. */
 function finishBackup(b: { dir: string; db: string; dropPart: () => void }, dbPath: string, notes: number, opts: BackupOpts): BackupResult {
   const { dir, db, dropPart } = b;
   dropPart();
   let key: string | null = null;
   const kp = keyPath(dirname(dbPath));
-  let keyLeftOut: string | null = null;
-  if (existsSync(kp)) {
-    if (opts.includeKey) {
+  // A key file that is there but cannot be read is never "encryption was off". With --include-key the backup fails and
+  // its copy is removed (the same folder can be used again); without, the key is left out as always.
+  let keyThere = true;
+  try {
+    const bytes = readKeyFile(kp);
+    keyThere = bytes !== null;
+    if (bytes && opts.includeKey) {
+      writeFileSync(join(dir, ".key"), bytes, { mode: 0o600, flag: "wx" }); // never over a file there
       key = join(dir, ".key");
-      copyKeyFileExclusive(kp, key);
-    } else {
-      keyLeftOut = kp;
+    }
+  } catch (e) {
+    if (opts.includeKey) {
+      unlinkSync(db);
+      throw new Error(`No backup was made: --include-key was given, but the key could not be copied. ${(e as Error).message}`);
     }
   }
+  const keyLeftOut = keyThere && !key ? kp : null;
+  // No key file, yet sealed notes in the copy: say so, never "encryption was off".
+  const keyMissing = keyThere ? null : copyIsSealed(db) ? kp : null;
   // The attestation signing key is the server's signing identity. A database restored without it
   // keeps its server_id but mints a NEW key: peers that trusted the old key reject its exports, and
   // this server can no longer recognise its own earlier signed exports. Copy it on request only.
@@ -140,7 +167,10 @@ function finishBackup(b: { dir: string; db: string; dropPart: () => void }, dbPa
           ? "The notes are encrypted and the key is NOT in this folder (on purpose). Without the key this backup cannot be read.\n" +
             "          The live key is at " + keyLeftOut + " : keep a copy of it somewhere else (a password manager, a separate drive).\n" +
             "          (monomem backup --include-key copies it here, but then this folder alone opens everything.)"
-          : "(no .key: at-rest encryption was off)",
+          : keyMissing
+            ? "The notes are encrypted, but there was NO key file at " + keyMissing + " when this backup was made. Without the key\n" +
+              "          this backup cannot be read: find the key (another computer, an older backup) and keep it with this one."
+            : "(no .key: at-rest encryption was off)",
       opts.includeApprovalKey
         ? "approval key INCLUDED (--include-approval-key): whoever holds this folder AND can write to a live store can mint\ncommand-task approvals. Guard it like the .key."
         : "approval key NOT included: command-task approvals in a restored copy read as stale (fail closed); an admin\nre-approves the tasks that are still queued.",
@@ -165,6 +195,7 @@ function finishBackup(b: { dir: string; db: string; dropPart: () => void }, dbPa
     notes,
     key,
     keyLeftOut,
+    keyMissing,
     approvalKey: Boolean(opts.includeApprovalKey),
     attestKey,
     attestKeyLeftOut: hasAttestKey && !attestKey,

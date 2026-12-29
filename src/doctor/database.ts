@@ -33,15 +33,19 @@ export async function databaseCheck(dr: Doctor): Promise<void> {
     dr.hasPrivate = s.hasPrivateNotes();
     // 1.5.0 (S-03): say plainly when sealed notes have no key, or a key sits next to readable bodies.
     {
-      const { keyPath } = await import("../crypto.js");
+      const { keyPath, keyFileState, KeyFileUnreadableError } = await import("../crypto.js");
       const { dirname } = await import("node:path");
-      const { existsSync } = await import("node:fs");
       const kp = keyPath(dirname(DB_PATH));
       const sealed = s.encryptedCount();
       dr.sealedNotes = sealed;
-      if (sealed > 0 && !existsSync(kp)) {
+      // A key file that is there but cannot be read is not "missing": copying a key from a backup over it could put an old
+      // key in place of the one that opens the notes.
+      const state = keyFileState(dirname(DB_PATH));
+      if (state instanceof KeyFileUnreadableError) {
+        fail(`the key file ${kp} is there but cannot be read (${state.why}); ${sealed} note${sealed === 1 ? " is" : "s are"} sealed with it`, /Do not/.test(state.advice) ? state.advice : `${state.advice} Do not replace it with a copy from a backup.`);
+      } else if (sealed > 0 && state === "off") {
         fail(`${sealed} note${sealed === 1 ? " is" : "s are"} encrypted, but the key is missing at ${kp}`, `Restore the key file ${kp} from your backup (or copy it from the computer it came from). Without it those notes cannot be read; a database backup alone will not help, it is sealed with the same key.`);
-      } else if (existsSync(kp)) {
+      } else if (state === "on") {
         const plain = s.plaintextBodyCount();
         if (plain > 0) warn(`${plain} note bod${plain === 1 ? "y is" : "ies are"} not encrypted although a key file exists (new notes are sealed; these older ones are still plain text)`, "Seal them: monomem encrypt enable");
         else ok(`encryption on: ${sealed} note bod${sealed === 1 ? "y is" : "ies are"} sealed with the key at ${kp} (titles and tags stay readable; back the key up, losing it loses the bodies)`);

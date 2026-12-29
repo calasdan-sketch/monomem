@@ -4,7 +4,8 @@
 // Nothing here reads or writes the SQLite file directly.
 import { randomBytes } from "node:crypto";
 import { setSkipFileAcl } from "../private-dir.js";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readKeyFile } from "../crypto.js";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -149,7 +150,8 @@ export class MonomemAdapter implements MemoryAdapter {
           meta.close();
         }
         const seedKey = join(dirname(this.seedDb), ".key"); // an encrypted store's key travels with its copy
-        if (existsSync(seedKey)) copyFileSync(seedKey, join(folder, ".key"));
+        const keyBytes = readKeyFile(seedKey); // one that is there but cannot be read stops the run, never "no key"
+        if (keyBytes) writeFileSync(join(folder, ".key"), keyBytes, { mode: 0o600, flag: "wx" });
       }
       // Its own audit log beside its own key: one shared log made every server after the first warn that the key beside
       // the log "belongs to another store" (final3 EASE-SF1), on stderr of demo, drill and health.

@@ -782,7 +782,7 @@ async function backupCmd(): Promise<void> {
       console.log(`Your notes are encrypted. The key was NOT put in this backup folder (on purpose): it is at ${r.keyLeftOut}.`);
       console.log("Keep a copy of that key somewhere else (a password manager or another drive); without it this backup cannot be read.");
       console.log("To put the key in the backup folder anyway: monomem backup --include-key");
-    }
+    } else if (r.keyMissing) console.log(`WARNING: these notes are encrypted, but there is no key file at ${r.keyMissing}: without the key this backup cannot be read.`);
   } catch (e) {
     console.error(`Backup failed: ${(e as Error).message}`);
     process.exit(1);
@@ -1773,7 +1773,7 @@ async function encryptCmd(): Promise<void> {
   const { Store } = await import("./store.js");
   const crypto = await import("./crypto.js");
   const { dirname } = await import("node:path");
-  const { existsSync, renameSync, rmSync } = await import("node:fs");
+  const { renameSync, rmSync } = await import("node:fs");
   // ONE key resolver: the directory the Store itself looks in (beside the database), so MONOMEM_DB_PATH
   // pointing elsewhere cannot split the key from the data.
   const keyDir = dirname(DB_PATH);
@@ -1829,12 +1829,20 @@ async function encryptCmd(): Promise<void> {
     // its next write (it checks per write, under the write lock), so notes
     // written meanwhile are sealed too -- and encryptAll picks up any that
     // slipped in as plaintext before the key existed.
-    const newKey = !existsSync(crypto.keyPath(keyDir));
-    const key = crypto.ensureKey(keyDir);
+    // The store is opened first: that puts back a key stranded by an interrupted `disable`, as status and disable do. A
+    // key file that is there but cannot be read (a link to a drive that is not connected, say) stops here (statKeyFile).
     const store = new Store(DB_PATH);
     try {
+      const keyFile = crypto.keyPath(keyDir);
+      const newKey = crypto.statKeyFile(keyFile) === null;
+      const sealed = store.encryptedCount();
+      if (newKey && sealed > 0) {
+        console.error(errorLine(`${sealed} note${sealed === 1 ? " is" : "s are"} sealed already, but there is no key file at ${keyFile}. A new key could not open them, so none was made. Nothing was changed.`, `Put the key back at ${keyFile} (from your backup or the computer it came from), then run monomem encrypt enable again.`));
+        return void (process.exitCode = 1);
+      }
+      const key = crypto.ensureKey(keyDir);
       // Verify the Store sees the very key we just made before touching data.
-      if (!existsSync(crypto.keyPath(keyDir))) throw new Error("key file vanished after creation");
+      if (!crypto.statKeyFile(keyFile)) throw new Error("key file vanished after creation");
       const n = store.encryptAll(key);
       console.log(`Enabled at-rest encryption. Encrypted ${n} note ${n === 1 ? "body" : "bodies"}.`);
       console.log(`Key file: ${crypto.keyPath(keyDir)} -- back it up; losing it loses the bodies.`);
@@ -1885,7 +1893,7 @@ async function encryptCmd(): Promise<void> {
       },
     });
   } catch (e) {
-    if (moved && !existsSync(keyFile)) renameSync(aside, keyFile); // commit failed: keep the key
+    if (moved) crypto.putKeyBack(aside, keyFile); // commit failed: keep the key (never over a key file there now)
     throw e;
   } finally {
     store.close();

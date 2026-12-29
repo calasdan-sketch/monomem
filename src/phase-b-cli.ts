@@ -22,11 +22,10 @@ export async function scrubCmd(): Promise<void> {
   const { DB_PATH, DATA_DIR } = await import("./config.js");
   const { Store } = await import("./store.js");
   const { runScrub, mb, defaultScrubBackup, diskBytes } = await import("./scrub.js");
-  const { keyPath } = await import("./crypto.js");
+  const { encryptionEnabled } = await import("./crypto.js");
   const { dirname } = await import("node:path");
-  const { existsSync } = await import("node:fs");
   const before = diskBytes(DB_PATH);
-  const encrypted = existsSync(keyPath(dirname(DB_PATH)));
+  const encrypted = encryptionEnabled(dirname(DB_PATH)); // also when the key file is there but cannot be read
   console.log("Scrub does NOT remove personal data inside the notes you still have. It only cleans out leftovers of notes you already deleted.");
   console.log("(Also available as: monomem purge-deleted.)");
   console.log("It removes the text of notes deleted a long time ago from the database file itself.");
