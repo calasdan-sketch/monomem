@@ -68,8 +68,8 @@ async function postCapture(env: NodeJS.ProcessEnv, ev: CaptureEvent & { namespac
 }
 
 /**
- * With no key file: does the store at `dbPath` hold sealed notes? The open store's count, else a short read-only look (it
- * waits a little for a lock). When neither works, a sign read without opening the database says it may (`sign`): the
+ * With no key file: does the store at `dbPath` hold sealed notes? The open store's count, else a short read-only look (one
+ * wait for a lock, LOOK_BUSY_MS). When neither works, a sign read without opening the database says it may (`sign`): the
  * sealed marker, MONOMEM_KEY_FILE, a key `encrypt disable` moved aside, or sealed events already in the spool.
  */
 async function sealedState(store: { encryptedCount(): number } | null, dbPath: string, dataDir: string): Promise<{ sealed: boolean; known: boolean; sign?: string }> {
@@ -82,15 +82,8 @@ async function sealedState(store: { encryptedCount(): number } | null, dbPath: s
   }
   if (!existsSync(dbPath)) return { sealed: false, known: true }; // no store yet: nothing is sealed
   try {
-    const { DatabaseSync } = await import("node:sqlite");
-    const { sealedRowsExist } = await import("./store/write-lock.js");
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      db.exec("PRAGMA busy_timeout = 500;");
-      return { sealed: sealedRowsExist(db), known: true };
-    } finally {
-      db.close();
-    }
+    const { lookForSealedRows } = await import("./store/write-lock.js");
+    return { sealed: lookForSealedRows(dbPath), known: true };
   } catch {
     /* the store cannot be read (no permission, damaged, held): the signs below */
   }

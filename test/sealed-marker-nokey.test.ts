@@ -2,7 +2,8 @@
 // without its key never got one. The hook dropped the first event (it could read the store and saw sealed notes), but once
 // the database could not be read, nothing said it was sealed and the next prompt was spooled in plain text. Now the marker
 // is also written when sealed notes are seen with no key file: by the store when it refuses a write for that, and by the
-// hook when it drops an event for that.
+// hook when it drops an event for that. Also, the hook's read-only look ran CREATE INDEX (which a read-only connection
+// cannot run) before its SELECT, so a lock that blocks reads was waited out twice (about 1 s). It runs one SELECT now.
 import "./setup-env.js"; // throwaway MONOMEM_HOME before src loads, so a file run alone never touches the real data folder
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -125,3 +126,61 @@ for (const [how, journal] of [
     }
   });
 }
+
+/** Every lock wait SQLite gave up on while `fn` ran: the statement, and the busy timeout its connection waited out. No clock. */
+async function lockWaits(fn: () => Promise<void>): Promise<Array<{ sql: string; ms: number }>> {
+  const waits: Array<{ sql: string; ms: number }> = [];
+  const timeout = new WeakMap<DatabaseSync, number>();
+  const proto = DatabaseSync.prototype;
+  const { exec, prepare } = proto;
+  const watched = <T>(db: DatabaseSync, sql: string, run: () => T): T => {
+    try {
+      return run();
+    } catch (e) {
+      if ((Number((e as { errcode?: unknown }).errcode) & 0xff) === 5) waits.push({ sql: sql.trim(), ms: timeout.get(db) ?? 0 });
+      throw e;
+    }
+  };
+  proto.exec = function (this: DatabaseSync, ...args: Parameters<typeof exec>) {
+    const set = /PRAGMA busy_timeout = (\d+)/.exec(String(args[0]));
+    if (set) timeout.set(this, Number(set[1]));
+    return watched(this, String(args[0]), () => exec.apply(this, args));
+  };
+  proto.prepare = function (this: DatabaseSync, ...args: Parameters<typeof prepare>) {
+    return watched(this, String(args[0]), () => prepare.apply(this, args));
+  };
+  try {
+    await fn();
+  } finally {
+    proto.exec = exec;
+    proto.prepare = prepare;
+  }
+  return waits;
+}
+
+test("under a lock that blocks reads, the hook's read-only look waits once (one SELECT), not twice", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-sealed-look-"));
+  const db = join(dir, "state.db");
+  try {
+    new Store(db).close(); // a plain store
+    rollbackJournal(db);
+    const holder = new DatabaseSync(db);
+    let h: Awaited<ReturnType<typeof hook>> | undefined;
+    let waits: Array<{ sql: string; ms: number }>;
+    try {
+      holder.exec("BEGIN EXCLUSIVE"); // with a rollback journal, nobody else can read until it ends
+      waits = await lockWaits(async () => {
+        h = await hook(dir, db);
+      });
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    const look = waits.filter((x) => /body_enc/.test(x.sql));
+    assert.deepEqual(look.map((x) => x.ms), [500], `the look waited out the lock ${look.length} time(s): ${JSON.stringify(look)}`);
+    assert.match(look[0].sql, /^SELECT /);
+    assert.equal(h?.r, "spooled", h?.said); // a plain store, and nothing says it is sealed: kept for later, as before
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

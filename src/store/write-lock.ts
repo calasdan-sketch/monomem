@@ -8,7 +8,7 @@
 // anyone (a writer really stuck: the old behaviour), or when the total budget (MONOMEM_BUSY_RETRY_MS, attempts and retries together) is used up.
 // ponytail: no fairness, only a progress-aware deadline; a cross-process FIFO (ticket queue) if waits that long matter.
 
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 /** SQLite's own wait per slice; the commit check runs between slices. */
 const POLL_MS = 250;
@@ -130,6 +130,25 @@ export function sealedRowsExist(db: DatabaseSync): boolean {
     /* read-only file, another process holds the lock, or no body_enc column yet: use the plain scan */
   }
   return !!db.prepare(`SELECT 1 FROM ${from} WHERE body_enc IS NOT NULL LIMIT 1`).get();
+}
+
+/** How long the hook's read-only look waits for a lock. It waits once: lookForSealedRows runs one statement. */
+export const LOOK_BUSY_MS = 500;
+
+/**
+ * A short read-only look: does the database at `path` hold sealed notes? Throws when it cannot be read (no permission, a
+ * damaged file, a lock held longer than LOOK_BUSY_MS). One plain SELECT, so a lock that blocks reads is waited for once.
+ * sealedRowsExist runs CREATE INDEX first, which cannot succeed on a read-only connection; under such a lock each of the two
+ * statements waited, so the look took about 1 s (1,006 ms measured). The planner still uses idx_notes_sealed when it exists.
+ */
+export function lookForSealedRows(path: string): boolean {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec(`PRAGMA busy_timeout = ${LOOK_BUSY_MS};`);
+    return !!db.prepare("SELECT 1 FROM notes WHERE body_enc IS NOT NULL LIMIT 1").get();
+  } finally {
+    db.close();
+  }
 }
 
 export { openDatabase } from "./open-retry.js";
