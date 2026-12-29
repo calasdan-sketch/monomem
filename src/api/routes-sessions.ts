@@ -105,7 +105,13 @@ export async function sessionRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
       const input = s("input", 64 * 1024);
       const output = s("output", 64 * 1024);
       recordEvent(store, { session_id: b.session_id.slice(0, 200), cwd: s("cwd", 1000), event: ev, tool, input: cleanField(input), output: cleanField(output), ok: b.ok !== false, bytes: input.length + output.length, at: new Date().toISOString() }, capNs);
-      if (ev === "stop" || ev === "session-end") distillSession(store, b.session_id.slice(0, 200));
+      // The event is stored: a distill that fails must not fail the answer (the hook would then keep the event a second time).
+      try {
+        const d = ev === "stop" || ev === "session-end" ? distillSession(store, b.session_id.slice(0, 200)) : null;
+        if (d?.problem) console.error(`[monomem] capture ${ev}: ${d.problem}`);
+      } catch (e) {
+        console.error(`[monomem] capture ${ev}: distill skipped: ${(e as Error).message}`);
+      }
       sendJson(res, 202, { stored: true });
     } catch (e) {
       sendError(res, e);

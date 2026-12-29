@@ -90,10 +90,12 @@ export async function captureHook(
   const { DEFAULT_NAMESPACE, Store } = await import("./store.js");
   const namespace = res.kind === "resolved" ? res.namespace : DEFAULT_NAMESPACE;
   let store: InstanceType<typeof Store> | null = null;
+  let stored = false;
   try {
     if (!existsSync(dbPath)) throw new Error("no database yet");
     store = new Store(dbPath, { noMigrate: true, busyTimeoutMs: HOOK_BUSY_MS, bodyIndex: "off" });
     const { newSession } = recordEvent(store, ev, namespace);
+    stored = true;
     if (after) {
       try {
         await after(store);
@@ -108,7 +110,10 @@ export async function captureHook(
     }
     // pre-compact (R2-05): the context is about to be compacted, so the session so far becomes its (interim) summary now;
     // a later stop / session-end rebuilds the same summary note from the whole session.
-    if (event === "stop" || event === "session-end" || event === "pre-compact") distillSession(store, ev.session_id);
+    if (event === "stop" || event === "session-end" || event === "pre-compact") {
+      const d = distillSession(store, ev.session_id);
+      if (d.problem) process.stderr.write(`monomem hook ${event}: ${d.problem} (the event itself is stored)\n`);
+    }
     if (event === "session-end") {
       // Optional local model (llm.ts, off unless configured): one call per session; on any failure the summary above stays.
       const { llmConfig, llmSummarize } = await import("./llm.js");
@@ -123,17 +128,28 @@ export async function captureHook(
     }
     return "stored";
   } catch (e) {
-    process.stderr.write(`monomem hook ${event}: ${(e as Error).message}; keeping the event for later\n`);
-    if (await postCapture(env, { ...ev, namespace })) return "posted";
+    const why = (e as Error).message;
+    // A step after the event was stored (the distill, a sweep) failed: the event is kept already, so it is not kept twice.
+    if (stored) {
+      process.stderr.write(`monomem hook ${event}: ${why} (the event itself is stored)\n`);
+      return "stored";
+    }
+    if (await postCapture(env, { ...ev, namespace })) {
+      process.stderr.write(`monomem hook ${event}: ${why}; the event went to the running server\n`);
+      return "posted";
+    }
     // With a key beside the database the spool line is sealed (S-02b); a key file that cannot be read drops the event
     // rather than writing it in the clear.
     let key: Buffer | null;
     try {
       key = loadKey(dirname(dbPath));
     } catch {
+      process.stderr.write(`monomem hook ${event}: ${why}; the event was dropped: the key file cannot be read, and an event is never kept unsealed\n`);
       return "dropped";
     }
-    return spoolEvent(dataDir, { ...ev, namespace }, key) ? "spooled" : "dropped";
+    const spooled = spoolEvent(dataDir, { ...ev, namespace }, key);
+    process.stderr.write(`monomem hook ${event}: ${why}; ${spooled ? "keeping the event for later" : "the event was dropped: it could not be kept for later"}\n`);
+    return spooled ? "spooled" : "dropped";
   } finally {
     try {
       store?.close();

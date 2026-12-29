@@ -18,6 +18,7 @@
 // distilled once); the summary is rebuilt from the whole session each time and updates the session's one summary note.
 import type { Store, NoteRecord } from "./store.js";
 import { DEFAULT_NAMESPACE } from "./store.js";
+import { ValidationError } from "./errors.js";
 import { scanForInjection } from "./lint.js";
 import { extractKeywords } from "./keywords.js";
 import { captureAad, eventInput } from "./capture.js";
@@ -342,7 +343,10 @@ export const sealedSessionTitle = (startedAt: string): string => `Session ${star
 /** An observation's own title: a sealed one keeps it as the first line of its body. */
 const obsTitle = (n: { title: string; body: string }): string => (n.title.endsWith(SEALED_SUFFIX) ? n.body.split("\n")[0] : n.title);
 
-/** Write one capture note; a write the linter holds or refuses is skipped (the linter doing its job), never thrown. */
+/**
+ * Write one capture note. A write the linter holds or refuses is skipped (the linter doing its job): null. Any other failure
+ * (the key file cannot be read, a full disk) is thrown, so the caller never counts those events as done in silence.
+ */
 function write(store: Store, s: SessionRow, kind: "observation" | "summary", type: string, title: string, body: string, files: Observation["files"], extraTags: string[] = []): NoteRecord | null {
   const sealed = store.sealsWrites();
   if (sealed) {
@@ -360,12 +364,14 @@ function write(store: Store, s: SessionRow, kind: "observation" | "summary", typ
   };
   try {
     return attempt(extraTags);
-  } catch {
+  } catch (e) {
+    if (!(e instanceof ValidationError)) throw e;
     // A tool name the linter dislikes must not cost the session its summary: retry once with the plain "other" stamp.
     if (!extraTags.length) return null;
     try {
       return attempt([ORIGIN_TOOL_PREFIX + OTHER_TOOL]);
-    } catch {
+    } catch (e2) {
+      if (!(e2 instanceof ValidationError)) throw e2;
       return null;
     }
   }
@@ -481,26 +487,48 @@ export function summarize(events: readonly EventRow[], cwd: string, observationT
 
 /**
  * Distill one session: observations for events after distilled_seq, then the session summary (created once, updated
- * after). Returns what was written.
+ * after). Returns what was written, and `problem` in words when a write failed for a reason other than the linter.
  */
-export function distillSession(store: Store, sessionId: string): { observations: number; summaryId: number | null } {
+export function distillSession(store: Store, sessionId: string): { observations: number; summaryId: number | null; problem?: string } {
   const s = session(store, sessionId);
   if (!s) return { observations: 0, summaryId: null };
   let written = 0;
   let seq = s.distilled_seq;
+  const problems: string[] = [];
+  const markDone = (to: number): void => void store.captureDb().prepare("UPDATE sessions SET distilled_seq = ? WHERE id = ?").run(to, sessionId);
   for (;;) {
     const batch = eventsAfter(store, sessionId, seq);
     if (!batch.length) break;
-    for (const o of observe(batch, s.cwd)) if (write(store, s, "observation", o.type, o.title, o.body, o.files)) written++;
+    const obs = observe(batch, s.cwd);
+    let tried = 0;
+    try {
+      for (const o of obs) {
+        if (write(store, s, "observation", o.type, o.title, o.body, o.files)) written++;
+        tried++;
+      }
+    } catch (e) {
+      // Not the linter (the key file cannot be read, a full disk). Nothing of this batch written: it stays to do, and the
+      // next distill tries it again. Part of it written: marked done (never written twice), and the rest is said lost.
+      const why = (e as Error).message;
+      if (tried > 0) markDone(batch[batch.length - 1].seq);
+      problems.push(tried === 0 ? `observations not written (${why}); the next distill tries again` : `${obs.length - tried} observation${obs.length - tried === 1 ? " was" : "s were"} lost (${why})`);
+      break;
+    }
     seq = batch[batch.length - 1].seq;
-    store.captureDb().prepare("UPDATE sessions SET distilled_seq = ? WHERE id = ?").run(seq, sessionId);
+    markDone(seq);
     if (batch.length < BATCH) break;
   }
+  const done = (summaryId: number | null) => ({ observations: written, summaryId, ...(problems.length ? { problem: problems.join("; ") } : {}) });
   const all = eventsAfter(store, sessionId, 0, SUMMARY_EVENT_WINDOW);
   const titles = store.list({ kinds: ["observation"], sessionId, limit: 50, order: "created_asc" }).notes.map(obsTitle);
   const sum = summarize(all, s.cwd, titles, { windowFull: all.length >= SUMMARY_EVENT_WINDOW });
-  if (!sum) return { observations: written, summaryId: s.summary_note_id };
-  if (store.sealsWrites()) sum.title = sealedSessionTitle(s.started_at);
+  if (!sum) return done(s.summary_note_id);
+  try {
+    if (store.sealsWrites()) sum.title = sealedSessionTitle(s.started_at);
+  } catch (e) {
+    problems.push(`the session summary was not rebuilt (${(e as Error).message}); the next stop rebuilds it`);
+    return done(s.summary_note_id);
+  }
   // The summary quotes the session's errors and closing words, which can carry what an outside tool returned: stamp it.
   // Observations are not stamped: their text comes from the user's prompts and local commands, never from tool output.
   const origin = originTags(all);
@@ -528,10 +556,11 @@ export function distillSession(store: Store, sessionId: string): { observations:
       id = write(store, s, "summary", "session", sum.title, sum.body, sum.files, origin)?.id ?? null;
       if (id !== null) store.captureDb().prepare("UPDATE sessions SET summary_note_id = ? WHERE id = ?").run(id, sessionId);
     }
-  } catch {
-    /* a held or refused update leaves the previous summary in place */
+  } catch (e) {
+    // A held or refused update leaves the previous summary in place; any other failure is said.
+    if (!(e instanceof ValidationError)) problems.push(`the session summary was not rebuilt (${(e as Error).message}); the next stop rebuilds it`);
   }
-  return { observations: written, summaryId: id };
+  return done(id);
 }
 
 /** Sessions that never got a session-end (a crash, a closed window): distill them and mark them ended. */
