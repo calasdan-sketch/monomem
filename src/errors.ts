@@ -3,7 +3,7 @@
 // store.ts re-exports every one of them, so existing `from "./store.js"` imports keep working.
 
 import { describeFindings } from "./lint-describe.js";
-import { KeyFileUnreadableError } from "./crypto.js";
+import { KeyFileUnreadableError, keyFileProblem } from "./crypto.js";
 import type { LintFinding } from "./lint.js";
 import type { RejectedBeforeInfo } from "./store/rejections.js";
 
@@ -41,6 +41,21 @@ export class NoteUnreadableError extends Error {
     if (cause instanceof MissingKeyError) this.missingKey = cause.keyFile;
     if (cause instanceof KeyFileUnreadableError) this.keyUnreadable = cause;
   }
+}
+
+/**
+ * The key file is missing, or is there but cannot be read: the words for a caller on another machine (MCP, REST), which
+ * name no file path, and whether trying again soon can work (REST's Retry-After). Null for any other error.
+ */
+export function keyProblemForRemote(e: unknown): { message: string; temporary: boolean } | null {
+  const unreadable = keyFileProblem(e);
+  if (unreadable) return { message: e instanceof NoteUnreadableError ? e.message : unreadable.remote, temporary: unreadable.temporary };
+  const note = e instanceof NoteUnreadableError && e.missingKey !== undefined ? e : null;
+  if (!note && !(e instanceof MissingKeyError)) return null;
+  return {
+    message: `${note ? `note ${note.noteId} cannot be opened: ` : ""}Monomem's encryption key file is missing, so sealed notes cannot be opened and nothing was changed. The person who runs Monomem needs to put the key back.`,
+    temporary: false,
+  };
 }
 
 /** The database holds sealed bodies but the key file is gone. `fix` is the next step in plain words. */
