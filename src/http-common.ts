@@ -138,14 +138,15 @@ export function readPreAuthBody(req: IncomingMessage, maxBytes = PRE_AUTH_BODY_B
  * a reset can throw away the reply before the client has read it (a Windows CI run lost the 401 that way). The socket is
  * destroyed anyway REFUSED_LINGER_MS after the reply, or as soon as the client has sent REFUSED_LINGER_BYTES more.
  *
- * Returns true when the connection was already ended after an earlier refused reply: a request sent behind it on the same
- * connection must not run, because its answer could never be delivered.
+ * Returns true when the connection was already ended after an earlier refused reply. A request sent behind it on the same
+ * connection must not run (its answer could never be delivered), and the connection is closed at once: skipping such
+ * requests one by one would let a client with no key pour in thousands of them and stall the server.
  */
 export const REFUSED_LINGER_MS = 1000;
 export const REFUSED_LINGER_BYTES = 1024 * 1024;
 export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerResponse, keep: () => boolean): boolean {
   if (req.socket?.writableEnded) {
-    req.resume();
+    req.socket.destroy();
     return true;
   }
   res.once("finish", () => {
@@ -156,18 +157,15 @@ export function closeUnreadBodyAfterReply(req: IncomingMessage, res: ServerRespo
     socket.removeListener("finish", socket.destroy);
     req.resume(); // Node drops an unread body by itself; this covers a handler that had started reading it
     socket.end();
-    // Node's parser reads the socket below JavaScript, so the bytes still coming in are counted from bytesRead.
-    const readAtReply = socket.bytesRead;
-    const watch = setInterval(() => {
-      if (socket.bytesRead - readAtReply > REFUSED_LINGER_BYTES) socket.destroy();
-    }, 20);
-    const cut = setTimeout(() => socket.destroy(), REFUSED_LINGER_MS);
-    watch.unref();
-    cut.unref();
-    socket.once("close", () => {
-      clearInterval(watch);
-      clearTimeout(cut);
+    // A 'data' listener makes Node hand the incoming bytes up through JavaScript, so they can be counted as they come.
+    let dropped = 0;
+    socket.on("data", (chunk: Buffer) => {
+      dropped += chunk.length;
+      if (dropped > REFUSED_LINGER_BYTES) socket.destroy();
     });
+    const cut = setTimeout(() => socket.destroy(), REFUSED_LINGER_MS);
+    cut.unref();
+    socket.once("close", () => clearTimeout(cut));
   });
   return false;
 }

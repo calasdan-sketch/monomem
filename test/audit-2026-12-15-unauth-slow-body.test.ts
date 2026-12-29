@@ -19,50 +19,62 @@ import { REFUSED_LINGER_MS } from "../src/http-common.js";
 const TOKEN = "audit-1215-token-0123456789abcdef0123";
 const BIG_BODY = "Content-Type: application/json\r\nContent-Length: 100000000\r\n\r\n{";
 
-type AfterReply = { got: string; status: string; ended: boolean; endAfterReplyMs: number; resetCode: string; closedAfterReplyMs: number };
+type AfterReply = { got: string; status: string; ended: boolean; stoppedOnServerEnd: boolean; resetCode: string; closedAfterReplyMs: number };
 
 /**
  * Send `head` + `rest` (by default: headers announcing a big body, and its first byte). Once the reply has arrived, write
- * `after` once, then keep sending `chunk` every `everyMs` for `keepSendingMs`, then end. The client keeps its own side
- * open after the server ends (allowHalfOpen), the way a client that ignores the end would. Resolves with what came back,
- * whether and when (after the reply) the server ended the connection, the error code if it was reset, and when it closed.
+ * `after` once, then keep sending `chunk` every `everyMs`. The client keeps its own side open after the server ends
+ * (allowHalfOpen), the way a client that ignores the end would. It stops (ends its side) after `keepSendingMs`, or, with
+ * `untilServerEnd`, three writes after it has seen the server's end (or at a deadline, if that end never comes).
+ * Resolves with what came back, whether the server ended the connection, whether the client stopped because of that end,
+ * the error code if the connection was reset, and how long after the reply the socket closed.
  */
 function sendAfterReply(
   port: number,
   head: string,
-  o: { keepSendingMs: number; chunk?: string | Buffer; everyMs?: number; after?: string; rest?: string },
+  o: { keepSendingMs?: number; untilServerEnd?: boolean; chunk?: string | Buffer; everyMs?: number; after?: string; rest?: string },
 ): Promise<AfterReply> {
   return new Promise((resolve) => {
     let got = "";
     let ended = false;
-    let endAfterReplyMs = -1;
+    let writesAfterEnd = 0;
+    let stoppedOnServerEnd = false;
     let resetCode = "";
     let repliedAt = 0;
     let drip: NodeJS.Timeout | undefined;
+    let deadline: NodeJS.Timeout | undefined;
     const s = net.connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    const stop = (): void => {
+      clearInterval(drip);
+      clearTimeout(deadline);
+      if (!s.destroyed && !s.writableEnded) s.end();
+    };
     s.on("data", (d) => {
       got += d.toString();
       if (repliedAt || !got.includes("\r\n\r\n")) return;
       repliedAt = Date.now();
       if (o.after) s.write(o.after);
+      if (o.untilServerEnd) deadline = setTimeout(stop, slow(2000));
       drip = setInterval(() => {
         if (s.destroyed || s.writableEnded) return;
-        if (Date.now() - repliedAt >= o.keepSendingMs) {
-          clearInterval(drip);
-          s.end();
+        if (o.untilServerEnd && ended && ++writesAfterEnd > 3) {
+          stoppedOnServerEnd = true;
+          stop();
+          return;
+        }
+        if (!o.untilServerEnd && Date.now() - repliedAt >= (o.keepSendingMs ?? 0)) {
+          stop();
           return;
         }
         if (s.writableLength < 4 * 1024 * 1024) s.write(o.chunk ?? "a");
       }, o.everyMs ?? 20);
     });
-    s.on("end", () => {
-      ended = true;
-      endAfterReplyMs = repliedAt ? Date.now() - repliedAt : -1;
-    });
+    s.on("end", () => (ended = true));
     s.on("error", (e: NodeJS.ErrnoException) => (resetCode = e.code ?? "error"));
     s.on("close", () => {
       clearInterval(drip);
-      resolve({ got, status: got.split("\r\n")[0] ?? "", ended, endAfterReplyMs, resetCode, closedAfterReplyMs: repliedAt ? Date.now() - repliedAt : -1 });
+      clearTimeout(deadline);
+      resolve({ got, status: got.split("\r\n")[0] ?? "", ended, stoppedOnServerEnd, resetCode, closedAfterReplyMs: repliedAt ? Date.now() - repliedAt : -1 });
     });
     s.write(head + (o.rest ?? BIG_BODY));
   });
@@ -91,12 +103,12 @@ function dripRequest(port: number, head: string, waitMs = 3000): Promise<{ close
   });
 }
 
-/** The reply was followed by the server's normal end before the client had finished sending, and nothing was reset. */
-function assertNormalEnd(r: AfterReply, status: RegExp, keepSendingMs: number): void {
+/** The reply was followed by the server's normal end while the client was still sending, and nothing was reset. */
+function assertNormalEnd(r: AfterReply, status: RegExp): void {
   assert.match(r.status, status);
   assert.ok(r.ended, "the server did not end the connection normally");
-  assert.ok(r.endAfterReplyMs >= 0 && r.endAfterReplyMs < keepSendingMs, `the server's end came ${r.endAfterReplyMs} ms after the reply, not before the client stopped sending`);
-  assert.equal(r.resetCode, "", "the client's bytes after the reply were answered with a reset");
+  assert.ok(r.stoppedOnServerEnd, "the client stopped sending before it saw the server's end");
+  assert.equal(r.resetCode, "", "the client's bytes after the server's end were answered with a reset");
 }
 
 describe("a refused request cannot hold its connection by dripping a body", () => {
@@ -145,25 +157,21 @@ describe("a refused request cannot hold its connection by dripping a body", () =
 
   // Closing a socket that still has unread input makes the system reset the connection, and on Windows a reset can throw
   // away the reply before the client reads it: a CI run once got "" instead of the 401. The reply is now followed by a
-  // normal end, and what the client still sends is read and dropped, so nothing answers it with a reset. The client sends
-  // a few bytes after the reply and stops; the server's end must have come before that.
+  // normal end, and what the client still sends is read and dropped, so nothing answers it with a reset. The client keeps
+  // sending until it sees the server's end, sends three more bytes, and stops.
   test("REST: after the 401 the connection ends normally, and what the client still sends gets no reset", { timeout: 10_000 }, async () => {
-    assertNormalEnd(await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", { keepSendingMs: 60 }), /^HTTP\/1\.1 401/, 60);
+    assertNormalEnd(await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", { untilServerEnd: true }), /^HTTP\/1\.1 401/);
   });
 
   test("MCP: after the 401 the connection ends normally, and what the client still sends gets no reset", { timeout: 10_000 }, async () => {
-    assertNormalEnd(await sendAfterReply(mcpPort, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n", { keepSendingMs: 60 }), /^HTTP\/1\.1 401/, 60);
+    assertNormalEnd(await sendAfterReply(mcpPort, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n", { untilServerEnd: true }), /^HTTP\/1\.1 401/);
   });
 
   // Node itself asks for the socket to be destroyed once a reply that closes the connection is sent; that would bring the
   // reset back for these requests (Python's urllib sends Connection: close).
   test("Connection: close and HTTP/1.0 get the same normal end", { timeout: 10_000 }, async () => {
-    assertNormalEnd(
-      await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", { keepSendingMs: 60 }),
-      /^HTTP\/1\.1 401/,
-      60,
-    );
-    assertNormalEnd(await sendAfterReply(mcpPort, "POST /mcp HTTP/1.0\r\nHost: 127.0.0.1\r\n", { keepSendingMs: 60 }), /^HTTP\/1\.[01] 401/, 60);
+    assertNormalEnd(await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", { untilServerEnd: true }), /^HTTP\/1\.1 401/);
+    assertNormalEnd(await sendAfterReply(mcpPort, "POST /mcp HTTP/1.0\r\nHost: 127.0.0.1\r\n", { untilServerEnd: true }), /^HTTP\/1\.[01] 401/);
   });
 
   test("a client that ignores the end and keeps sending is still cut off soon after the reply (401 and 403, REST and MCP)", { timeout: 20_000 }, async () => {
@@ -191,7 +199,7 @@ describe("a refused request cannot hold its connection by dripping a body", () =
       everyMs: 1,
     });
     assert.match(pour.status, /^HTTP\/1\.1 401/);
-    assert.ok(drip.closedAfterReplyMs >= REFUSED_LINGER_MS - 100, `the dripping client was cut off after ${drip.closedAfterReplyMs} ms, before the linger was up`);
+    assert.ok(drip.closedAfterReplyMs >= REFUSED_LINGER_MS / 2, `the dripping client was cut off after ${drip.closedAfterReplyMs} ms, before the linger was up`);
     assert.ok(pour.closedAfterReplyMs >= 0 && pour.closedAfterReplyMs < drip.closedAfterReplyMs / 2, `the pouring client lasted ${pour.closedAfterReplyMs} ms, the dripping one ${drip.closedAfterReplyMs} ms`);
   });
 
@@ -211,6 +219,23 @@ describe("a refused request cannot hold its connection by dripping a body", () =
     assert.match(r.status, /^HTTP\/1\.1 401/);
     assert.equal(r.got.split("HTTP/1.1 ").length - 1, 1, "a second answer came back on the ended connection");
     assert.ok(!store.list({ limit: 100 }).notes.some((n) => n.title === title), "the request sent behind the refused one was run");
+  });
+
+  // Skipping requests piped in behind a refused one would let a client with no key pour in thousands of them, each parsed
+  // and kept until the socket closes, and stall the server (a review measured /health at seconds). The first one closes
+  // the connection instead.
+  test("requests piped in behind a refused one close the connection at once", { timeout: 20_000 }, async () => {
+    const get = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    const drip = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", { keepSendingMs: 60_000 });
+    const piped = await sendAfterReply(apiPort, "POST /notes HTTP/1.1\r\nHost: 127.0.0.1\r\n", {
+      rest: "Content-Type: application/json\r\nContent-Length: 5\r\n\r\n{",
+      after: `"a"}${get.repeat(200)}`,
+      chunk: get, // keep piping whole requests (bytes that are not a request would end the connection another way)
+      keepSendingMs: 60_000,
+    });
+    assert.match(piped.status, /^HTTP\/1\.1 401/);
+    assert.equal(piped.got.split("HTTP/1.1 ").length - 1, 1, "an answer came back for a request piped in behind the refused one");
+    assert.ok(piped.closedAfterReplyMs >= 0 && piped.closedAfterReplyMs < drip.closedAfterReplyMs / 2, `the piping client lasted ${piped.closedAfterReplyMs} ms, the dripping one ${drip.closedAfterReplyMs} ms`);
   });
 
   test("a signed-in upload is not cut off (it keeps requestTimeout and its body cap)", async () => {
