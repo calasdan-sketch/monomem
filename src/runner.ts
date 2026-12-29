@@ -635,6 +635,14 @@ let renameFile: (from: string, to: string) => void = renameSync;
 export function setLedgerRename(f: ((from: string, to: string) => void) | undefined): void {
   renameFile = f ?? renameSync;
 }
+const sleepMs = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+let waitBetweenTries: (ms: number) => void = sleepMs;
+/** Tests only: stand in for the wait between rename tries, so a test counts the waits (undefined restores the real one). */
+export function setLedgerWait(f: ((ms: number) => void) | undefined): void {
+  waitBetweenTries = f ?? sleepMs;
+}
 /** The waits between tries of a rename the file system refused as busy (ms): about a second in all. */
 const RENAME_WAITS = [50, 100, 150, 250, 450];
 /**
@@ -648,7 +656,7 @@ function renameRetry(from: string, to: string, retry: boolean): void {
       return renameFile(from, to);
     } catch (e) {
       if (!retry || i >= RENAME_WAITS.length || !/^(?:EPERM|EACCES|EBUSY)$/.test(String((e as NodeJS.ErrnoException).code ?? ""))) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS[i]);
+      waitBetweenTries(RENAME_WAITS[i]);
     }
   }
 }
