@@ -255,7 +255,7 @@ function onKeyFile<T>(p: string, fn: () => T): T | null {
         return null;
       }
       if (TEMPORARY.has(code) && i < KEY_RETRY_WAITS.length) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KEY_RETRY_WAITS[i]);
+        waitBetweenTries(KEY_RETRY_WAITS[i]);
         continue;
       }
       why = NO_FILE.test(code) ? DANGLING_LINK : code;
@@ -263,6 +263,15 @@ function onKeyFile<T>(p: string, fn: () => T): T | null {
     recentFailures.set(p, { until: performance.now() + FAILURE_MEMORY_MS, why });
     throw new KeyFileUnreadableError(p, why);
   }
+}
+
+const sleepMs = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+let waitBetweenTries: (ms: number) => void = sleepMs;
+/** @internal Tests only: stand in for the waits between tries on the key file, so a test counts them (undefined: the real wait). */
+export function setKeyWaitForTests(f: ((ms: number) => void) | undefined): void {
+  waitBetweenTries = f ?? sleepMs;
 }
 
 /** @internal Tests only: forget the remembered failures (a test that makes the file readable again looks at once). */
@@ -362,7 +371,7 @@ export function removeKeyCopy(p: string): boolean {
       rmSync(p, { force: true });
       return true;
     } catch {
-      if (i < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, [20, 60, 120][i]);
+      if (i < 3) waitBetweenTries([20, 60, 120][i]);
     }
   }
   return false;

@@ -3,7 +3,7 @@
 // stored in plain text on an encrypted store, and `ensureKey` (`monomem encrypt enable`) wrote a new key over the one
 // that opens the notes. Now only a missing file means "no key": anything else is tried again for about a second, then
 // refused, and nothing is written.
-import { slow } from "./setup-env.js";
+import "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -13,11 +13,11 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DANGLING_LINK, encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey, missingKeyAdvice, sweepKeyTemps } from "../src/crypto.js";
+import { DANGLING_LINK, encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey, missingKeyAdvice, setKeyWaitForTests, sweepKeyTemps } from "../src/crypto.js";
 import { backupStore } from "../src/backup.js";
 import { Store, type NoteRecord } from "../src/store.js";
 import { MissingKeyError } from "../src/errors.js";
-import { keyBusy } from "./key-busy.js";
+import { keyBusy, stoppedPid } from "./key-busy.js";
 import { spySql } from "./sql-spy.js";
 
 /** One long word that no hex or base64 text spells by chance: found wherever a copy of the note's text is. */
@@ -150,13 +150,26 @@ test("a key file gone between the stat and the read: the sealed-rows check refus
 
 // 1.14.0 review, LOW: only a failure that can clear by itself is tried again, and a failure is remembered for about a
 // second, so a lasting one does not cost a second-long wait on every write and every search.
+// The waits between tries are counted, not timed (setKeyWaitForTests): a loaded runner's clock cannot tell a wait from
+// slow disk work.
+const countWaits = <T>(fn: () => T): { out: T; waits: number[] } => {
+  const waits: number[] = [];
+  setKeyWaitForTests((ms) => void waits.push(ms));
+  try {
+    return { out: fn(), waits };
+  } finally {
+    setKeyWaitForTests(undefined);
+  }
+};
+
 test("a lasting permission error fails at once: one look, no wait", () => {
   withStore((store, dir) => {
     let looks = 0;
-    const t0 = performance.now();
-    assert.throws(() => keyBusy(keyPath(dir), () => (looks++, "EACCES"), () => write(store)), (e: unknown) => e instanceof KeyFileUnreadableError && e.why === "EACCES");
+    const { waits } = countWaits(() =>
+      assert.throws(() => keyBusy(keyPath(dir), () => (looks++, "EACCES"), () => write(store)), (e: unknown) => e instanceof KeyFileUnreadableError && e.why === "EACCES")
+    );
     assert.equal(looks, 1, `the key file was looked at ${looks} times`);
-    assert.ok(performance.now() - t0 < slow(500), "it waited before failing"); // the retries alone take about 1.1 s
+    assert.deepEqual(waits, [], "it waited before failing");
   });
 });
 
@@ -164,13 +177,13 @@ test("after a failure, looks at the key file fail at once for about a second (no
   withStore((store, dir) => {
     let looks = 0;
     keyBusy(keyPath(dir), () => (looks++, "EBUSY"), () => {
-      assert.throws(() => write(store), KeyFileUnreadableError);
+      const first = countWaits(() => assert.throws(() => write(store), KeyFileUnreadableError));
       assert.ok(looks > 1, "a temporary failure was not tried again");
-      const first = looks;
-      const t0 = performance.now();
-      assert.throws(() => write(store), KeyFileUnreadableError);
-      assert.equal(looks, first, "the second write looked at the key file again");
-      assert.ok(performance.now() - t0 < slow(200), "the second write waited"); // a wait would be 1.1 s
+      assert.deepEqual(first.waits, [20, 40, 80, 160, 320, 480], "the tries of a temporary failure: about a second of waits");
+      const looked = looks;
+      const second = countWaits(() => assert.throws(() => write(store), KeyFileUnreadableError));
+      assert.equal(looks, looked, "the second write looked at the key file again");
+      assert.deepEqual(second.waits, [], "the second write waited");
     });
   });
 });
@@ -282,7 +295,7 @@ test("the temp copy of a new key cannot be removed at once: the key is still mad
 test("a temp copy of the key that a stopped process left is swept by the next key creation and by encrypt disable", () => {
   const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
   try {
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid!; // a process that has exited
+    const gone = stoppedPid(); // a process that has exited
     const key = ensureKey(dir);
     const s = new Store(join(dir, "state.db"));
     s.create({ namespace: "work", title: "t", body: "sealed body" });
@@ -343,7 +356,7 @@ test("putting back a stranded key never replaces a key file that appeared after 
     const s = new Store(join(dir, "state.db"));
     s.create({ namespace: "work", title: "t", body: "sealed body" });
     s.close();
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const gone = stoppedPid();
     const aside = `${keyPath(dir)}.disabling-${gone}`;
     renameSync(keyPath(dir), aside); // stranded by a `disable` that stopped
     const appeared = randomBytes(32); // a key file put in place since the store looked (a fake, throwaway key)
@@ -413,7 +426,7 @@ test("the sweep removes only the exact temp names a key creation writes, as file
   const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
   try {
     ensureKey(dir);
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const gone = stoppedPid();
     const kp = keyPath(dir);
     // Windows and macOS folders usually ignore case: there ".tmp-<pid>-0A1B2C3D" is the same file as the lowercase name
     // that is removed, so the upper-case name is only checked where case counts.
@@ -434,13 +447,12 @@ test("the sweep removes only the exact temp names a key creation writes, as file
     ];
     for (const n of [...removed, ...kept]) writeFileSync(`${kp}.tmp-${n}`, "x");
     mkdirSync(`${kp}.tmp-${gone}-1a2b3c4d`); // a folder with a temp name
-    const t0 = performance.now();
-    sweepKeyTemps(kp);
+    const { waits } = countWaits(() => sweepKeyTemps(kp));
     for (const n of removed) assert.ok(!existsSync(`${kp}.tmp-${n}`), `left: .tmp-${n}`);
     for (const n of kept) assert.ok(existsSync(`${kp}.tmp-${n}`), `removed: .tmp-${n}`);
     assert.ok(existsSync(`${kp}.tmp-${gone}-1a2b3c4d`), "a folder was removed");
     assert.ok(existsSync(kp), "the key itself was removed");
-    assert.ok(performance.now() - t0 < slow(150), "the sweep waited (it tried to remove something it cannot)");
+    assert.deepEqual(waits, [], "the sweep waited (it tried to remove something it cannot)");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

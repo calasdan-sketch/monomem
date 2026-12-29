@@ -2,7 +2,10 @@
 // SIGKILL at random moments. Afterwards (L1-L6): every acknowledged write is in the ledger and readable; a CAS ack moved the note by
 // exactly one revision; no revision was acknowledged twice; verify-lossless is clean after recovery, and a fresh process can still write.
 // MONOMEM_FUZZ_MP_ROUNDS (default 1), MONOMEM_FUZZ_MP_PROCS (default 5), MONOMEM_FUZZ_MP_MS (default 2500) lengthen it.
-import "./setup-env.js";
+// The window is wrapped in slow() (CONTRIBUTING, "Timing in tests"), and a worker's kill clock starts when it says it is
+// ready (its store is open): under a full suite's load, starting a process once took most of the window, and a run had
+// no acknowledged write.
+import { slow } from "./setup-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -21,7 +24,7 @@ const CLI = join(HERE, "..", "src", "cli.js");
 const num = (n: string, d: number): number => (process.env[n] !== undefined && Number.isFinite(Number(process.env[n])) ? Number(process.env[n]) : d);
 const ROUNDS = num("MONOMEM_FUZZ_MP_ROUNDS", 1);
 const PROCS = num("MONOMEM_FUZZ_MP_PROCS", 5);
-const MS = num("MONOMEM_FUZZ_MP_MS", 2500);
+const MS = num("MONOMEM_FUZZ_MP_MS", slow(2500));
 type Ack = { id: number; rev: number; body: string; base: number };
 
 test(`multi-process CAS writers with random SIGKILLs: ${ROUNDS} round(s) x ${PROCS} processes`, async () => {
@@ -39,8 +42,9 @@ test(`multi-process CAS writers with random SIGKILLs: ${ROUNDS} round(s) x ${PRO
       for (let p = 0; p < PROCS; p++) {
         const kill = r() < 0.5 ? 300 + Math.floor(r() * (MS - 400)) : null;
         runs.push(new Promise((res) => {
-          const c = spawn(process.execPath, [WORKER, db, String(round * 100 + p), String(MS), join(dir, `ack-${p}.jsonl`), `w${p}`], { stdio: "ignore", env });
-          if (kill !== null) setTimeout(() => c.kill("SIGKILL"), kill);
+          const c = spawn(process.execPath, [WORKER, db, String(round * 100 + p), String(MS), join(dir, `ack-${p}.jsonl`), `w${p}`], { stdio: ["ignore", "pipe", "ignore"], env });
+          if (kill !== null) c.stdout.once("data", () => setTimeout(() => c.kill("SIGKILL"), kill)); // from "ready": its store is open
+          c.stdout.resume();
           c.on("close", () => res());
         }));
       }

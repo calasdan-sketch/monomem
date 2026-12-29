@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureKey, keyPath } from "../src/crypto.js";
 import { Store } from "../src/store.js";
+import { stoppedPid } from "./key-busy.js";
 
 const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const run = (dir: string, args: string[]) =>
@@ -32,7 +33,7 @@ function sealedStore(): { dir: string; db: string; key: Buffer; id: number } {
 test("encrypt enable after an interrupted disable puts the stranded key back and makes no new key", () => {
   const w = sealedStore();
   try {
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid!; // a process that has exited: its aside key is a leftover
+    const gone = stoppedPid(); // a process that has exited: its aside key is a leftover
     renameSync(keyPath(w.dir), `${keyPath(w.dir)}.disabling-${gone}`);
     const r = run(w.dir, ["encrypt", "enable"]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
