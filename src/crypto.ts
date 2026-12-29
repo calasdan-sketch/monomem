@@ -188,9 +188,24 @@ export function keyFileProblem(e: unknown): KeyFileUnreadableError | null {
   return inner instanceof KeyFileUnreadableError ? inner : null;
 }
 
-/** When no copy of the key is left: what really exists (never "make a new key": it could not open the notes). */
+/**
+ * When no copy of a missing key is left: what really exists (never "make a new key": it could not open the notes). The
+ * store still opens without the key, so titles and tags can still be read.
+ */
 export const LOST_KEY =
   "If no copy of the key is left, the sealed note bodies cannot be read again (titles and tags still can): put back a database backup made before encryption was on (monomem backup restore <folder>), or move state.db aside and start a new store. Do not make a new key: it could not open the notes sealed with the old one.";
+
+/**
+ * The same for a key file that is there but damaged, or a link to nothing (`what`): nothing opens while it is in place, so
+ * moving it aside comes first; after that the steps for a missing key work.
+ */
+export function noCopyLeftSteps(what: string): string {
+  return (
+    `If no copy of the key is left, first move ${what} aside: nothing opens while it is there. Then put back a database backup made before ` +
+    "encryption was on (monomem backup restore <folder>), or move state.db aside and start a new store; the sealed note bodies cannot be read again. " +
+    "Do not make a new key: it could not open the notes sealed with the old one."
+  );
+}
 
 /** What to do when there is no key file where the store looks and sealed notes need it, in plain words. */
 export function missingKeyAdvice(p: string): string {
@@ -202,7 +217,7 @@ export function missingKeyAdvice(p: string): string {
 }
 
 function keyAdvice(why: string): string {
-  if (why === DANGLING_LINK) return `Connect the drive it is on, or point the link at the key, then try again. Find a copy if the drive is gone (another computer, a backup made with --include-key, a password manager). ${LOST_KEY}`;
+  if (why === DANGLING_LINK) return `Connect the drive it is on, or point the link at the key, then try again. Find a copy if the drive is gone (another computer, a backup made with --include-key, a password manager). ${noCopyLeftSteps("the link")}`;
   if (why === "EMFILE" || why === "ENFILE") return "Too many files are open on this computer: close some programs, then try again.";
   if (why === "EIO") return "The disk reported an error: check the drive (a network or removable drive may have dropped), then try again.";
   if (TEMPORARY.has(why)) return "Another program may hold it for a moment (for example a virus scanner, or a backup or sync tool). Try again; if this keeps happening, find what holds the file.";
@@ -292,7 +307,7 @@ export function loadKey(dataDir: string): Buffer | null {
   if (raw && raw.length !== KEY_BYTES) {
     throw new Error(
       `monomem: encryption key at ${p} is ${raw.length} bytes, expected ${KEY_BYTES}: it is damaged, and nothing was changed. ` +
-        `Put the key back from a copy (another computer, a backup made with --include-key, a password manager). ${LOST_KEY}`
+        `Put the key back from a copy (another computer, a backup made with --include-key, a password manager). ${noCopyLeftSteps("the damaged key file")}`
     );
   }
   return raw;

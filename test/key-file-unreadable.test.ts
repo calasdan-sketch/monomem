@@ -13,7 +13,8 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DANGLING_LINK, encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey, sweepKeyTemps } from "../src/crypto.js";
+import { DANGLING_LINK, encryptionEnabled, ensureKey, keyPath, KeyFileUnreadableError, loadKey, missingKeyAdvice, sweepKeyTemps } from "../src/crypto.js";
+import { backupStore } from "../src/backup.js";
 import { Store, type NoteRecord } from "../src/store.js";
 import { MissingKeyError } from "../src/errors.js";
 import { keyBusy } from "./key-busy.js";
@@ -351,6 +352,56 @@ test("putting back a stranded key never replaces a key file that appeared after 
     store.close();
     assert.ok(readFileSync(keyPath(dir)).equals(appeared), "the key file that appeared was replaced");
     assert.ok(existsSync(aside), "the stranded copy was lost");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- 1.14.0 review, round 3 ---------------------------------------------------------------------------------------------
+
+const cliRun = (dir: string, args: string[]) => {
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const r = spawnSync(process.execPath, ["--no-warnings", cli, ...args], { env: { ...process.env, MONOMEM_HOME: dir, HOME: dir, MONOMEM_DB_PATH: join(dir, "state.db") }, encoding: "utf8" });
+  return { status: r.status, out: r.stdout + r.stderr };
+};
+
+// LOW: the "no copy of the key left" steps did not work for a damaged key file or a link to nothing: every command still
+// failed on the same file. Moving it aside comes first, and "titles and tags still can be read" is only for a missing key.
+test("no copy of the key left: a damaged key file or a link is moved aside first; titles and tags are named only for a missing key", () => {
+  const p = join(tmpdir(), "k", ".key");
+  const link = new KeyFileUnreadableError(p, DANGLING_LINK).advice;
+  assert.match(link, /first move the link aside: nothing opens while it is there/);
+  assert.doesNotMatch(link, /titles and tags/);
+  assert.match(missingKeyAdvice(p), /titles and tags still can/);
+  assert.doesNotMatch(missingKeyAdvice(p), /move .* aside: nothing opens/);
+});
+
+test("a damaged key file with no copy left: the steps work in their order (move it aside, then restore a backup from before encryption)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-busy-"));
+  const db = join(dir, "state.db");
+  try {
+    const s = new Store(db);
+    const id = s.create({ namespace: "work", title: "t", body: "plain body" }).id;
+    backupStore(s, db, join(dir, "bk"), {}); // made before encryption was on
+    s.close();
+    const s2 = new Store(db);
+    s2.encryptAll(ensureKey(dir)); // a fake, throwaway key
+    s2.close();
+    writeFileSync(keyPath(dir), randomBytes(16)); // the key file is damaged, and no copy of the key is left
+    assert.throws(() => loadKey(dir), (e: unknown) => {
+      assert.match((e as Error).message, /first move the damaged key file aside: nothing opens while it is there\. Then put back a database backup made before encryption was on \(monomem backup restore <folder>\)/);
+      assert.doesNotMatch((e as Error).message, /titles and tags/);
+      return true;
+    });
+    renameSync(keyPath(dir), join(dir, "damaged-key-aside")); // step 1
+    const r = cliRun(dir, ["backup", "restore", join(dir, "bk"), "--yes"]); // step 2
+    assert.equal(r.status, 0, r.out);
+    const back = new Store(db);
+    try {
+      assert.equal(back.read(id)?.body, "plain body");
+    } finally {
+      back.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
