@@ -32,7 +32,7 @@ export async function recallHookCheck(dr: Doctor): Promise<void> {
     };
     if (dr.dbProblem) {
       // The hook fails silent by design, so its "success" proves nothing here.
-      warn("recall hook smoke test FAILED: the database could not be opened (see the database problem above); the hook only looks healthy because it fails silent");
+      warn("recall hook smoke test FAILED: the database could not be opened (see the problem above); the hook only looks healthy because it fails silent");
     } else if (parsed?.hookSpecificOutput?.hookEventName === "SessionStart") {
       ok(`recall hook smoke test passed (${elapsed}ms)`);
     } else {

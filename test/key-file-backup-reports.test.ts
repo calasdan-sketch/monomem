@@ -5,7 +5,7 @@
 import "./setup-env.js"; // throwaway MONOMEM_HOME before src loads, so a file run alone never touches the real data folder
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,3 +93,73 @@ syncBuiltinESMExports();\n`
     assert.match(out, /is there but cannot be read \(EACCES\)/, out);
     assert.doesNotMatch(out, /key is missing|Restore the key file/, out);
   }));
+
+// ---- 1.14.0 review, round 2 ---------------------------------------------------------------------------------------------
+
+const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+const cli = (dir: string, args: string[], extra: NodeJS.ProcessEnv = {}) => {
+  const r = spawnSync(process.execPath, ["--no-warnings", CLI, ...args], { env: { ...process.env, MONOMEM_HOME: dir, ONEMEMORY_HOME: dir, HOME: dir, MONOMEM_DB_PATH: join(dir, "state.db"), ...extra }, encoding: "utf8" });
+  return { status: r.status, out: r.stdout + r.stderr };
+};
+
+/** A store whose key file is a link to a drive that is not connected (a fake, throwaway key); null when links cannot be made here. */
+function linkedToGoneDrive(): string | null {
+  const root = mkdtempSync(join(tmpdir(), "om-key-reports-"));
+  const drive = join(root, "drive");
+  const data = join(root, "data");
+  mkdirSync(data);
+  ensureKey(drive);
+  try {
+    symlinkSync(keyPath(drive), keyPath(data));
+  } catch {
+    rmSync(root, { recursive: true, force: true });
+    return null;
+  }
+  const s = new Store(join(data, "state.db"));
+  s.create({ namespace: "work", title: "t", body: "sealed body" });
+  s.close();
+  renameSync(drive, drive + "-unmounted");
+  return data;
+}
+
+// LOW: a key link that points nowhere stopped `check` as "a database problem", with no way out for the key.
+for (const args of [["check"], ["doctor"], ["encrypt", "status"]]) {
+  test(`monomem ${args.join(" ")} with the key file linked to a drive that is not connected: the key's state and the way out, not a database problem`, (t) => {
+    const data = linkedToGoneDrive();
+    if (!data) return void t.skip("this system does not let the test make a symbolic link");
+    try {
+      const r = cli(data, args);
+      assert.notEqual(r.status, 0, r.out);
+      assert.match(r.out, /is a link to a file that is not there/, r.out);
+      assert.match(r.out, /Connect the drive it is on/, r.out);
+      assert.match(r.out, /monomem backup restore/, r.out); // what to do if the key is truly lost
+      assert.doesNotMatch(r.out, /database problem|encrypt enable/, r.out);
+      if (args[0] === "encrypt") assert.match(r.out, /^encryption: on, but the encryption key file/m, r.out);
+    } finally {
+      rmSync(join(data, ".."), { recursive: true, force: true });
+    }
+  });
+}
+
+test("MONOMEM_KEY_FILE points at a file that is not there, and the store has sealed notes: encrypt status and doctor say so", () => {
+  const dir = mkdtempSync(join(tmpdir(), "om-key-reports-"));
+  const kp = join(dir, "usb", "monomem.key");
+  const before = process.env.MONOMEM_KEY_FILE;
+  process.env.MONOMEM_KEY_FILE = kp;
+  try {
+    ensureKey(dir);
+    const s = new Store(join(dir, "state.db"));
+    s.create({ namespace: "work", title: "t", body: "sealed body" });
+    s.close();
+    unlinkSync(kp); // the drive it was on is not connected
+    for (const args of [["encrypt", "status"], ["doctor"]]) {
+      const r = cli(dir, args, { MONOMEM_KEY_FILE: kp });
+      assert.match(r.out, /MONOMEM_KEY_FILE points (?:at .*monomem\.key, and there is no file there|there, and there is no file there)/, r.out);
+      assert.match(r.out, /connect it/, r.out);
+    }
+  } finally {
+    if (before === undefined) delete process.env.MONOMEM_KEY_FILE;
+    else process.env.MONOMEM_KEY_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
