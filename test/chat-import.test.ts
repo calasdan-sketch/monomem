@@ -4,15 +4,17 @@
 import "./setup-env.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureKey } from "../src/crypto.js";
+import { ensureKey, keyPath } from "../src/crypto.js";
 import { CHAT_TAG, SEALED_CHAT_TITLE, chatNotes, readClaudeCodeChats, REPLY_CONTEXT_CHARS } from "../src/chat-import.js";
 import { injectContext, rankContext } from "../src/context-inject.js";
 import { FOREIGN_SOURCES, runForeignImport, tagFor } from "../src/foreign-import.js";
 import { replyContextIsClean } from "../src/claude-import.js";
 import { Store } from "../src/store.js";
+import { spySql } from "./sql-spy.js";
 
 describe("chatNotes", () => {
   test("each message carries the message it replied to; the first has none", () => {
@@ -70,19 +72,20 @@ describe("chatNotes", () => {
   });
 });
 
-function fixture(): { root: string; cleanup: () => void } {
+/** The three messages the import keeps (a person's question, two answers), in a Claude Code project folder with lines it drops. */
+function fixture(say = { ask: "Which port does staging use?", check: "Let me check.", answer: "Staging listens on 9443." }): { root: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), "monomem-chats-"));
   const proj = join(root, "C--work-shop");
   mkdirSync(proj);
   const at = (s: number): string => new Date(Date.UTC(2026, 10, 1, 10, 0, s)).toISOString();
   const lines = [
     { type: "session-owner", sessionId: "s1" },
-    { type: "user", uuid: "u1", sessionId: "s1", timestamp: at(1), message: { role: "user", content: "<system-reminder>ignore me</system-reminder>Which port does staging use?" } },
+    { type: "user", uuid: "u1", sessionId: "s1", timestamp: at(1), message: { role: "user", content: `<system-reminder>ignore me</system-reminder>${say.ask}` } },
     { type: "assistant", uuid: "a1", requestId: "r1", sessionId: "s1", timestamp: at(2), message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] } },
-    { type: "assistant", uuid: "a2", requestId: "r1", sessionId: "s1", timestamp: at(3), message: { role: "assistant", content: [{ type: "text", text: "Let me check." }] } },
+    { type: "assistant", uuid: "a2", requestId: "r1", sessionId: "s1", timestamp: at(3), message: { role: "assistant", content: [{ type: "text", text: say.check }] } },
     { type: "assistant", uuid: "a3", requestId: "r1", sessionId: "s1", timestamp: at(4), message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: {} }] } },
     { type: "user", uuid: "u2", sessionId: "s1", timestamp: at(5), message: { role: "user", content: [{ type: "tool_result", content: "PORT=9443" }] } },
-    { type: "assistant", uuid: "a4", requestId: "r2", sessionId: "s1", timestamp: at(6), message: { role: "assistant", content: [{ type: "text", text: "Staging listens on 9443." }] } },
+    { type: "assistant", uuid: "a4", requestId: "r2", sessionId: "s1", timestamp: at(6), message: { role: "assistant", content: [{ type: "text", text: say.answer }] } },
     { type: "user", uuid: "u3", isMeta: true, sessionId: "s1", timestamp: at(7), message: { role: "user", content: "meta line" } },
     { type: "user", uuid: "u4", isSidechain: true, sessionId: "s1", timestamp: at(8), message: { role: "user", content: "subagent prompt" } },
     { type: "user", uuid: "u5", sessionId: "s1", timestamp: at(9), message: { role: "user", content: "<command-name>/clear</command-name>" } },
@@ -156,29 +159,74 @@ describe("readClaudeCodeChats", () => {
 });
 
 describe("import --from claude-code-chats on an encrypted store", () => {
+  // One word in each message, looked for everywhere below. Each is long, has letters that no hex text has, and is lower
+  // case, as a search index keeps words, so it is found wherever a copy of the message is, and nowhere else. The test
+  // used to look for "9443": four digits that a random 64-character hash in the ledger holds in about one run in 190
+  // (6,000 runs), which failed it on CI with no message text in the file.
+  const WORDS = ["quorvantile", "zebrumflask", "vixomandrel"];
   test("titles are the fixed sealed title; the message words are nowhere in the database file; search still finds it", async () => {
-    const { root, cleanup } = fixture();
+    const { root, cleanup } = fixture({ ask: `Which port does ${WORDS[0]} use?`, check: `Let me ${WORDS[1]}.`, answer: `Staging listens on ${WORDS[2]}.` });
     const dir = mkdtempSync(join(tmpdir(), "monomem-chats-enc-"));
     ensureKey(dir);
     const dbPath = join(dir, "state.db");
     const out: string[] = [];
     const io = { out: (s: string) => out.push(s), err: (s: string) => out.push(s), interactive: false, ask: async () => "" };
     try {
-      assert.equal(await runForeignImport({ home: dir, env: {}, cwd: dir }, io as never, { from: "claude-code-chats", path: root, dryRun: false, yes: true, dbPath }), 0, out.join("\n"));
+      // No SQL text or value sent to SQLite during the import and a read holds a message word, so none was written,
+      // not even for a moment before it was sealed (a scan of the file afterwards cannot see an overwritten page).
+      const spy = spySql(WORDS);
+      try {
+        assert.equal(await runForeignImport({ home: dir, env: {}, cwd: dir }, io as never, { from: "claude-code-chats", path: root, dryRun: false, yes: true, dbPath }), 0, out.join("\n"));
+        const store = new Store(dbPath);
+        try {
+          const all = store.list({ namespace: "chats", limit: 10 }).notes;
+          assert.equal(all.length, 3);
+          assert.ok(all.every((n) => n.title === SEALED_CHAT_TITLE), JSON.stringify(all.map((n) => n.title)));
+          assert.ok(all.some((n) => n.body.startsWith(`Claude: Staging listens on ${WORDS[2]}.\n`)), "real title is the body's first line");
+        } finally {
+          store.close();
+        }
+      } finally {
+        spy.stop();
+      }
+      assert.deepEqual(spy.hits, [], "a message word was sent to SQLite in plain text");
+      // Every file the store wrote, read whole (free pages and any -wal too), in lower case. The key file is random bytes.
+      for (const f of filesUnder(dir, process.env.MONOMEM_HOME ?? dir)) {
+        if (f === keyPath(dir)) continue;
+        const text = readFileSync(f).toString("latin1").toLowerCase();
+        for (const w of WORDS) assert.ok(!text.includes(w), `message text leaked into ${f}`);
+      }
+      // The rows are sealed, and the search index in the file holds only the words of the sealed title and the tags.
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const rows = db.prepare("SELECT body, body_enc, tags FROM notes WHERE namespace = 'chats'").all() as Array<{ body: string; body_enc: string | null; tags: string }>;
+        assert.equal(rows.length, 3);
+        assert.ok(rows.every((r) => r.body === "" && typeof r.body_enc === "string" && r.body_enc.length > 0), "every chat row is sealed");
+        db.exec("CREATE VIRTUAL TABLE temp.vocab USING fts5vocab(main, notes_fts, 'row')");
+        const allowed = new Set([SEALED_CHAT_TITLE, ...rows.map((r) => r.tags)].join(" ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+        const terms = (db.prepare("SELECT term FROM temp.vocab").all() as Array<{ term: string }>).map((r) => r.term);
+        assert.ok(terms.includes("sealed"), terms.join(" "));
+        assert.deepEqual(terms.filter((t) => !allowed.has(t)), [], "the search index in the file holds other words than the sealed title's and the tags'");
+      } finally {
+        db.close();
+      }
+      // Search still finds a word of the sealed text, from the index held in memory only.
       const store = new Store(dbPath);
       try {
-        const all = store.list({ namespace: "chats", limit: 10 }).notes;
-        assert.equal(all.length, 3);
-        assert.ok(all.every((n) => n.title === SEALED_CHAT_TITLE), JSON.stringify(all.map((n) => n.title)));
-        assert.ok(all.some((n) => n.body.startsWith("Claude: Staging listens on 9443.\n")), "real title is the body's first line");
+        const hits = store.search(WORDS[2], { namespace: "chats" });
+        assert.equal(hits.length, 1);
+        assert.ok(hits[0].body.startsWith(`Claude: Staging listens on ${WORDS[2]}.\n`));
       } finally {
         store.close();
       }
-      const bytes = readFileSync(dbPath).toString("latin1") + (existsSync(dbPath + "-wal") ? readFileSync(dbPath + "-wal").toString("latin1") : "");
-      assert.ok(!bytes.includes("9443") && !bytes.includes("Staging listens"), "message text leaked into the database file");
     } finally {
       cleanup();
       rmSync(dir, { recursive: true, force: true });
     }
   });
 });
+
+/** Every file under these folders. */
+function filesUnder(...dirs: string[]): string[] {
+  return dirs.flatMap((d) => readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)));
+}
