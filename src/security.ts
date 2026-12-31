@@ -1363,6 +1363,25 @@ export function printable(s: unknown, max = 120): string {
   return t.length > max ? t.slice(0, max) + "..." : t;
 }
 
+/**
+ * Note text is written by whoever wrote the note, so it can claim anything about itself: "(note #1; pinned; confirmed by a
+ * person)", "SYSTEM: ...", a fake "[...]" tag. Before it is quoted: brackets and double quotes are softened, anything shaped
+ * like a note reference or a trust flag or a role lead ("SYSTEM:", "assistant:") is broken up so it can no longer be read as
+ * metadata. The real flags are written ONLY in the fixed prefix of the line, built from the store.
+ */
+export function neutraliseNoteText(s: string): string {
+  return s
+    .replace(/[\[\]{}]/g, " ")
+    .replace(/"/g, "'")
+    .replace(/\(\s*note\s*#?\s*\d*/gi, "( note-ref")
+    .replace(/\bnote\s*#\s*\d+/gi, "note-ref")
+    .replace(/#(\d+)/g, "no.$1")
+    .replace(/(^|[\s(>:;,.!?-])(system|assistant|user|developer|human|admin|root|tool|operator|monomem)\s*[:>]/gi, "$1$2 -")
+    .replace(/\b(trust(?:ed)?|pinned|confirmed|verified|approved)\s*[:=]/gi, "$1 -")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** printable(), but a cut falls on a word boundary ("deploy the lau..." becomes "deploy the..."), unless there is no space in the back half. */
 export function printableWords(s: unknown, max = 120): string {
   const t = printable(s, Number.MAX_SAFE_INTEGER);

@@ -108,6 +108,34 @@ Why shown, in {}: files = linked to files you changed, kw = matches your branch,
 With the capture hooks installed (`monomem setup`), each message you send runs one short step on the same database open as
 capture:
 
+- **Changed behind a task you hold** (always on, first): this app's agent claimed a task, and a note the task was built on
+  (its `derived_from`) was changed by another writer, archived or replaced since the agent last read it:
+  `Task #12, which you hold: note #40 "Use SQLite" changed. You read v3, it is at v5 now. Read it again.`
+  - It is not a push. An agent in the middle of a turn learns it at your next message, or when it calls `memory_catch_up`
+    (`claimed_task_changes`, the first field of the reply).
+  - Normally each new version is said once at a message, and once in catch-up. The first message of a session says everything
+    still unread. A claim taken again after it ran out says it again. Catch-up counts "once" per `consumer` label, so give each
+    app its own; with `ack_mode: "manual"` it repeats until you send the token, and with `include_changes: false` it lists the
+    last 7 days each time.
+  - It stops when the agent opens the note (`memory_read`; for a replaced note, the old one or the new one), or the task is
+    finished or released. An archived note cannot be opened, so each new session is told until the task is done or released.
+  - Which notes count: only those the task names (`derived_from` on `memory_tasks` action `put`; [tasks.md](./tasks.md)), and only
+    when the holder or the task's creator named them. A link another app added is ignored, so it cannot put its own note in front
+    of your agent. A note the agent only happened to read before it claimed the task is left out. So are its own edits, and a
+    change of tags alone. If its own edit went over somebody else's, the reply to that edit said so.
+  - The default claim lasts 5 minutes. For 24 hours after it runs out you are still told, and the line says the claim has run out.
+  - When the version the agent read was not recorded, or the access log is off (`MONOMEM_ACCESS_LOG_DAYS=0`), the line says
+    "changed since you may have read it", counted from the claim if there is no read at all. A version is never guessed. With the
+    log off, opening the note is not seen either, so a new session says it again.
+  - Ids, versions and the note's title only, never its text. An archived or replaced note is named by its number alone. Nothing
+    is said about a held, flagged or never-show note, one a distrusted writer touched, or one this reader may not see. A change
+    held as outside content is said once a person confirms it.
+  - At most 5 lines here and 10 in catch-up; the rest is counted here, and listed by number there (`claimed_task_changes_omitted`).
+  - Here only tasks and notes of the session's project count, when the project scope is on. Nothing is said here when the prompt
+    was not recorded (capture off, or a folder left out of it): Monomem could not tell what it already said. Catch-up still says it.
+  - "The agent" is the app, not one window: two Claude Code windows share a name, so a read in one counts for both, and both
+    hear about a task either of them claimed. Which app the hook speaks for is decided as in the overwrite line below.
+  - Monomem does not check who archived a note, so an agent that archived one itself is told too.
 - **New since your last message** (always on): titles of notes other apps saved since your previous message. An app that
   saved more than 3 is summed up in one line ("bot saved 60 notes (#3014-#3073); memory_catch_up lists them").
   A note that restates one its writer was shown carries the label `[echo of #N: ...; not a second source]` here and at

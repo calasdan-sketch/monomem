@@ -48,6 +48,7 @@ export function registerTaskTools(c: McpCtx): void {
         due: z.string().nullable().optional().describe("YYYY-MM-DD or an ISO time; empty/null clears."),
         parent_id: z.number().int().nullable().optional().describe("Id of the parent task (same namespace); null clears."),
         blocked_by: z.array(z.number().int()).optional().describe("Ids of tasks that must finish first; [] clears."),
+        derived_from: z.array(z.union([z.number().int(), z.string()])).optional().describe("Ids of the notes this task is built on, e.g. the decision behind it: whoever holds the task is told when one changes. Adds links, never removes one."),
         command: z
           .object({
             // Same rule validateCommand enforces: an allowlist action NAME, never a command line.
@@ -61,7 +62,7 @@ export function registerTaskTools(c: McpCtx): void {
         approve: z.boolean().optional().describe("ADMIN tokens only, when creating a command task: approve it in the same call."),
       },
     },
-    async ({ id, namespace, title, status, next_step, owner, notes, if_rev, client_key, priority, due, parent_id, blocked_by, command, target, approve }) => {
+    async ({ id, namespace, title, status, next_step, owner, notes, if_rev, client_key, priority, due, parent_id, blocked_by, derived_from, command, target, approve }) => {
       const warnings: LintFinding[] = [];
       try {
         const denied = denyIfUnder("write");
@@ -74,7 +75,7 @@ export function registerTaskTools(c: McpCtx): void {
         }
         const put = putTask(
           store,
-          { id, namespace, title, status, next_step, owner, notes, if_rev, client_key, priority, due, parent_id, blocked_by, command, target },
+          { id, namespace, title, status, next_step, owner, notes, if_rev, client_key, priority, due, parent_id, blocked_by, derived_from, command, target },
           writeScope(),
           warnings
         );

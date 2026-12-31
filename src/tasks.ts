@@ -28,8 +28,10 @@ import { runnerNotice } from "./liveness.js";
 import { currentWriter } from "./actor.js";
 import { heldFromSessionStart } from "./taint.js";
 import { overwritesOf, type Overwrite } from "./store/overwrites.js";
+import { claimedChangesOf, type ClaimedChange } from "./store/claimed-changes.js";
 import { heldOutcomesOf, heldOutcomeText, type HeldOutcomes } from "./store/held-outcomes.js";
 import {
+  LAPSED_CLAIM_MS,
   TASK_STATUSES,
   TASK_TAG,
   TAG_PRIORITY,
@@ -133,6 +135,8 @@ export interface Task {
   due: string;
   parent_id: number | null;
   blocked_by: number[];
+  /** The notes this task was built on that this reader may see; left out when there are none. */
+  derived_from?: number[];
   /** Active lease (expired leases read as null). */
   lease: { owner: string; expires_at: string } | null;
   /** Command tasks only (see docs/tasks.md "Command tasks"). */
@@ -210,6 +214,8 @@ export interface TaskInput {
   command?: { action?: unknown; params?: unknown } | null;
   /** Runner name the command is for (must equal the runner's own id). */
   target?: string;
+  /** Ids of the notes this task was built on (the decision behind it). Adds links; never removes one. */
+  derived_from?: Array<number | string>;
 }
 
 /** Where a write may land: set when the caller is pinned to one namespace. */
@@ -340,6 +346,7 @@ export function taskFromNote(n: NoteRecord, store?: Store, now = Date.now()): Ta
     due: st.due,
     parent_id: st.parent,
     blocked_by: st.blockedBy,
+    ...(n.derived_from ? { derived_from: n.derived_from } : {}),
     lease,
     command: body.command,
     approval: store ? verifyApproval(store, n, now) : st.approval ? "stale" : "none",
@@ -553,9 +560,9 @@ export function putTask(
     if (
       title === undefined && st === undefined && nextStep === undefined && owner === undefined && notes === undefined &&
       priority === undefined && due === undefined && parentId === undefined && blockedBy === undefined &&
-      cmd === undefined && target === undefined
+      cmd === undefined && target === undefined && !input.derived_from?.length
     ) {
-      throw new ValidationError("nothing to update: pass at least one of title, status, next_step, owner, notes, priority, due, parent_id, blocked_by, command");
+      throw new ValidationError("nothing to update: pass at least one of title, status, next_step, owner, notes, priority, due, parent_id, blocked_by, command, derived_from");
     }
     if (title !== undefined && !title) throw new ValidationError("title cannot be empty");
     const existing = store.read(input.id); // gate-ok: putTask update: visibility is checked on the next lines (distrusted is TaskNotFoundError)
@@ -597,7 +604,7 @@ export function putTask(
       for (const b of blockedBy) requireTaskRef(store, b, existing.namespace, existing.id, "blocked_by");
       next.blockedBy = blockedBy;
     }
-    if (next.lease && next.lease.expMs <= Date.now()) next.lease = null; // expired leases are dropped on write
+    if (next.lease && next.lease.expMs <= Date.now() - LAPSED_CLAIM_MS) next.lease = null; // long-expired leases are dropped on write
     // Command / target edits. Any change to the command, its target, or a
     // re-queue voids the approval (it is also bound to a hash of the command,
     // so a text edit that bypassed this still fails at the runner).
@@ -632,6 +639,7 @@ export function putTask(
         }),
         tags: tagsFromState(existing.tags, next),
         source: next.owner || "task",
+        ...(input.derived_from !== undefined ? { derived_from: input.derived_from } : {}),
       },
       { ifRev, lintWarnings }
     );
@@ -677,6 +685,7 @@ export function putTask(
         body: taskBody({ nextStep: nextStep ?? "", command, result: null, notes: notes ?? "" }),
         tags: tagsFromState([], s0),
         source: s0.owner || "task",
+        ...(input.derived_from !== undefined ? { derived_from: input.derived_from } : {}),
       },
       { lintWarnings }
     );
@@ -1251,8 +1260,13 @@ export interface CatchUpOpts {
 export const CATCH_UP_SHOWN_CHANGES = 30;
 /** How far back catch_up looks for overwrites of your notes when there is no earlier catch-up to start from. */
 const OVERWRITE_LOOKBACK_MS = 7 * 86_400_000;
+const CLAIMED_CHANGES_SHOWN = 10;
 
 export interface CatchUp {
+  /** Notes behind the tasks this writer holds that changed since it last read them (store/claimed-changes.ts). First: it is about work in hand. */
+  claimed_task_changes?: ClaimedChange[];
+  /** The ids of the changed notes past the ten listed. */
+  claimed_task_changes_omitted?: number[];
   changes?: {
     consumer: string;
     since: string;
@@ -1327,6 +1341,7 @@ export function catchUp(store: Store, opts: CatchUpOpts = {}): CatchUp {
   const notice = runnerNotice(store, opts.namespaces);
   if (notice) out.runner_notice = notice;
   const since = out.changes?.since && !out.changes.markerReset ? out.changes.since : new Date(Date.now() - OVERWRITE_LOOKBACK_MS).toISOString();
+  const behind = claimedChangesOf(store, currentWriter(), { sinceIso: since, namespaces: opts.namespaces });
   const over = overwritesOf(store, currentWriter(), since, opts.namespaces);
   if (over.length) {
     out.overwritten = over;
@@ -1335,7 +1350,9 @@ export function catchUp(store: Store, opts: CatchUpOpts = {}): CatchUp {
   // Held writes of this writer that a person has since approved or rejected: the write itself was answered "held" at the time.
   const decided = heldOutcomesOf(store, currentWriter(), since, opts.namespaces);
   if (decided) out.held_decided = { ...decided, hint: heldOutcomeText(decided) };
-  return out;
+  if (!behind.length) return out;
+  const omitted = [...new Set(behind.slice(CLAIMED_CHANGES_SHOWN).map((c) => c.note_id))];
+  return { claimed_task_changes: behind.slice(0, CLAIMED_CHANGES_SHOWN), ...(omitted.length ? { claimed_task_changes_omitted: omitted } : {}), ...out };
 }
 
 /**

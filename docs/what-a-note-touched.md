@@ -52,6 +52,13 @@ version that was in the answer the app got. It is not looked up afterwards, so a
 The same words are in `monomem why <id> --touched`, `monomem why <id> --readers`, `GET /notes/:id/touched`, `GET /notes/:id/readers` and the dashboard.
 The version says what the app was handed. It does not say the app used it.
 
+## Telling the agent that holds the task
+
+When a task was saved with `derived_from` naming this note, the agent that holds the task does not have to look: it is told
+when the note changes, at its next message and in `memory_catch_up` (`claimed_task_changes`). This uses the same read versions
+as above, but only reads that hand over the whole note (`memory_read`, `GET /notes/:id`, `POST /get`); a search hit does not count. It uses
+proven links only, never "likely" ones. See [sessionstart-hook.md](./sessionstart-hook.md), "Every message".
+
 ## Rolling back by note
 
 `monomem rollback --note <id>` uses the same steps as `monomem rollback --writer`. First it shows the plan and changes

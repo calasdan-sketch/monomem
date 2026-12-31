@@ -241,6 +241,7 @@ async function newNotesHook(payload: Record<string, unknown>, env: NodeJS.Proces
           ...(self ? { notWrittenBy: self, client: self } : {}),
           ...(selfWriter ? { self: selfWriter } : {}),
           recall: promptRecallOn(env, opts.dataDir ?? DATA_DIR),
+          recorded: open !== undefined, // capture opened the store, and recorded this prompt first
         });
       const r = cap ? actorStore.run({ label: "", maxSensitivity: cap, canDeclassify: false }, run) : run();
       if (!r.text) return "";
