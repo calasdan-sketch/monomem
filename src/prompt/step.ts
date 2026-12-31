@@ -205,7 +205,7 @@ export function promptStep(store: Store, sessionId: string, prompt: string, opts
     try {
       const notes = promptRecall(store, prompt, shown, { namespace: opts.namespace });
       // Ledger first: a push that cannot be recorded is not made.
-      if (notes.length && receiptAppend(store, { sessionId, namespace: opts.namespace ?? "", client: opts.client ?? "", why: "prompt", shown: notes.map((n) => ({ id: n.id, tokens: Math.ceil((n.title.length + n.body.length) / 4) })) })) {
+      if (notes.length && receiptAppend(store, { sessionId, namespace: opts.namespace ?? "", client: opts.client ?? "", why: "prompt", shown: notes.map((n) => ({ id: n.id, rev: n.rev, tokens: Math.ceil((n.title.length + n.body.length) / 4) })) })) {
         parts.push([`May be relevant to this message (titles only; open with ${openToolName()}):`, ...notes.map((n) => indexLine(n))].join("\n"));
         recalled = notes.map((n) => n.id);
         store.logAccess({ tool: "hook:prompt-recall", namespaces: opts.namespace !== undefined ? [opts.namespace] : [], results: notes.length });

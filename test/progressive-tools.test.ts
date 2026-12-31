@@ -28,6 +28,8 @@ describe("progressive disclosure tools (MCP and REST parity)", () => {
   let base: string;
   let fixId: number;
   const call = async (name: string, args: Record<string, unknown>) => parse(await client.callTool({ name, arguments: args }));
+  // REST always names the label; the tools leave the default out (as for notes).
+  const labelled = (x: any): any => ({ ...x, rows: x.rows.map((r: any) => ({ sensitivity: "internal", ...r })) });
   const rest = async (path: string, init: RequestInit = {}, token = READ) => {
     const r = await fetch(base + path, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) } });
     return { status: r.status, body: (await r.json()) as any };
@@ -70,18 +72,18 @@ describe("progressive disclosure tools (MCP and REST parity)", () => {
     const kinds = new Set(all.rows.map((r: any) => r.kind));
     assert.deepEqual([...kinds].sort(), ["note", "observation", "summary"]);
     const row = all.rows.find((r: any) => r.id === fixId);
-    assert.deepEqual(Object.keys(row).sort(), ["date", "files", "id", "kind", "namespace", "title", "tokens", "type"]);
+    assert.deepEqual(Object.keys(row).sort(), ["date", "files", "id", "kind", "namespace", "rev", "title", "tokens", "type"]);
     assert.deepEqual(row.files, ["src/date.ts"]);
     assert.equal((await rest("/index")).body.rows.length, all.rows.length);
     const bug = await call("memory_index", { obs_type: "bugfix" });
     assert.deepEqual(bug.rows.map((r: any) => r.id), [fixId]);
-    assert.deepEqual((await rest("/index?obs_type=bugfix")).body, bug);
+    assert.deepEqual((await rest("/index?obs_type=bugfix")).body, labelled(bug));
     const byFile = await call("memory_index", { file: "src/date.ts" });
     assert.ok(byFile.rows.length >= 2 && byFile.rows.every((r: any) => r.files.includes("src/date.ts")));
-    assert.deepEqual((await rest("/index?file=src/date.ts")).body, byFile);
+    assert.deepEqual((await rest("/index?file=src/date.ts")).body, labelled(byFile));
     const q = await call("memory_index", { query: "deploys" });
     assert.equal(q.rows[0].kind, "note");
-    assert.deepEqual((await rest("/index?q=deploys")).body, q);
+    assert.deepEqual((await rest("/index?q=deploys")).body, labelled(q));
     assert.equal((await call("memory_index", { kind: "summary" })).rows.length, 1);
     assert.match((await client.callTool({ name: "memory_index", arguments: { kind: "bogus" } }) as any).content[0].text, /error|Invalid/i);
   });
@@ -92,10 +94,10 @@ describe("progressive disclosure tools (MCP and REST parity)", () => {
     assert.ok(t.rows.some((r: any) => r.id === fixId));
     const dates = t.rows.map((r: any) => r.date);
     assert.deepEqual(dates, [...dates].sort());
-    assert.deepEqual((await rest(`/timeline?anchor=${fixId}&before=2&after=2`)).body, t);
+    assert.deepEqual((await rest(`/timeline?anchor=${fixId}&before=2&after=2`)).body, labelled(t));
     const bySession = await call("memory_timeline", { session: "sess-a" });
     assert.ok(bySession.rows.length >= 2);
-    assert.deepEqual((await rest("/timeline?session=sess-a")).body, bySession);
+    assert.deepEqual((await rest("/timeline?session=sess-a")).body, labelled(bySession));
   });
 
   test("memory_get: full notes with files, session and citation; at most 20 ids; POST /get with a read token", async () => {

@@ -8,6 +8,7 @@
 // it needs. Every read goes through the store's normal filters: the caller passes the namespaces it may read
 // (undefined = the whole store, the legacy no-resolution mode) and whether distrusted writers are shown.
 import type { Store, NoteRecord, NoteKind } from "./store.js";
+import { labelOf, type Sensitivity } from "./sensitivity.js";
 import { NOTE_KINDS, ValidationError } from "./store.js";
 import { isModelWritten } from "./reserved-tags.js";
 import { eventInput } from "./capture.js";
@@ -23,6 +24,10 @@ export interface ReadScope {
 
 export interface IndexRow {
   id: number;
+  /** The version (rev) this row shows. */
+  rev: number;
+  /** Its label, left out for the default ("internal"), as on a note. */
+  sensitivity?: Sensitivity;
   kind: NoteKind;
   type: string;
   title: string;
@@ -72,6 +77,8 @@ export function toRows(store: Store, notes: NoteRecord[]): IndexRow[] {
   const files = store.noteFiles(notes.map((n) => n.id));
   return notes.map((n) => ({
     id: n.id,
+    rev: n.rev,
+    ...labelOf(n),
     kind: n.kind ?? "note",
     type: n.obs_type || n.kind || "note",
     title: n.title,

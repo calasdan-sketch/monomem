@@ -22,15 +22,15 @@ test("a rollback plan lists other apps that read the notes since then, not the w
   const store = new Store(":memory:");
   try {
     const note = as("claude-code", () => store.create({ title: "deploy target", body: "fly.io" }));
-    recordNoteReads(store.captureDb(), new Date().toISOString(), "early-reader", "memory_read", [note.id]);
+    recordNoteReads(store.captureDb(), new Date().toISOString(), "early-reader", "memory_read", [[note.id, 1]]);
     await tick();
     const since = new Date().toISOString();
     await tick();
     as("codex", () => store.update(note.id, { body: "render.com" }));
     const made = as("codex", () => store.create({ title: "hosting bill", body: "render.com costs more" }));
     const at = new Date().toISOString();
-    recordNoteReads(store.captureDb(), at, "cursor", "memory_search", [note.id, made.id]);
-    recordNoteReads(store.captureDb(), at, "codex", "memory_read", [made.id]);
+    recordNoteReads(store.captureDb(), at, "cursor", "memory_search", [[note.id, 1], [made.id, 1]]);
+    recordNoteReads(store.captureDb(), at, "codex", "memory_read", [[made.id, 1]]);
 
     setProcessWriter("cli");
     const plan = rollbackPreview(store, ADMIN, { writer: "codex", since });
@@ -51,8 +51,8 @@ test("readers are sorted by what they saved after reading: the one that wrote no
     const bad = as("codex", () => store.create({ title: "deploy target", body: "render.com" }));
     const at = new Date().toISOString();
     // "aaa-idle" sorts first by name and read the note too, but saved nothing; "cursor" built on it.
-    recordNoteReads(store.captureDb(), at, "aaa-idle", "memory_read", [bad.id]);
-    recordNoteReads(store.captureDb(), at, "cursor", "memory_read", [bad.id]);
+    recordNoteReads(store.captureDb(), at, "aaa-idle", "memory_read", [[bad.id, 1]]);
+    recordNoteReads(store.captureDb(), at, "cursor", "memory_read", [[bad.id, 1]]);
     await tick();
     const built = as("cursor", () => store.create({ title: "ci config", body: "deploy to render.com" }));
     const old = as("claude-code", () => store.create({ title: "runbook", body: "v1" }));

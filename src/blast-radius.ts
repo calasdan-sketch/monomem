@@ -12,9 +12,10 @@
 // `monomem rollback --note <id>` (rollback.ts) undoes the root and what was built on it from this same answer.
 
 import { taintWindowHours } from "./config.js";
+import { labelOf, type Sensitivity } from "./sensitivity.js";
 import { accessLogDays, type NoteRecord, type Store } from "./store.js";
 import { printable } from "./security.js";
-import { readsOf } from "./store/note-reads.js";
+import { readsOf, readVersions, revColumn, type ReadVersions } from "./store/note-reads.js";
 import { stateOf, TASK_TAG, TAG_CLAIM } from "./task-core.js";
 
 /** How many derived_from steps away from the note are followed. */
@@ -29,6 +30,8 @@ export interface TouchedRead {
   /** The server-stamped reader (a token label, stdio:<app>, cli ...); for a session start, the app the hook reported. */
   reader: string;
   via: string;
+  /** The version of the note it was handed; null = not recorded (never guessed). */
+  rev: number | null;
   /** Session id, for a session start that showed it. */
   session_id?: string;
   proof: "access log" | "receipt";
@@ -53,14 +56,24 @@ export interface TouchedTask {
   at: string;
   basis: "likely";
   why: string;
+  /** The version of the note its claimer had last been handed when it claimed; null = not recorded. */
+  read_rev: number | null;
+  /** The same in words: "last read v3, now v5". */
+  version: string;
 }
 export interface Touched {
   id: number;
+  /** The note's version now. */
+  rev: number;
+  /** Its label, left out for the default ("internal"), as on a note. */
+  sensitivity?: Sensitivity;
   namespace: string;
   title: string;
   created_at: string;
   reads: TouchedRead[];
   reads_total: number;
+  /** Per reader, which versions it was handed, against the version now. */
+  versions: Array<{ reader: string } & ReadVersions>;
   built_on: TouchedNote[];
   claimed_tasks: TouchedTask[];
   /** Notes this note replaced, still replaced (proven: the replacement log). */
@@ -96,12 +109,13 @@ function visibleTo(store: Store, opts: TouchedOpts): (id: number) => NoteRecord 
 /** Every recorded read of the note: the access log's note ids and the session-start receipts. */
 export function readsFor(store: Store, id: number, namespaces?: string[]): TouchedRead[] {
   const db = store.captureDb();
-  const out: TouchedRead[] = readsOf(db, id).map((r) => ({ at: r.at, reader: r.writer, via: r.tool, proof: "access log" as const }));
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_receipts'").get()) {
-    const rows = db.prepare("SELECT session_id, at, client, namespace FROM memory_receipts WHERE note_id = ? ORDER BY at").all(id) as Array<{ session_id: string; at: string; client: string; namespace: string }>;
+  const out: TouchedRead[] = readsOf(db, id).map((r) => ({ at: r.at, reader: r.writer, via: r.tool, rev: r.rev, proof: "access log" as const }));
+  const rev = revColumn(db, "memory_receipts");
+  if (rev) {
+    const rows = db.prepare(`SELECT session_id, at, client, namespace, ${rev} FROM memory_receipts WHERE note_id = ? ORDER BY at`).all(id) as Array<{ session_id: string; at: string; client: string; namespace: string; rev: number | null }>;
     for (const r of rows) {
       if (namespaces && !namespaces.includes(r.namespace)) continue;
-      out.push({ at: r.at, reader: r.client || "session start", via: "session start", session_id: r.session_id, proof: "receipt" });
+      out.push({ at: r.at, reader: r.client || "session start", via: "session start", rev: r.rev, session_id: r.session_id, proof: "receipt" });
     }
   }
   return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -198,6 +212,26 @@ function claimsIn(store: Store, windows: Window[], namespaces?: string[]): Array
   return out;
 }
 
+/** Reads per reader, each in the order given. */
+function readsByReader(reads: TouchedRead[]): Map<string, TouchedRead[]> {
+  const out = new Map<string, TouchedRead[]>();
+  for (const r of reads) {
+    const list = out.get(r.reader);
+    if (list) list.push(r);
+    else out.set(r.reader, [r]);
+  }
+  return out;
+}
+
+/**
+ * The version a claimer had last been handed when it claimed, a session start or prompt recall included. Still only
+ * "likely": a read is not proof it used the note.
+ */
+function readBeforeClaim(byReader: Map<string, TouchedRead[]>, c: { by: string; at: string }, now: number): Pick<TouchedTask, "read_rev" | "version"> {
+  const rev = byReader.get(c.by)?.findLast((r) => r.at <= c.at)?.rev ?? null;
+  return { read_rev: rev, version: rev === null ? "version not recorded" : `last ${readVersions([{ rev }], now).version}` };
+}
+
 /** The whole answer for one note the caller may already see. */
 export function noteTouched(store: Store, root: NoteRecord, opts: TouchedOpts): Touched {
   const see = visibleTo(store, opts);
@@ -237,9 +271,13 @@ export function noteTouched(store: Store, root: NoteRecord, opts: TouchedOpts): 
       }));
     }
   }
+  const byReader = readsByReader(reads);
+  const listed = reads.slice(-LIST_MAX);
+  const listedReaders = new Set(listed.map((r) => r.reader));
   const claimed: TouchedTask[] = claimsIn(store, windows, opts.namespaces)
     .filter((c) => see(c.task.id))
-    .map((c) => ({ id: c.task.id, namespace: c.task.namespace, title: printable(c.task.title, 200), by: c.by, at: c.at, basis: "likely" as const, why: `claimed by ${c.by} after it read #${root.id}` }));
+    .slice(0, LIST_MAX)
+    .map((c) => ({ id: c.task.id, namespace: c.task.namespace, title: printable(c.task.title, 200), by: c.by, at: c.at, basis: "likely" as const, why: `claimed by ${c.by} after it read #${root.id}`, ...readBeforeClaim(byReader, c, root.rev) }));
 
   const reps = store.db
     .prepare("SELECT DISTINCT l.old_id AS id, l.at AS at, l.actor AS by FROM supersede_log l JOIN notes n ON n.id = l.old_id WHERE l.action = 'supersede' AND l.new_id = ? AND n.superseded_by = l.new_id ORDER BY l.old_id")
@@ -253,13 +291,16 @@ export function noteTouched(store: Store, root: NoteRecord, opts: TouchedOpts): 
 
   return {
     id: root.id,
+    rev: root.rev,
+    ...labelOf(root),
     namespace: root.namespace,
     title: printable(root.title, 200),
     created_at: root.created_at,
-    reads: reads.slice(-LIST_MAX),
+    reads: listed,
     reads_total: reads.length,
+    versions: [...byReader].filter(([reader]) => listedReaders.has(reader)).map(([reader, rs]) => ({ reader, ...readVersions(rs, root.rev) })),
     built_on: built.slice(0, LIST_MAX),
-    claimed_tasks: claimed.slice(0, LIST_MAX),
+    claimed_tasks: claimed,
     replaced,
     hidden,
     window_hours: hours,
@@ -288,14 +329,15 @@ export function touchedText(t: Touched): string {
       e.via.add(r.session_id ? `session start ${r.session_id}` : r.via);
       byReader.set(k, e);
     }
-    for (const [who, e] of byReader) out.push(`  - ${p(who, 60)}: ${e.n} time(s), ${e.first}${e.n > 1 ? ` to ${e.last}` : ""} (${[...e.via].slice(0, 3).map((v) => p(v, 40)).join(", ")})`);
+    const words = new Map(t.versions.map((v) => [v.reader, v.version]));
+    for (const [who, e] of byReader) out.push(`  - ${p(who, 60)}: ${e.n} time(s), ${e.first}${e.n > 1 ? ` to ${e.last}` : ""} (${[...e.via].slice(0, 3).map((v) => p(v, 40)).join(", ")}); ${words.get(who)}`);
   }
   const line = (n: { id: number; namespace: string; title: string }): string => `note #${n.id} [${p(n.namespace, 40)}] "${p(n.title)}"`;
   const proven = t.built_on.filter((n) => n.basis === "proven");
   const likely = t.built_on.filter((n) => n.basis === "likely");
   if (proven.length) out.push("Built on it (proven: the app said so when it saved them):", ...proven.map((n) => `  - ${line(n)}${n.task ? " (task)" : ""}: ${p(n.why, 120)}`));
   if (likely.length) out.push(`Written after reading it (likely: same writer, within ${t.window_hours}h; check by hand):`, ...likely.map((n) => `  - ${line(n)}${n.task ? " (task)" : ""}: ${p(n.why, 120)}`));
-  if (t.claimed_tasks.length) out.push("Tasks claimed after reading it (likely):", ...t.claimed_tasks.map((c) => `  - ${line(c)}: ${p(c.why, 120)}`));
+  if (t.claimed_tasks.length) out.push("Tasks claimed after reading it (likely):", ...t.claimed_tasks.map((c) => `  - ${line(c)}: ${p(c.why, 120)} (${c.version})`));
   if (t.replaced.length) out.push("Notes it replaced (proven: replacement log):", ...t.replaced.map((r) => `  - ${line(r)}, replaced by ${p(r.by || "unknown", 60)}`));
   if (!proven.length && !likely.length && !t.claimed_tasks.length && !t.replaced.length) out.push("Nothing recorded was built on it.");
   if (t.hidden) out.push(`${t.hidden} more note(s) you cannot see here are not listed.`);

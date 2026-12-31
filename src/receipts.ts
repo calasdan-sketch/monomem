@@ -8,6 +8,7 @@ import { localTimeOffset } from "./asof.js";
 import { writeFileSync } from "node:fs";
 import { accessLogDays, type Store } from "./store.js";
 import { currentCeiling } from "./actor.js";
+import { addRevColumn } from "./store/note-reads.js";
 import { printable } from "./security.js";
 import { meterStats, meterLine, type MeterTotals } from "./meter.js";
 import { CALAS_MARK_WHITE, MARK_WHITE } from "./ui/assets.js";
@@ -21,8 +22,14 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS memory_receipts (
   rank INTEGER NOT NULL,
   why TEXT NOT NULL DEFAULT '',
   tokens INTEGER NOT NULL DEFAULT 0,
+  rev INTEGER,
   PRIMARY KEY (session_id, note_id)
 )`;
+/** Make the table, or add the version column (`rev`, NULL = not recorded) to one an older version made. */
+function ensure(db: ReturnType<Store["captureDb"]>): void {
+  db.exec(SCHEMA);
+  addRevColumn(db, "memory_receipts");
+}
 
 export interface ReceiptNote {
   id: number;
@@ -49,19 +56,19 @@ export interface Receipt extends Omit<ReceiptSummary, "notes"> {
 /** Record what one session start showed (fail-silent); also drops receipts past the retention window. */
 export function receiptAdd(
   store: Store,
-  r: { sessionId: string; namespace: string; client: string; shown: Array<{ id: number; why: string; tokens: number }> },
+  r: { sessionId: string; namespace: string; client: string; shown: Array<{ id: number; why: string; tokens: number; /** The version shown. */ rev?: number }> },
   now: number = Date.now()
 ): void {
   const days = accessLogDays();
   if (!r.sessionId || !r.shown.length || days === 0) return;
   // Session start must never wait behind another process's write lock for a receipt: fail fast, say so, keep going (quick).
   quick(store, (db) => {
-    db.exec(SCHEMA);
+    ensure(db);
     db.prepare("DELETE FROM memory_receipts WHERE at < ?").run(new Date(now - days * 86_400_000).toISOString());
     db.prepare("DELETE FROM memory_receipts WHERE session_id = ?").run(r.sessionId);
-    const ins = db.prepare("INSERT OR REPLACE INTO memory_receipts (session_id, note_id, namespace, client, at, rank, why, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const ins = db.prepare("INSERT OR REPLACE INTO memory_receipts (session_id, note_id, namespace, client, at, rank, why, tokens, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const at = new Date(now).toISOString();
-    r.shown.forEach((n, i) => ins.run(r.sessionId, n.id, r.namespace, r.client, at, i + 1, n.why, Math.max(0, Math.round(n.tokens))));
+    r.shown.forEach((n, i) => ins.run(r.sessionId, n.id, r.namespace, r.client, at, i + 1, n.why, Math.max(0, Math.round(n.tokens)), n.rev ?? null));
   });
 }
 
@@ -72,16 +79,16 @@ export function receiptAdd(
  */
 export function receiptAppend(
   store: Store,
-  r: { sessionId: string; namespace: string; client: string; why: string; shown: Array<{ id: number; tokens: number }> },
+  r: { sessionId: string; namespace: string; client: string; why: string; shown: Array<{ id: number; tokens: number; /** The version shown. */ rev?: number }> },
   now: number = Date.now()
 ): boolean {
   if (!r.sessionId || !r.shown.length || accessLogDays() === 0) return false;
   return quick(store, (db) => {
-    db.exec(SCHEMA);
+    ensure(db);
     const next = Number((db.prepare("SELECT COALESCE(MAX(rank), 0) AS m FROM memory_receipts WHERE session_id = ?").get(r.sessionId) as { m: number }).m) + 1;
-    const ins = db.prepare("INSERT OR IGNORE INTO memory_receipts (session_id, note_id, namespace, client, at, rank, why, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const ins = db.prepare("INSERT OR IGNORE INTO memory_receipts (session_id, note_id, namespace, client, at, rank, why, tokens, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const at = new Date(now).toISOString();
-    r.shown.forEach((n, i) => ins.run(r.sessionId, n.id, r.namespace, r.client, at, next + i, r.why, Math.max(0, Math.round(n.tokens))));
+    r.shown.forEach((n, i) => ins.run(r.sessionId, n.id, r.namespace, r.client, at, next + i, r.why, Math.max(0, Math.round(n.tokens)), n.rev ?? null));
   });
 }
 

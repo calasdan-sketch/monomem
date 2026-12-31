@@ -2,6 +2,7 @@
 // supersede log, held writes, receipts, distrust list, pin flag). Nothing new is recorded for it.
 // Text rule: titles only (printed through printable()); a body only when the operator passes --body on the CLI.
 import { isWriterMarker } from "./actor.js";
+import { labelOf, type Sensitivity } from "./sensitivity.js";
 import { accessLogDays, ENCRYPT_ACTOR, type NoteRecord, type Store } from "./store.js";
 import { printable, printableWords } from "./security.js";
 import { noteComputer } from "./sync/marks.js";
@@ -30,6 +31,10 @@ export interface WhyConfirmation {
 }
 export interface Why {
   id: number;
+  /** The version (rev) this answer is about. */
+  rev: number;
+  /** Its label, left out for the default ("internal"), as on a note. */
+  sensitivity?: Sensitivity;
   namespace: string;
   title: string;
   status: "live" | "archived" | "superseded";
@@ -155,6 +160,8 @@ export function noteWhy(store: Store, note: NoteRecord, opts: { namespaces?: str
   const status = note.status === "superseded" || note.superseded_by != null ? "superseded" : note.archived_at ? "archived" : "live";
   return {
     id,
+    rev: note.rev,
+    ...labelOf(note),
     namespace: note.namespace,
     title: printable(note.title, 200),
     status,

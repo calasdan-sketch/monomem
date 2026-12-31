@@ -180,19 +180,20 @@ function touchedHtml(t){
   var out = ["<p><b>Note " + noteRef(t) + "</b>" + (t.namespace && t.namespace !== "default" ? " in project " + esc(t.namespace) : "") + "</p>"];
   if(!t.reads_total){ out.push("<p>No app read it in the last " + plural(t.retention_days, "day", "days") + ".</p>"); }
   else {
-    var by = {}, order = [];
+    var by = {}, order = [], vers = {};
+    (t.versions || []).forEach(function(v){ vers[v.reader] = v.version; });
     (t.reads || []).forEach(function(r){
       var e = by[r.reader]; if(!e){ e = by[r.reader] = { n: 0, last: r.at, start: false }; order.push(r.reader); }
       e.n++; if(String(r.at) > String(e.last)){ e.last = r.at; } if(r.session_id){ e.start = true; }
     });
     out.push("<p>Read " + plural(t.reads_total, "time", "times") + " (recorded):</p>" + ulist(order, function(w){ var e = by[w];
-      return chip(w) + " " + plural(e.n, "time", "times") + ", last " + esc(ago(e.last)) + (e.start ? ", also at session start" : ""); }));
+      return chip(w) + " " + plural(e.n, "time", "times") + ", last " + esc(ago(e.last)) + (e.start ? ", also at session start" : "") + (vers[w] ? ": " + esc(vers[w]) : ""); }));
   }
   var built = t.built_on || [], proven = built.filter(function(n){ return n.basis === "proven"; }), likely = built.filter(function(n){ return n.basis !== "proven"; });
   var line = function(n){ return noteRef(n) + (n.task ? " (task)" : "") + " by " + chip(n.by) + ", " + esc(ago(n.at)); };
   if(proven.length){ out.push("<p>Built on it (the app said so when it saved):</p>" + ulist(proven, line)); }
   if(likely.length){ out.push("<p>Written after reading it (maybe: the same app, within " + plural(t.window_hours, "hour", "hours") + "; check by hand):</p>" + ulist(likely, line)); }
-  if((t.claimed_tasks || []).length){ out.push("<p>Tasks taken after reading it (maybe):</p>" + ulist(t.claimed_tasks, line)); }
+  if((t.claimed_tasks || []).length){ out.push("<p>Tasks taken after reading it (maybe):</p>" + ulist(t.claimed_tasks, function(c){ return line(c) + (c.version ? ": " + esc(c.version) : ""); })); }
   if((t.replaced || []).length){ out.push("<p>Notes it replaced:</p>" + ulist(t.replaced, line)); }
   if(!built.length && !(t.claimed_tasks || []).length && !(t.replaced || []).length){ out.push("<p>Nothing recorded was built on it.</p>"); }
   if(t.hidden){ out.push("<p>" + plural(t.hidden, "more note you cannot see here is", "more notes you cannot see here are") + " not listed.</p>"); }

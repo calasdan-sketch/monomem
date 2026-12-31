@@ -141,7 +141,7 @@ import * as reputationOps from "./store/reputation.js";
 import type { WriterCounts, WriterEvent, WriterNoticeEvent } from "./store/reputation.js";
 export type { FlaggedItem, NoteFlag, WriterCounts, WriterEvent };
 import { tagsToStorage, parseTags, dueBase, needsHumanConfirm, sealQuarantineCol, openQuarantineCol, isoOrNull, clampInt, envCount, floodWritesPerHour, isOperatorWrite, isPlainObject } from "./store/rows.js";
-import { recordNoteReads, purgeNoteReads } from "./store/note-reads.js";
+import { revOrNull, recordNoteReads, purgeNoteReads } from "./store/note-reads.js";
 import { scrubPassages } from "./store/passages.js";
 import type { HeldClaims } from "./store/writer-claims.js";
 export { dueBase, needsHumanConfirm, clampInt, floodWritesPerHour };
@@ -7463,19 +7463,23 @@ export class Store {
       const namespaces = new Set(e.namespaces ?? []);
       let results = e.results ?? 0;
       const seen = new Set<unknown>();
-      const ids: number[] = [];
-      const walk = (v: unknown, depth: number): void => {
+      // C23: note id -> the version this reply shows. A reply that shows a note twice counts as its newest version there.
+      const handed = new Map<number, number | null>();
+      // `held`: held writes have their own ids (GET /digest). They count as results, but are not reads of the note with that number.
+      const walk = (v: unknown, depth: number, held = false): void => {
         if (!v || typeof v !== "object" || depth > 6 || seen.has(v)) return;
         seen.add(v);
-        if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+        if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1, held));
         const o = v as Record<string, unknown>;
         if (typeof o.id === "number") {
           results++;
-          ids.push(o.id);
+          const rev = revOrNull(o.rev);
+          const before = handed.get(o.id) ?? null;
+          if (!held) handed.set(o.id, rev === null || (before !== null && before > rev) ? before : rev);
           if (typeof o.namespace === "string") namespaces.add(o.namespace);
           return;
         }
-        for (const x of Object.values(o)) walk(x, depth + 1);
+        for (const [k, x] of Object.entries(o)) walk(x, depth + 1, held || k === "held");
       };
       walk(e.payload, 0);
       const q = typeof e.query === "string" ? e.query : e.query === undefined || e.query === null ? "" : JSON.stringify(e.query);
@@ -7497,7 +7501,7 @@ export class Store {
             key ? encrypt(preview, key, ACCESS_AAD) : preview,
             Math.max(0, Math.floor(results) || 0)
           );
-        recordNoteReads(this.db, at, currentWriter(), e.tool.slice(0, 100), ids); // C23: which notes this read handed out
+        recordNoteReads(this.db, at, currentWriter(), e.tool.slice(0, 100), handed); // C23: which notes, and which version of each, this read handed out
         this.bookkeepingChanges += 1;
         wrote = true;
       });

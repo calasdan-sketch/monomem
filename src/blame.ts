@@ -6,6 +6,7 @@
 // Both go through runSearch (the one visibility path every read uses: namespace, sensitivity ceiling, distrust list, archive) and show
 // titles only, through printable(). A held edit is shown as a count and only when the caller asked for it (admin); its text never is.
 import { runSearch, roundRobin } from "./search-service.js";
+import { labelOf, type Sensitivity } from "./sensitivity.js";
 import { printable } from "./security.js";
 import { writerKind } from "./why.js";
 import { linksAmong } from "./store/conflict-links.js";
@@ -36,6 +37,10 @@ export interface SearchScope {
 
 export interface BlameRow {
   id: number;
+  /** The version (rev) this row shows. */
+  rev: number;
+  /** Its label, left out for the default ("internal"), as on a note. */
+  sensitivity?: Sensitivity;
   namespace: string;
   title: string;
   state: "live" | "replaced" | "archived";
@@ -103,6 +108,8 @@ export function blameRow(store: Store, raw: NoteRecord, shown: ReadonlySet<numbe
   const rep = n.superseded_by;
   return {
     id: n.id,
+    rev: n.rev,
+    ...labelOf(n),
     namespace: printable(n.namespace, 80),
     title: printable(n.title, 120),
     state: stateOf(n),
@@ -168,6 +175,7 @@ export function renderBlame(b: Blame, query: string): string {
 
 export interface TimelineLine {
   id: number;
+  rev: number;
   date: string;
   writer: string;
   title: string;
@@ -217,7 +225,7 @@ export async function askTimeline(store: Store, query: string, scope: SearchScop
   if (o.writer) rows = rows.filter((r) => r.written_by === o.writer || r.created_by === o.writer);
   const groups: TimelineGroup[] = groupRows(rows).map((g) => {
     const sorted = [...g].sort(newestFirst);
-    return { topic: sorted[0].title, newest: sorted[0].updated_at, lines: sorted.map((r) => ({ id: r.id, date: day(r.updated_at), writer: r.written_by || "unknown", title: r.title, state: stateWords(r) })) };
+    return { topic: sorted[0].title, newest: sorted[0].updated_at, lines: sorted.map((r) => ({ id: r.id, rev: r.rev, date: day(r.updated_at), writer: r.written_by || "unknown", title: r.title, state: stateWords(r) })) };
   });
   groups.sort((a, b) => (a.newest < b.newest ? 1 : a.newest > b.newest ? -1 : 0));
   return { kind: "retrieval-timeline", generated: false, groups, note: TIMELINE_NOTE };

@@ -676,7 +676,7 @@ export async function injectContext(store: Store, opts: InjectOptions = {}): Pro
     // savedOnce: a re-run for the same session (after /compact or /clear) shows the same notes again; it is not new savings.
     meterAdd(store, opts.sessionId, ns ?? "", { injected, saved: Math.max(0, Math.ceil(notesChars / CHARS_PER_TOKEN) - injected), savedOnce: true });
     // Receipt: ids, why-tags, rank and size only (receipts.ts); titles and text stay in the store.
-    receiptAdd(store, { sessionId: opts.sessionId, namespace: ns ?? "", client: currentWriter(), shown: shown.map((n) => ({ id: n.id, why: tagOf(n), tokens: tokensOf(n) })) });
+    receiptAdd(store, { sessionId: opts.sessionId, namespace: ns ?? "", client: currentWriter(), shown: shown.map((n) => ({ id: n.id, why: tagOf(n), tokens: tokensOf(n), rev: n.rev })) });
   }
   return out;
 }

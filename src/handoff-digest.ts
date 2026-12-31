@@ -13,7 +13,7 @@ const PER_WRITER = 5;
 const MAX_CONFLICTS = 10;
 const MAX_HELD = 10;
 
-export interface DigestNote { id: number; title: string; kind: string; at: string }
+export interface DigestNote { id: number; rev: number; title: string; kind: string; at: string }
 export interface Digest {
   since: string;
   total: number;
@@ -58,7 +58,7 @@ export function buildHandoffDigest(store: Store, opts: DigestOpts = {}): Digest 
     const w = label(ch.writer);
     counts.set(w, (counts.get(w) ?? 0) + 1);
     const list = groups.get(w) ?? [];
-    if (list.length < PER_WRITER) list.push({ id, title: title(n.title), kind: ch.kind, at: ch.at });
+    if (list.length < PER_WRITER) list.push({ id, rev: n.rev, title: title(n.title), kind: ch.kind, at: ch.at });
     groups.set(w, list);
   }
   const conflicts: Digest["conflicts"] = [];

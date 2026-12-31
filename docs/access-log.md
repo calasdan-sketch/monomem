@@ -20,6 +20,10 @@ Every memory read an agent makes adds one row:
 **Never logged:** note text, titles, tags, or anything else from the results. The query preview is the only free text,
 and it is the caller's own question after redaction.
 
+Beside this log, Monomem keeps one row per note a read by an app handed out: the note id and the version of the note that
+was in the answer. That is what `monomem why <id> --touched` and `GET /notes/:id/readers` show ("read v3, now v5"). Reads
+from before versions were kept say "version not recorded". See [What a note touched](./what-a-note-touched.md).
+
 What counts as a read:
 
 - MCP tools (stdio and HTTP): `memory_read`, `memory_search` (every mode), `memory_list`, `memory_catch_up` (actions
