@@ -35,6 +35,7 @@ A task is a note tagged `task`. Fields:
 | `due` | `YYYY-MM-DD` or an ISO time; `null` / `""` clears. |
 | `parent_id` | Id of a parent task in the same namespace (cycles refused); `null` clears. |
 | `blocked_by` | Up to 20 task ids that must finish first (validated); `[]` clears. |
+| `derived_from` | Up to 20 ids per call of the notes this task was built on, for example the decision behind it. Whoever holds the task is told when one of them changes, if the holder or the task's creator named it ([sessionstart-hook.md](./sessionstart-hook.md), "Every message"). Adds links; never removes one. As with a note: a task built on an unconfirmed note counts as outside content too, so an app cannot claim it until a person confirms it, and `monomem rollback --note` on that note archives a task that was created with the link ([what-a-note-touched.md](./what-a-note-touched.md)). |
 
 ```
 memory_tasks({ action: "put", title: "Hoodie line", status: "idea", owner: "phone", next_step: "sketch 3 logos", client_key: "phone-2026-10-24-1" })

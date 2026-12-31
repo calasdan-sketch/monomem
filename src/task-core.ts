@@ -26,6 +26,12 @@ export const TAG_APPROVAL = `${T}approval:`;
 /** Who took the live lease (the server-stamped writer, not the free-text owner), when, and the status before: `<ms>:<status>:<writer>`. Lets a rollback release it. */
 export const TAG_CLAIM = `${T}claim:`;
 
+/**
+ * The default claim lasts 5 minutes, less than most work does. A claim that ran out within this time, and that nobody released
+ * or took over, stays on the task, so its holder still hears about changes behind it (store/claimed-changes.ts). It blocks nobody.
+ */
+export const LAPSED_CLAIM_MS = 86_400_000;
+
 export interface TaskCommand {
   action: string;
   params: Record<string, string>;

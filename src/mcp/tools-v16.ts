@@ -256,6 +256,7 @@ function specs(nsActive: boolean): Spec[] {
         id: num().optional().describe("Task id (get, claim, approve)."),
         title: z.string().optional().describe("put: the task title."),
         owner: z.string().optional().describe("Which device, chat or model owns it."),
+        derived_from: ids().optional().describe("put: ids of the notes the task is built on, e.g. the decision behind it. Whoever holds the task is told when one changes."),
       },
     },
     {

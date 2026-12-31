@@ -1,4 +1,5 @@
 // C17: the one prompt-time step (UserPromptSubmit). One store, opened once by the hook, then in order:
+//   0. task changes    a note behind a task this app's agent holds has changed (store/claimed-changes.ts; always on)
 //   1. new by others   notes other writers saved since the previous prompt (context-inject newNotesSince; always on)
 //   2. retired notices a note this session was shown (memory_receipts) was since replaced, archived or flagged: said once
 //   3. known fixes     a command that failed since the previous prompt has a bugfix note from an earlier session
@@ -21,6 +22,7 @@ import { titleText, CLAUDE_OWN_TAGS } from "../recall.js";
 import { eventInput } from "../capture.js";
 import { noticesMark, noticesSaid, receiptAppend, receiptShown } from "../receipts.js";
 import { accessLogDays } from "../store.js";
+import { claimedChangesOf } from "../store/claimed-changes.js";
 
 /** Search time budget of step 4 (ms). A budget, not a guarantee: SQLite work cannot be interrupted, so it is checked around it. */
 export const PROMPT_BUDGET_MS = 150;
@@ -28,6 +30,7 @@ export const PROMPT_RECALL_LIMIT = 3;
 export const PROMPT_KEYWORDS = 6;
 const PER_WRITER = 2;
 const MAX_NOTICES = 3;
+const MAX_TASK_CHANGES = 5;
 // Claude Code already has its own CLAUDE.md and auto memory in context: never repeat them per prompt (same as session start).
 const HIDDEN = [NEVER_SHOW_TAG, CHAT_TAG, TASK_TAG, HANDOFF_TAG, ...CLAUDE_OWN_TAGS];
 
@@ -42,6 +45,8 @@ export interface PromptStepOpts {
   self?: string;
   /** Steps 2-4 on (MONOMEM_PROMPT_RECALL). */
   recall: boolean;
+  /** This prompt was recorded as a capture event. Otherwise "since the previous prompt" is unknown and step 0 stays quiet. */
+  recorded?: boolean;
   client?: string;
   /** Test hook: the clock for the budget. */
   clock?: () => number;
@@ -61,6 +66,20 @@ const one = (s: string, max: number): string => {
   return c.length > max ? c.slice(0, max - 1) + "…" : c;
 };
 const hidden = (n: NoteRecord): boolean => n.tags.some((t) => HIDDEN.includes(t));
+
+/** When this session's previous prompt was recorded (the one this hook fires for already is), or undefined at the first one. */
+function previousPromptAt(store: Store, sessionId: string): string | undefined {
+  return (store.captureDb().prepare("SELECT at FROM capture_events WHERE session_id = ? AND event = 'user-prompt' ORDER BY seq DESC LIMIT 1 OFFSET 1").get(sessionId) as { at: string } | undefined)?.at;
+}
+
+/** Step 0: at the first prompt everything still unread, after that only what became news since the previous prompt. */
+export function claimedChangeLines(store: Store, writer: string, sinceIso: string | undefined, namespace?: string): string {
+  const all = claimedChangesOf(store, writer, { ...(sinceIso !== undefined ? { sinceIso } : {}), ...(namespace !== undefined ? { namespaces: [namespace] } : {}) });
+  if (!all.length) return "";
+  store.logAccess({ tool: "hook:task-changes", namespaces: namespace !== undefined ? [namespace] : [], results: Math.min(all.length, MAX_TASK_CHANGES) });
+  const more = all.length - MAX_TASK_CHANGES;
+  return [`Changed behind a task you hold (open with ${openToolName()}):`, ...all.slice(0, MAX_TASK_CHANGES).map((c) => c.text), ...(more > 0 ? [`and ${more} more (memory_catch_up)`] : [])].join("\n");
+}
 
 /** Step 2: notes this session was shown that were replaced, archived or flagged after it was shown them, said once. */
 export function retiredNotices(store: Store, sessionId: string, shown: Map<number, string>, said: Set<string>): { lines: string[]; marks: Array<{ id: number; kind: string }> } {
@@ -165,6 +184,14 @@ export function promptStep(store: Store, sessionId: string, prompt: string, opts
   const t0 = clock();
   const parts: string[] = [];
   let recalled: number[] = [];
+  let prevAt: string | undefined;
+  try {
+    prevAt = opts.self ? previousPromptAt(store, sessionId) : undefined;
+    const behind = opts.self && opts.recorded ? claimedChangeLines(store, opts.self, prevAt, opts.namespace) : "";
+    if (behind) parts.push(behind);
+  } catch (e) {
+    process.stderr.write(`monomem prompt step (task changes): ${(e as Error).message}\n`);
+  }
   try {
     const fresh = newNotesSince(store, sessionId, { ...(opts.namespace !== undefined ? { namespace: opts.namespace } : {}), ...(opts.notWrittenBy ? { notWrittenBy: opts.notWrittenBy } : {}) });
     if (fresh) parts.push(fresh);
@@ -173,10 +200,7 @@ export function promptStep(store: Store, sessionId: string, prompt: string, opts
   }
   // Overwrites since the previous prompt (session start covered the time before): always on, like step 1; the window moves on.
   try {
-    const prev = opts.self
-      ? (store.captureDb().prepare("SELECT at FROM capture_events WHERE session_id = ? AND event = 'user-prompt' ORDER BY seq DESC LIMIT 1 OFFSET 1").get(sessionId) as { at: string } | undefined)
-      : undefined;
-    const over = prev && opts.self ? overwriteLines(store, opts.self, prev.at, opts.namespace) : "";
+    const over = prevAt && opts.self ? overwriteLines(store, opts.self, prevAt, opts.namespace) : "";
     if (over) parts.push(over);
   } catch (e) {
     process.stderr.write(`monomem prompt step (overwrites): ${(e as Error).message}\n`);
