@@ -100,8 +100,24 @@ describe("who read a note (REST + store)", () => {
     assert.equal(r.status, 200);
     assert.equal(r.json.readers[0].writer, "agentB");
     assert.equal(r.json.total_reads, 1);
+    assert.equal(r.json.readers[0].last_rev, r.json.rev, "the version GET /notes/:id handed out");
+    assert.equal(r.json.readers[0].version, `read v${r.json.rev} (the current version)`);
+    const t = await get(ADMIN, `/notes/${id}/touched`);
+    assert.equal(t.json.reads[0].rev, r.json.rev);
+    assert.ok(t.json.text.includes(`; read v${r.json.rev} (the current version)`));
     assert.ok(r.json.last_changed_at);
     assert.ok(!JSON.stringify(r.json).includes("SECRETBODY") && !JSON.stringify(r.json).includes("Corrected"));
+  });
+
+  test("a private note's rows say private over REST, never the default label", async () => {
+    const p = as("agentA", () => store.create({ namespace: "work", title: "Quokka plan", body: "x", sensitivity: "private" })).id;
+    const row = async (path: string): Promise<any> => (await get(ADMIN, path)).json.rows.find((r: any) => r.id === p);
+    assert.equal((await row("/index?q=Quokka")).sensitivity, "private");
+    assert.equal((await row(`/timeline?anchor=${p}`)).sensitivity, "private");
+    assert.equal((await get(ADMIN, `/notes/${p}/touched`)).json.sensitivity, "private");
+    const b = (await get(ADMIN, "/blame?q=Quokka")).json;
+    assert.ok(JSON.stringify(b).includes('"sensitivity":"private"') && !JSON.stringify(b).includes('"sensitivity":"internal"'));
+    store.delete(p);
   });
 
   test("refused for a read key and a pinned admin key; a missing note is 404", async () => {
@@ -116,7 +132,7 @@ describe("who read a note (REST + store)", () => {
     const ins = db.prepare("INSERT INTO note_reads (at, writer, tool, note_id) VALUES (?, ?, ?, ?)");
     for (let i = 0; i < 1000; i++) ins.run(new Date(Date.now() + i).toISOString(), `w${i}`, "x", id);
     db.exec("COMMIT");
-    const r = readersOf(db, id);
+    const r = readersOf(db, id, 1);
     assert.equal(r.readers.length, 50);
     assert.equal(r.truncated, true);
     assert.ok(r.recent.length <= 20);

@@ -33,7 +33,7 @@ export async function digestRoutes(c: ApiCtx, r: ApiReq): Promise<boolean> {
       sendJson(res, 404, { error: `no note ${m[1]}` });
       return true;
     }
-    sendJson(res, 200, { id: note.id, namespace: note.namespace, last_changed_at: note.updated_at, ...readersOf(store.captureDb(), note.id), not_recorded: "Only apps and agents are recorded (not the owner's own shell), and only inside the access-log window." });
+    sendJson(res, 200, { id: note.id, rev: note.rev, namespace: note.namespace, last_changed_at: note.updated_at, ...readersOf(store.captureDb(), note.id, note.rev), not_recorded: "Only apps and agents are recorded (not the owner's own shell), and only inside the access-log window." });
     return true;
   } catch (e) {
     sendError(res, e);

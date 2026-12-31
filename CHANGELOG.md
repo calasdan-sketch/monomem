@@ -6,6 +6,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Each read now keeps which version of the note was handed out. `monomem why <id> --touched`, `GET /notes/:id/touched`, `GET /notes/:id/readers`, `monomem why <id> --readers` and the dashboard say "read v3 (the current version)", or "read v3, now v5" when the note changed after the read. For a task claimed after a read, they show the version that app was last handed before the claim; it is still marked "likely". The version comes from the answer itself, not from a later lookup. Reads recorded before this say "version not recorded", never a guess. The database gets one new column on two side tables, the first time a read is recorded; the schema version does not change, and older versions still open the database. See docs/what-a-note-touched.md, "Which version was read".
+- Answers that named a note without its version now include `rev`: the search index, timeline, sessions, blame, why, handoffs and the handoff digest. Index, timeline, blame and why rows also name the note's sensitivity label when it is not the default; over REST they always name it, as notes do.
+
+### Fixed
+- `GET /digest` with an administrator key lists held writes by their own ids. Those were recorded as reads of the notes that happen to have the same numbers. They no longer are.
+
 ## [1.14.0] - 2026-12-28
 
 ### Added

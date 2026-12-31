@@ -103,3 +103,11 @@ export function defaultCeilingFromEnv(): Sensitivity | undefined | null {
 export function mayEmbed(note: { sensitivity?: string }): boolean {
   return note.sensitivity !== "private" || process.env.MONOMEM_ALLOW_PRIVATE_REMOTE === "1";
 }
+
+/**
+ * The label for a row made from a note: left out for the default, as on the note itself. A row with an id, a title, a
+ * namespace and a rev needs it: the REST layer (showLabels) fills in "internal" when it is missing.
+ */
+export function labelOf(n: { sensitivity?: Sensitivity }): { sensitivity?: Sensitivity } {
+  return n.sensitivity ? { sensitivity: n.sensitivity } : {};
+}

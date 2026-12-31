@@ -1063,6 +1063,8 @@ export interface HandoffInput {
 export interface Handoff {
   id: number;
   namespace: string;
+  /** The version (rev) this shows. */
+  rev: number;
   surface: string;
   at: string;
   summary: string;
@@ -1112,6 +1114,7 @@ export function handoffFromNote(n: NoteRecord): Handoff {
   const out: Handoff = {
     id: n.id,
     namespace: n.namespace,
+    rev: n.rev,
     surface: n.tags.find((t) => t.startsWith("surface:"))?.slice(8) ?? n.source,
     at: n.created_at,
     summary: "",

@@ -55,7 +55,7 @@ export async function rehearseOn(store: Store): Promise<RehearsalStep[]> {
     const broken = store.read(note.id); // gate-ok: the rehearsal reads its own throwaway note on the copy
     if (!check("A second app overwrites it: the bad text is now current", broken?.body === BAD && broken.written_by === SECOND, `note ${note.id} reads "${broken?.body}", written by ${broken?.written_by}`)) return steps;
 
-    recordNoteReads(store.captureDb(), new Date().toISOString(), READER, "memory_read", [note.id]);
+    recordNoteReads(store.captureDb(), new Date().toISOString(), READER, "memory_read", [[note.id, broken?.rev ?? null]]);
     await pause();
 
     const preview = rollbackPreview(store, { scope: "admin" }, { writer: SECOND, since });
